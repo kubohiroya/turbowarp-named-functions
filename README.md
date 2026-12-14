@@ -440,6 +440,15 @@ functions.release();
 | `matchHat` / `argumentsFor` / `returnFrom` | Bridge from the consumer's blocks |
 | `cancelAll(reason)` / `release()` | Fail pending calls; `release` also detaches runtime listeners |
 
+Beyond the table, the composition object and options expose:
+
+- `createNamedFunctions` options `timeoutMs` (per-call timeout, default 30000), `maxInFlight` (concurrent `start`ed calls, default 8), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
+- `callNow(name, args, options)` calls a function and returns a `CallOutcome` at once: `{state: 'fulfilled', value}`, `{state: 'rejected', error}` or `{state: 'pending', promise}`. On the TurboWarp Plus VM a function that does not wait is already settled when it returns.
+- `runsSynchronously` is `true` when calls run inside the calling block and may recurse (TurboWarp Plus VM).
+- `visible(caller)` lists the functions a script of `caller` can call, its sprite's own functions first, then the all-sprites ones.
+- `validateSchemaDefinition(schema, label)` throws when a schema is malformed; `validateAgainstSchema` checks a value. Both are exported.
+- Smaller helpers are exported too: `FUNCTION_NAME_PATTERN`, `SCHEMA_NAME_PATTERN`, `SCHEMA_VERSION_PATTERN`, `parseSchemaReference`, `MAX_SCHEMA_REFERENCE_DEPTH`, `MAX_SYNC_DEPTH`, `resolveFunction`, `visibleFunctions`, `sameSprite`, `toFunctionTools`, `parseJsonOrText` (block text to JSON, else the string), `readArgumentPath` (dotted path such as `items.0.name`) and `toScratchValue` (objects become JSON text, `null` becomes an empty string).
+
 The visual schema builder is opt-in. A consumer that owns schema blocks of its own passes their
 opcodes as `schemaBlockOpcodes`, and `args schema` and `returns schema` then accept a schema name
 as well as JSON text. Left out, those inputs accept JSON text only, exactly as before.

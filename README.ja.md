@@ -375,6 +375,15 @@ named-dataが運ぶのはstructured valueの`{id, version}` identityだけです
 
 Composition APIをimportしても、単独のTurboWarp機能拡張は登録されません。利用する側の拡張が自分のブロックと`define function`ハットのopcodeを持ち、ハットの条件判定と、引数・戻り値のブロックの処理をこのAPIに渡します。使い方は[英語版README](README.md#composition-api)を参照してください。
 
+英語版READMEの表に載っていない、Composition APIの公開名です。
+
+- `createNamedFunctions` のオプション `timeoutMs`（1回の呼び出しの時間切れ。既定は30000ミリ秒）、`maxInFlight`（同時に動く `start` の数。既定8）、`maxRetainedPromises`（`await` 用に残す完了済み結果の数。既定256）、`setTimer` / `clearTimer`（タイマー関数の差し替え。テスト用）。
+- `callNow(name, args, options)` は関数を呼び、すぐ `CallOutcome` を返します。`{state: 'fulfilled', value}`・`{state: 'rejected', error}`・`{state: 'pending', promise}` のいずれかです。TurboWarp Plus のVMでは、待たない関数は返った時点で完了しています。
+- `runsSynchronously` は、呼び出しが呼び出し元のブロックの中で動き再帰できるとき（TurboWarp Plus のVM）に `true` です。
+- `visible(caller)` は、`caller` のスクリプトから呼べる関数を、そのスプライト自身のもの、全スプライト用の順に返します。
+- `validateSchemaDefinition(schema, label)` は不正なスキーマで例外を投げ、`validateAgainstSchema` は値を検査します。どちらも公開しています。
+- 補助として `FUNCTION_NAME_PATTERN`・`SCHEMA_NAME_PATTERN`・`SCHEMA_VERSION_PATTERN`・`parseSchemaReference`・`MAX_SCHEMA_REFERENCE_DEPTH`・`MAX_SYNC_DEPTH`・`resolveFunction`・`visibleFunctions`・`sameSprite`・`toFunctionTools`・`parseJsonOrText`（ブロックの文字列をJSONに、JSONでなければ文字列のまま）・`readArgumentPath`（`items.0.name` のようなドット区切りのパス）・`toScratchValue`（オブジェクトはJSON文字列に、`null` は空文字列に）も公開しています。
+
 ## 開発
 
 Node.js 24以上と、`packageManager`で指定したpnpmを使います。
