@@ -14,9 +14,9 @@ A TurboWarp extension for defining named functions that take JSON arguments and 
 
 ## Runnable sample
 
-[**Open the demo in TurboWarp Editor**](https://turbowarp.org/editor?project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fcall-greeting-function.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-named-functions/samples/call-greeting-function.sb3)
+[**Open the demo in TurboWarp Plus Editor**](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fcall-greeting-function.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-named-functions/samples/call-greeting-function.sb3)
 
-Select **Run without sandbox**, then **Allow**, and click the green flag.
+Click the green flag.
 The named function returns Hello, TurboWarp!.
 
 Editable sources and expected results: [`samples/README.md`](samples/README.md).

@@ -1,8 +1,8 @@
 # Named Functionsの最小デモ
 
 - 配布: [`call-greeting-function.sb3`](https://kubohiroya.github.io/turbowarp-named-functions/samples/call-greeting-function.sb3)
-- 起動: [TurboWarp Editor](https://turbowarp.org/editor?project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fcall-greeting-function.sb3)
-- 操作: **Run without sandbox**を選んで**Allow**し、緑の旗を押します。
+- 起動: [TurboWarp Plus Editor](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fcall-greeting-function.sb3)
+- 操作: 緑の旗を押します。
 - 内容: `defineFunction`で引数を受け、`functionArgument`・`returnValue`・`callFunction`で挨拶を返す
 - 期待結果: The named function returns Hello, TurboWarp!.
 
@@ -17,7 +17,7 @@ pnpm run pages:build
 
 Node.jsは`.nvmrc`指定版を使います。サンプル生成に追加依存はありません。
 生成したSB3もコミットし、`_site/`のdocs・dist・SB3をPagesへ公開します。
-unsandboxed拡張は検証対象JSをSB3へ同梱し、利用者が通常の同意画面で許可します。
+拡張は検証対象JSをSB3へ同梱し、配布JSをそのまま使うため、TurboWarp Plus Editorでは確認画面なしに開きます。
 sandbox互換の拡張はPages上のJSを参照します。
 
 緑の旗で毎回入力から結果を生成します。停止してから再実行できます。
