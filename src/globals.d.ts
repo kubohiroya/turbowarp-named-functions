@@ -13,6 +13,8 @@ interface ScratchApi {
   extensions: {
     unsandboxed: boolean;
     register(extension: TurboWarpExtension): void;
+    /** Only in a bundle made by sb3-toolchain: the opcode a block of this extension has in the project. */
+    projectOpcode?(opcode: string): string;
   };
   vm?: {runtime: unknown};
   BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'XML', string>;

@@ -212,6 +212,17 @@ function offerDefinitionBlocks(runtime, port) {
 	};
 }
 //#endregion
+//#region src/project-opcode.ts
+/**
+* The opcode a block of this extension has in the project. It differs from the one declared here when
+* the extension is bundled with others into one: sb3-toolchain then renames the blocks and offers
+* `projectOpcode`. Use it to find or compare saved blocks. `getInfo()` and the registration of block
+* editors keep the declared opcode, which the bundle renames itself.
+*/
+function projectOpcode(opcode) {
+	return (typeof Scratch === "undefined" ? void 0 : Scratch.extensions?.projectOpcode?.(opcode)) ?? opcode;
+}
+//#endregion
 //#region src/block-literals.ts
 function readLiteralInput(block, blocks, inputName) {
 	const input = block.inputs?.[inputName];
@@ -982,7 +993,7 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 					exportAs: values.EXPORT === "tool" ? "tool" : "none",
 					runMode: values.RUN === "frames" ? "frames" : "instant"
 				});
-				const opcode = `${extensionConfig.id}_namedArgument`;
+				const opcode = projectOpcode(`${extensionConfig.id}_namedArgument`);
 				return {
 					blockInfo: info,
 					shadows: parameters.map((parameter) => ({
@@ -2398,8 +2409,8 @@ var NamedFunctionsExtension = class {
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
 		this.runModeChecked = /* @__PURE__ */ new WeakSet();
 		this.upgradeHats = () => {
-			upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
-			upgradeLegacyRunModes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.runModeChecked);
+			upgradeLegacyScopes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
+			upgradeLegacyRunModes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
 		};
 		this.paletteShapes = "";
 		this.paletteTimer = null;
@@ -2427,24 +2438,24 @@ var NamedFunctionsExtension = class {
 		try {
 			this.functions = createNamedFunctions({
 				...deps,
-				functionHatOpcode: DEFINE_FUNCTION_OPCODE,
-				functionHatWithArgumentsOpcode: DEFINE_WITH_ARGUMENTS_OPCODE,
-				schemaBlockOpcodes: SCHEMA_BLOCK_OPCODES
+				functionHatOpcode: projectOpcode(DEFINE_FUNCTION_OPCODE),
+				functionHatWithArgumentsOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
+				schemaBlockOpcodes: Object.fromEntries(Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, projectOpcode(opcode)]))
 			});
 		} catch (error) {
 			this.unregisterFixedInputEditors();
 			throw error;
 		}
 		this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
-			opcode: CALL_WITH_INPUTS_OPCODE,
+			opcode: projectOpcode(CALL_WITH_INPUTS_OPCODE),
 			callBlocks: (targetId) => {
 				const target = this.runtime.getTargetById?.(targetId);
 				return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
 			}
 		});
 		this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
-			hatOpcode: DEFINE_WITH_ARGUMENTS_OPCODE,
-			argumentOpcode: NAMED_ARGUMENT_OPCODE,
+			hatOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
+			argumentOpcode: projectOpcode(NAMED_ARGUMENT_OPCODE),
 			definitionBlock: (values) => this.definitionBlock(values)
 		});
 		this.upgradeHats();
@@ -2638,7 +2649,7 @@ var NamedFunctionsExtension = class {
 		try {
 			removers.push(registerFixedInputEditors(scratch, createFixedInputEditorDefinitions((where, name, scope) => {
 				const target = this.runtime.getTargetById?.(where.targetId);
-				return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES, {
+				return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(projectOpcode), {
 					target,
 					blockId: where.blockId,
 					name,
