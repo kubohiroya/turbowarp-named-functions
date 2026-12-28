@@ -51,7 +51,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.7.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.8.1
 ```
 
 ## クイックスタート
@@ -234,6 +234,17 @@ say (call function [add] with [{"a":1,"b":2}])
 | `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
 | `ARGS` | 文字列, 既定値: `{}` |
 
+### `call add a [ARG1] b [ARG2]`
+
+引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックを置いたときのまま残ります。定義の側で変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `callFunctionWithInputs` |
+| `ARG1` | 数値, 既定値: `0` |
+| `ARG2` | 数値, 既定値: `0` |
+
 ### `start function [NAME] with [ARGS]`
 
 関数を待たずに開始し、Promiseへの参照をJSONテキストで返します。
@@ -317,6 +328,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `return [VALUE]` | `[VALUE] を返す` |
 | `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
 | `call [FUNCTION] with [ARGS]` | `[FUNCTION] を引数 [ARGS] で呼び出す` |
+| `call add a [ARG1] b [ARG2]` | `関数 add を呼び出す a [ARG1] b [ARG2]` |
 | `start function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で開始する` |
 | `await [PROMISE]` | `[PROMISE] の結果を待つ` |
 | `await all [PROMISES]` | `[PROMISES] のすべての結果を待つ` |
@@ -448,6 +460,15 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 - 保存する値は、これまで通り `ARGS` のJSON文字列です。
 
 この機能には、`@kubohiroya/turbowarp-extension-data-editor` 0.12.0以降を組み込んだGUIが必要です。
+
+## 引数ごとの差し込み口を持つ呼び出しブロック
+
+編集中のスプライトから呼べる関数ごとに、引数の差し込み口を持つ `call` ブロックがパレットに並びます。`a` と `b` を受け取る関数 `add` なら `call add a [ ] b [ ]` となり、変数や計算のブロックをそれぞれの差し込み口に入れられます。ほかの呼び出しブロックは、これまで通り使えます。
+
+- 並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。それ以外の関数には `call function` を使ってください。
+- 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。
+- 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。置いたブロックは、その後の定義の変更に追従しません。引数が合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
+- VMの動的ブロックを使うため、本家のTurboWarpでも動きます。どちらのエディターでも、このブロックには拡張のアイコンが付きません。
 
 ## 固定引数の編集フォーム（S3-4）
 

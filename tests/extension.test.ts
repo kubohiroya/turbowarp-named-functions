@@ -37,7 +37,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('Japanese labels', () => {
   type Info = {
-    blocks: Array<{opcode: string; text: string; arguments: Record<string, unknown>}>;
+    blocks: Array<{opcode: string; text: string; arguments: Record<string, unknown>; hideFromPalette?: boolean}>;
     menus: Record<string, {items: unknown}>;
   };
   const extensionIn = (language: string) => {
@@ -52,7 +52,7 @@ describe('Japanese labels', () => {
 
   it('labels every block, keeps each argument once and lists the labels in the README', () => {
     const readme = readFileSync(new URL('../README.ja.md', import.meta.url), 'utf8');
-    for (const block of extensionIn('ja').info.blocks) {
+    for (const block of extensionIn('ja').info.blocks.filter(({hideFromPalette}) => !hideFromPalette)) {
       expect(block.text).toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
       expect([...block.text.matchAll(/\[(\w+)\]/gu)].map((match) => match[1]).sort())
         .toEqual(Object.keys(block.arguments).sort());
@@ -78,7 +78,9 @@ describe('NamedFunctionsExtension', () => {
     const {extension} = setup();
     const info = extension.getInfo() as {id: string; blocks: Array<{opcode: string; blockType: string; isEdgeActivated?: boolean}>};
     expect(info.id).toBe('kubohiroyanamedfunctions');
-    expect(info.blocks).toHaveLength(definitions.blocks.length);
+    // The call block with one input per argument is there once per function, and once hidden.
+    expect([...new Set(info.blocks.map((block) => block.opcode))]).toEqual(definitions.blocks.map((block) => block.opcode));
+    expect(info.blocks).toHaveLength(definitions.blocks.length + 1);
     for (const block of info.blocks) {
       expect(typeof (extension as unknown as Record<string, unknown>)[block.opcode]).toBe('function');
       if (block.blockType === 'hat') expect(block.isEdgeActivated).toBe(false);
