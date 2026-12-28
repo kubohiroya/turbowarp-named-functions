@@ -25,14 +25,16 @@ export interface CallShape {
  * be required and of a single number, integer, string, or boolean type.
  */
 export declare function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'parameters'>): CallShape | null;
+/** Inputs are named by position: an argument name can be any JSON key. */
+export declare const inputName: (index: number) => string;
 /** Block text such as `call add a [ARG1] b [ARG2]`. `after` is for languages with words after the name. */
 export declare function callBlockText(shape: CallShape, before: string, after?: string): string;
+/** The `mutation.blockInfo` of the running dynamic block. */
+export declare function savedBlockInfo(args: Record<string, unknown>, util: BlockUtilityLike | undefined): Record<string, unknown> | null;
 /** Reads the shape of the running block, or null when the block carries none. */
 export declare function readCallShape(args: Record<string, unknown>, util: BlockUtilityLike | undefined): CallShape | null;
-/** The `mutation.blockInfo` of the running dynamic block, or null when it has none. */
-export declare function readBlockInfo(args: Record<string, unknown>, util: BlockUtilityLike | undefined): Record<string, unknown> | null;
 /** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
 export declare function collectArguments(shape: CallShape, args: Record<string, unknown>): Record<string, unknown>;
 /** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
-export declare function blockLabel(text: string): string;
+export declare function label(text: string): string;
 export {};

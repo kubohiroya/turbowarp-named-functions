@@ -25,7 +25,7 @@ import type { RuntimeLike, RuntimeTarget, RuntimeThread } from './runtime-types.
  * reentrant.
  */
 export interface FunctionDispatcherOptions {
-    hatOpcode: string;
+    hatOpcodes: readonly string[];
     /** Names that have a `define function` hat. Used to fail fast on unknown names. */
     knownNames: () => ReadonlySet<string>;
     timeoutMs?: number;

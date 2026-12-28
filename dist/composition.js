@@ -8,14 +8,14 @@
 * description and title, are ignored.
 */
 function validateAgainstSchema(value, schema, path = "$") {
-	const rule = asRecord(schema);
+	const rule = asRecord$1(schema);
 	if (!rule) throw new Error(`${path} must be a JSON Schema object`);
 	assertSchemaNode(rule, path);
 	return validateValue(value, rule, path);
 }
 /** Reject malformed schemas before a function definition or call can use them. */
 function validateSchemaDefinition(schema, label = "schema") {
-	const rule = asRecord(schema);
+	const rule = asRecord$1(schema);
 	if (!rule) throw new Error(`${label} must be a JSON object`);
 	assertSchemaNode(rule, label);
 }
@@ -41,9 +41,9 @@ function validateValue(value, rule, path) {
 		if (typeof rule.maxItems === "number" && value.length > rule.maxItems) errors.push(`${path} must have at most ${rule.maxItems} items`);
 		if (rule.items !== void 0) value.forEach((item, index) => errors.push(...validateValue(item, rule.items, `${path}[${index}]`)));
 	}
-	const object = asRecord(value);
+	const object = asRecord$1(value);
 	if (object) {
-		const properties = asRecord(rule.properties) ?? {};
+		const properties = asRecord$1(rule.properties) ?? {};
 		if (Array.isArray(rule.required)) {
 			for (const name of rule.required) if (typeof name === "string" && !Object.hasOwn(object, name)) errors.push(`${path}.${name} is required`);
 		}
@@ -67,10 +67,10 @@ function assertSchemaNode(rule, path) {
 		if (types.length === 0 || types.some((type) => typeof type !== "string" || !validTypes.has(type))) throw new Error(`${path}.type must be a supported JSON Schema type or non-empty type array`);
 	}
 	if (rule.properties !== void 0) {
-		const properties = asRecord(rule.properties);
+		const properties = asRecord$1(rule.properties);
 		if (!properties) throw new Error(`${path}.properties must be an object`);
 		for (const [name, child] of Object.entries(properties)) {
-			const childRule = asRecord(child);
+			const childRule = asRecord$1(child);
 			if (!childRule) throw new Error(`${path}.properties.${name} must be a JSON Schema object`);
 			assertSchemaNode(childRule, `${path}.properties.${name}`);
 		}
@@ -78,7 +78,7 @@ function assertSchemaNode(rule, path) {
 	if (rule.required !== void 0 && (!Array.isArray(rule.required) || rule.required.some((name) => typeof name !== "string"))) throw new Error(`${path}.required must be an array of strings`);
 	if (rule.additionalProperties !== void 0 && typeof rule.additionalProperties !== "boolean") throw new Error(`${path}.additionalProperties must be a boolean`);
 	if (rule.items !== void 0) {
-		const items = asRecord(rule.items);
+		const items = asRecord$1(rule.items);
 		if (!items) throw new Error(`${path}.items must be a JSON Schema object`);
 		assertSchemaNode(items, `${path}.items`);
 	}
@@ -99,7 +99,7 @@ function assertSchemaNode(rule, path) {
 }
 function matchesType(value, type) {
 	switch (type) {
-		case "object": return asRecord(value) !== null;
+		case "object": return asRecord$1(value) !== null;
 		case "array": return Array.isArray(value);
 		case "string": return typeof value === "string";
 		case "number": return typeof value === "number" && Number.isFinite(value);
@@ -112,7 +112,7 @@ function matchesType(value, type) {
 function deepEqual(left, right) {
 	return JSON.stringify(left) === JSON.stringify(right);
 }
-function asRecord(value) {
+function asRecord$1(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 /**
@@ -284,7 +284,7 @@ var FunctionDispatcher = class {
 		this.running.set(invocation.name, invocation);
 		this.starting = invocation;
 		invocation.startedAtStep = this.step;
-		this.runtime.startHats(this.options.hatOpcode);
+		for (const opcode of this.options.hatOpcodes) this.runtime.startHats(opcode);
 	}
 	afterStep() {
 		this.step += 1;
@@ -396,6 +396,25 @@ function stackBelow(block, blocks) {
 	return stack;
 }
 //#endregion
+//#region src/definition-block.ts
+/** The definition values in a block's mutation, or null when it has none, such as a `define function` hat. */
+function readDefinitionValues(mutation) {
+	const saved = asRecord(asRecord(asRecord(mutation)?.blockInfo)?.namedDefinition);
+	if (!saved) return null;
+	const text = (key) => typeof saved[key] === "string" ? saved[key] : "";
+	return {
+		name: text("name"),
+		scope: saved.scope === "sprite" ? "sprite" : "global",
+		description: text("description"),
+		schema: text("schema"),
+		returns: text("returns"),
+		exportAs: saved.exportAs === "tool" ? "tool" : "none"
+	};
+}
+function asRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
 //#region src/function-registry.ts
 var FUNCTION_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
 var MAX_DESCRIPTION_LENGTH = 1024;
@@ -411,7 +430,7 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 		const targetName = target.getName?.() ?? (target.isStage ? "Stage" : "sprite");
 		const blocks = target.blocks._blocks;
 		for (const block of Object.values(blocks)) {
-			if (block.opcode !== hatOpcode || block.topLevel === false) continue;
+			if (!isHat(block, hatOpcode)) continue;
 			const where = `${targetName} (block ${block.id})`;
 			try {
 				scanned.push({
@@ -520,16 +539,18 @@ function toFunctionTools(functions) {
 	}));
 }
 function readDefinition(block, blocks, targetName, target, options) {
-	const name = readLiteralInput(block, blocks, "NAME").trim();
+	const values = readHat(block, blocks);
+	const name = values.name.trim();
 	if (!FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
-	const description = readLiteralInput(block, blocks, "DESCRIPTION").trim();
+	const description = readHatText(block, blocks, "DESCRIPTION", "description").trim();
 	if (description.length > 1024) throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
-	const parameters = parseSchema(readLiteralInput(block, blocks, "SCHEMA"), "args schema", true, options);
-	const returnsText = readOptionalLiteralInput(block, blocks, "RETURNS");
+	const parameters = parseSchema(readHatText(block, blocks, "SCHEMA", "schema"), "args schema", true, options);
+	const stored = readDefinitionValues(block.mutation);
+	const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, "RETURNS");
 	const returns = returnsText === void 0 || returnsText.trim() === "" ? void 0 : parseSchema(returnsText, "returns schema", false, options);
-	const exportAs = String(block.fields?.EXPORT?.value ?? "none") === "tool" ? "tool" : "none";
+	const exportAs = (stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? "none")) === "tool" ? "tool" : "none";
 	if (exportAs === "tool" && description.length === 0) throw new Error("a function exported as a tool needs a description");
-	const scope = readScope(block);
+	const { scope } = values;
 	if (exportAs === "tool" && scope !== "global") throw new Error("a function exported as a tool must be for all sprites");
 	return {
 		name,
@@ -541,6 +562,19 @@ function readDefinition(block, blocks, targetName, target, options) {
 		targetName,
 		target,
 		blockId: block.id
+	};
+}
+function isHat(block, hatOpcode) {
+	return block.topLevel !== false && (typeof hatOpcode === "string" ? block.opcode === hatOpcode : hatOpcode.includes(block.opcode));
+}
+/** A hat that shows its arguments keeps its values in the mutation; `define function` in its inputs. */
+function readHatText(block, blocks, input, key) {
+	return readDefinitionValues(block.mutation)?.[key] ?? readLiteralInput(block, blocks, input);
+}
+function readHat(block, blocks) {
+	return {
+		name: readHatText(block, blocks, "NAME", "name"),
+		scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
 	};
 }
 /** SCOPE is a menu field. Hats saved before it existed have none and keep their global meaning. */
@@ -894,8 +928,9 @@ var NamedFunctionsImpl = class {
 		this.nextPromiseId = 1;
 		this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
 		this.maxRetained = Math.max(1, options.maxRetainedPromises ?? 256);
+		this.hatOpcodes = [options.functionHatOpcode, ...options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : []];
 		const dispatcherOptions = {
-			hatOpcode: options.functionHatOpcode,
+			hatOpcodes: this.hatOpcodes,
 			knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
 			...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs },
 			...options.setTimer ? { setTimer: options.setTimer } : {},
@@ -905,9 +940,9 @@ var NamedFunctionsImpl = class {
 		options.runtime.on("PROJECT_STOP_ALL", () => this.promises.clear());
 	}
 	scan() {
-		if (!this.options.schemaBlockOpcodes) return scanFunctionDefinitions(this.options.runtime.targets, this.options.functionHatOpcode);
+		if (!this.options.schemaBlockOpcodes) return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes);
 		const schemas = this.schemas().schemas;
-		return scanFunctionDefinitions(this.options.runtime.targets, this.options.functionHatOpcode, { resolveSchema: (reference, label) => resolveSchemaReference(schemas, reference, label) });
+		return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes, { resolveSchema: (reference, label) => resolveSchemaReference(schemas, reference, label) });
 	}
 	schemas() {
 		const opcodes = this.options.schemaBlockOpcodes;

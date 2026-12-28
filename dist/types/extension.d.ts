@@ -4,11 +4,15 @@ export declare const DEFINE_FUNCTION_OPCODE: string;
 export declare const DEFINE_SCHEMA_OPCODE: string;
 /** Opcode of the call blocks with one input per argument. */
 export declare const CALL_WITH_INPUTS_OPCODE: string;
-/** Opcode of the blocks that report one argument and show its name. */
+/** Opcode of the hat that shows the arguments of its function as blocks. */
+export declare const DEFINE_WITH_ARGUMENTS_OPCODE: string;
+/** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
 export declare const NAMED_ARGUMENT_OPCODE: string;
+/** Every hat that defines a function. */
+export declare const FUNCTION_HAT_OPCODES: readonly string[];
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export declare const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes;
-export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode'>;
+export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode' | 'functionHatWithArgumentsOpcode'>;
 type Args = Record<string, unknown>;
 type Util = BlockUtilityLike & {
     stopThisScript?: () => void;
@@ -27,6 +31,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
     private readonly schedulePaletteRefresh;
     private readonly withdrawCallBlocks;
+    private readonly withdrawDefinitionBlocks;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -39,6 +44,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     dispose(): void;
     getInfo(): Record<string, unknown>;
     defineFunction(args: Args, util?: Util): boolean;
+    /** The hat that shows its arguments. What it defines is in its mutation; see `definition-block.ts`. */
+    defineFunctionWithArguments(args: Args, util?: Util): boolean;
+    /** One argument by its exact name. Empty outside a running function, such as in a hat that is being tried. */
+    namedArgument(args: Args, util?: Util): string | number | boolean;
     /**
      * A `define schema` stack is a declaration, not a script: the hat never activates, and the blocks
      * under it do nothing if a user clicks the stack.
@@ -53,8 +62,6 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     schemaJson(args: Args): string;
     isSchemaDefined(args: Args): boolean;
     functionArgument(args: Args, util?: Util): string | number | boolean;
-    /** One block per argument of the edited sprite's functions. See `argument-blocks.ts`. */
-    namedArgument(args: Args, util?: Util): string | number | boolean;
     functionArgumentsJson(_args: Args, util?: Util): string;
     returnValue(args: Args, util?: Util): void;
     /**
@@ -83,17 +90,24 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private guard;
     /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
     private callShapes;
-    /** The arguments of the functions that the edited sprite defines: only their scripts can use them. */
-    private argumentShapes;
-    private shapesKey;
-    private toArgumentBlocks;
-    private toArgumentBlock;
     /**
      * The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
      * Without that, a project whose functions are not callable from the edited sprite could not run.
      */
     private toCallBlocks;
     private toCallBlock;
+    /** The hat for these values, with its argument blocks. A schema that cannot be read shows no arguments. */
+    private definitionBlock;
+    /** The `mutation.blockInfo` of an argument block: the same in a hat, in the palette, and in a script. */
+    private argumentInfo;
+    /** The arguments of the functions the edited sprite defines, each name and shape once: only its scripts can use them. */
+    private editedArguments;
+    private paletteKey;
+    /**
+     * Both opcodes are declared hidden, for the VM. The palette has one hat, with its argument blocks in it,
+     * and one argument block for each argument of the edited sprite's functions.
+     */
+    private toDefinitionBlocks;
     private toScratchBlock;
 }
 export {};

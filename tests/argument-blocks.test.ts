@@ -1,6 +1,7 @@
+/** The argument blocks in the palette. What they report, and the hat they also come from, is in definition-block.test.ts. */
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {argumentBlockText, argumentShapesOf, argumentValue, readArgumentShape} from '../src/argument-blocks.js';
+import {DEFINITION_BLOCKS_PORT, type DefinitionBlocksPort} from '../src/definition-block-port.js';
 import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
 import type {RuntimeTarget} from '../src/runtime-types.js';
 import {FakeRuntime, targetWithFunctions} from './helpers/fake-runtime.js';
@@ -9,8 +10,8 @@ const ID = 'kubohiroyanamedfunctions';
 
 beforeEach(() => {
   vi.stubGlobal('Scratch', {
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
-    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', XML: 'xml'},
+    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
     Cast: {toString: String, toNumber: Number, toBoolean: Boolean},
     translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
   });
@@ -28,42 +29,8 @@ interface ArgumentBlock {
   blockType: string;
   text: string;
   hideFromPalette?: boolean;
-  namedArgument: {name: string; boolean: boolean};
+  argumentName: string;
 }
-
-describe('the shape of an argument block', () => {
-  it('lists each name and shape once, with optional arguments and any type', () => {
-    const first = {parameters: objectOf({a: {type: 'number'}, ok: {type: 'boolean'}, list: {type: 'array'}, any: {}})};
-    const second = {parameters: objectOf({a: {type: 'string'}, ok: {type: 'string'}, ' ': {type: 'string'}})};
-    expect(argumentShapesOf([first, second])).toEqual([
-      {name: 'a', boolean: false},
-      {name: 'ok', boolean: true},
-      {name: 'list', boolean: false},
-      {name: 'any', boolean: false},
-      {name: 'ok', boolean: false}
-    ]);
-    expect(argumentShapesOf([{parameters: {type: 'object'}}])).toEqual([]);
-  });
-
-  it('shows a name that block text would read as an input', () => {
-    expect(argumentBlockText({name: '[x] %1', boolean: false})).toBe('［x］ ％1');
-  });
-
-  it('reads the name as a key, not as a path or an inherited property', () => {
-    const plain = (name: string) => ({name, boolean: false});
-    expect(argumentValue(plain('a.b'), {'a.b': 1, a: {b: 2}})).toBe(1);
-    expect(argumentValue(plain('toString'), {})).toBe('');
-    expect(argumentValue(plain('list'), {list: [1, 2]})).toBe('[1,2]');
-    expect(argumentValue(plain('a'), null)).toBe('');
-    expect(argumentValue({name: 'ok', boolean: true}, {ok: true})).toBe(true);
-    expect(argumentValue({name: 'ok', boolean: true}, {})).toBe(false);
-  });
-
-  it('ignores a mutation that does not name an argument', () => {
-    expect(readArgumentShape({}, undefined)).toBeNull();
-    expect(readArgumentShape({mutation: {blockInfo: {namedArgument: {name: 1}}}}, undefined)).toBeNull();
-  });
-});
 
 describe('the palette', () => {
   const schema = JSON.stringify(objectOf({a: {type: 'number'}, ok: {type: 'boolean'}}));
@@ -89,11 +56,27 @@ describe('the palette', () => {
     runtime.editing = runtime.targets[0];
     expect(blocks()).toMatchObject([
       {hideFromPalette: true},
-      {text: 'a', blockType: 'reporter', namedArgument: {name: 'a', boolean: false}},
-      {text: 'ok', blockType: 'Boolean', namedArgument: {name: 'ok', boolean: true}}
+      {text: 'a', blockType: 'reporter', argumentName: 'a'},
+      {text: 'ok', blockType: 'Boolean', argumentName: 'ok'}
     ]);
     runtime.editing = runtime.targets[1];
     expect(blocks()).toMatchObject([{hideFromPalette: true}]);
+  });
+
+  it('has each name and shape once, optional or not, of any type, and the same block as the hat', () => {
+    const {runtime, blocks} = setup();
+    const first = JSON.stringify(objectOf({a: {type: 'number'}, ok: {type: 'boolean'}, list: {type: 'array'}, '[x]%1': {}}));
+    const second = JSON.stringify(objectOf({a: {type: 'string'}, ok: {type: 'string'}, ' ': {type: 'string'}}));
+    runtime.editing = targetWithFunctions(DEFINE_FUNCTION_OPCODE, [{name: 'f', schema: first}, {name: 'g', schema: second}], 'A');
+    runtime.targets = [runtime.editing];
+    const shown = blocks().filter((block) => !block.hideFromPalette);
+    expect(shown.map(({text, blockType, argumentName}) => [text, blockType, argumentName])).toEqual([
+      ['a', 'reporter', 'a'], ['ok', 'Boolean', 'ok'], ['list', 'reporter', 'list'], ['［x］％1', 'reporter', '[x]%1'],
+      ['ok', 'reporter', 'ok']
+    ]);
+    const port = (runtime as unknown as Record<symbol, DefinitionBlocksPort>)[DEFINITION_BLOCKS_PORT]!;
+    const hat = port.definitionBlock({name: 'f', scope: 'sprite', description: '', schema: first, returns: '', exportAs: 'none'});
+    expect(hat.arguments.map(({info}) => info)).toEqual(shown.slice(0, 4));
   });
 
   it('is rebuilt when an argument that call blocks do not show changes', () => {
@@ -148,7 +131,7 @@ describe.skipIf(!vmPath).each([
         children: [],
         blockInfo: {
           opcode: 'namedArgument', blockType: boolean ? 'Boolean' : 'reporter', isDynamic: true, text: name, arguments: {},
-          namedArgument: {name, boolean}
+          argumentName: name
         }
       }
     });
@@ -171,7 +154,7 @@ describe.skipIf(!vmPath).each([
       opcode: 'data_setvariableto', next: 'outside', inputs: {VALUE: [3, 'call', [10, '']]}, fields: {VARIABLE: ['result', 'v-result']}
     });
     add('call', 'set', {opcode: `${ID}_callFunction`, inputs: {NAME: [1, [10, 'f']], ARGS: [1, [10, args]]}});
-    // An argument outside of a function has no value, and says why.
+    // An argument outside of a function has no value.
     add('outside', 'set', {
       opcode: 'data_setvariableto', next: 'setError', inputs: {VALUE: [3, 'lost', [10, '']]}, fields: {VARIABLE: ['lost', 'v-lost']}
     });
@@ -229,9 +212,9 @@ describe.skipIf(!vmPath).each([
     expect(Number((await run(project('{"n":2}'))).result)).toBe(2);
   });
 
-  it('is empty outside of a function, with an error', async () => {
+  it('is empty outside of a function', async () => {
     const {lost, error} = await run(project('{"n":2}'));
     expect(lost).toBe('');
-    expect(error).toBe('This block can only be used inside a running function.');
+    expect(error).toBe('');
   });
 });

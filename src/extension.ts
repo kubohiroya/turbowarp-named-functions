@@ -1,8 +1,17 @@
-import {argumentBlockText, argumentShapesOf, argumentValue, readArgumentShape, type ArgumentShape} from './argument-blocks.js';
-import {callBlockText, callShapeOf, collectArguments, readCallShape, type CallShape} from './call-inputs.js';
+import {callBlockText, callShapeOf, collectArguments, label, readCallShape, type CallShape} from './call-inputs.js';
 import {offerCallBlocks} from './call-block-port.js';
+import {
+  definitionArguments,
+  definitionBlockText,
+  definitionBlockXml,
+  readArgumentName,
+  readRunningDefinition,
+  type ShownArgument,
+  type DefinitionValues
+} from './definition-block.js';
+import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
-import {hasNameConflict, sameSprite} from './function-registry.js';
+import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
 import {extensionConfig} from './config';
@@ -35,7 +44,7 @@ interface BlockDefinition {
   blockType: BlockTypeName;
   text: string;
   arguments: Record<string, DefinitionArgument>;
-  /** The text and arguments are an example; the palette has one block for each function or argument. */
+  /** The text and arguments are an example: each placed block has its own, in its mutation. */
   dynamic?: boolean;
 }
 
@@ -52,9 +61,28 @@ export const DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 export const DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
 /** Opcode of the call blocks with one input per argument. */
 export const CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
-/** Opcode of the blocks that report one argument and show its name. */
+/** Opcode of the hat that shows the arguments of its function as blocks. */
+export const DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
+/** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
 export const NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
+/** Every hat that defines a function. */
+export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
+
+/** What the hat in the palette defines. */
+const NEW_DEFINITION: DefinitionValues = {
+  name: 'my_function',
+  scope: 'global',
+  description: '',
+  schema: JSON.stringify({
+    type: 'object',
+    properties: {a: {type: 'number'}, b: {type: 'number'}},
+    required: ['a', 'b'],
+    additionalProperties: false
+  }),
+  returns: '',
+  exportAs: 'none'
+};
 
 const PALETTE_REFRESH_DELAY_MS = 100;
 
@@ -69,7 +97,10 @@ export const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes = {
   additionalProperties: `${extensionConfig.id}_schemaAdditionalProperties`
 };
 
-export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode'>;
+export type NamedFunctionsExtensionDependencies = Omit<
+  NamedFunctionsOptions,
+  'functionHatOpcode' | 'functionHatWithArgumentsOpcode'
+>;
 
 type Args = Record<string, unknown>;
 type Util = BlockUtilityLike & {stopThisScript?: () => void};
@@ -92,11 +123,12 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
     this.paletteTimer = setTimeout(() => {
       this.paletteTimer = null;
-      if (this.shapesKey() === this.paletteShapes) return;
+      if (this.paletteKey() === this.paletteShapes) return;
       this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => undefined);
     }, PALETTE_REFRESH_DELAY_MS);
   };
   private readonly withdrawCallBlocks: () => void;
+  private readonly withdrawDefinitionBlocks: () => void;
   private unregisterFixedInputEditors: () => void;
   /**
    * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -119,6 +151,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       this.functions = createNamedFunctions({
         ...deps,
         functionHatOpcode: DEFINE_FUNCTION_OPCODE,
+        functionHatWithArgumentsOpcode: DEFINE_WITH_ARGUMENTS_OPCODE,
         schemaBlockOpcodes: SCHEMA_BLOCK_OPCODES
       });
     } catch (error) {
@@ -132,6 +165,11 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
       }
     });
+    this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
+      hatOpcode: DEFINE_WITH_ARGUMENTS_OPCODE,
+      argumentOpcode: NAMED_ARGUMENT_OPCODE,
+      definitionBlock: (values) => this.definitionBlock(values)
+    });
     this.upgradeScopes();
     this.runtime.on('PROJECT_LOADED', this.upgradeScopes);
     this.runtime.on('PROJECT_CHANGED', this.upgradeScopes);
@@ -143,6 +181,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public dispose(): void {
     this.withdrawCallBlocks();
+    this.withdrawDefinitionBlocks();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeScopes);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeScopes);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
@@ -156,20 +195,19 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public getInfo(): Record<string, unknown> {
     const shapes = this.callShapes();
-    const argumentShapes = this.argumentShapes();
-    this.paletteShapes = this.shapesKey(shapes, argumentShapes);
+    const editedArguments = this.editedArguments();
+    this.paletteShapes = this.paletteKey(shapes, editedArguments);
     return {
       id: extensionConfig.id,
       name: Scratch.translate(definitions.extensionName),
       docsURI: extensionConfig.docsURI,
       blockIconURI: extensionConfig.blockIconURI,
       blocks: blockDefinitions.flatMap((block) =>
-        {
-        if (!block.dynamic) return [this.toScratchBlock(block)];
-        return block === callBlockDefinition
-          ? this.toCallBlocks(block, shapes)
-          : this.toArgumentBlocks(block, argumentShapes);
-      }
+        !block.dynamic
+          ? [this.toScratchBlock(block)]
+          : block === callBlockDefinition
+            ? this.toCallBlocks(block, shapes)
+            : this.toDefinitionBlocks(block, editedArguments)
       ),
       menus: Object.fromEntries(
         Object.entries(menuDefinitions).map(([id, menu]) => [
@@ -192,6 +230,25 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public defineFunction(args: Args, util?: Util): boolean {
     return this.functions.matchHat(Scratch.Cast.toString(args.NAME), util?.thread);
+  }
+
+  /** The hat that shows its arguments. What it defines is in its mutation; see `definition-block.ts`. */
+  public defineFunctionWithArguments(args: Args, util?: Util): boolean {
+    const name = readRunningDefinition(args, util);
+    return name !== null && this.functions.matchHat(name, util?.thread);
+  }
+
+  /** One argument by its exact name. Empty outside a running function, such as in a hat that is being tried. */
+  public namedArgument(args: Args, util?: Util): string | number | boolean {
+    const name = readArgumentName(args, util);
+    let values: unknown;
+    try {
+      values = this.functions.argumentsFor(util?.thread);
+    } catch {
+      return '';
+    }
+    const known = name !== null && typeof values === 'object' && values !== null && Object.hasOwn(values, name);
+    return known ? toScratchValue((values as Record<string, unknown>)[name]) : '';
   }
 
   /**
@@ -242,15 +299,6 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return this.guard('', () =>
       toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), Scratch.Cast.toString(args.PATH)))
     );
-  }
-
-  /** One block per argument of the edited sprite's functions. See `argument-blocks.ts`. */
-  public namedArgument(args: Args, util?: Util): string | number | boolean {
-    const shape = readArgumentShape(args, util);
-    return this.guard<string | number | boolean>(shape?.boolean ? false : '', () => {
-      if (!shape) throw new Error('This block does not say which argument it reports.');
-      return argumentValue(shape, this.functions.argumentsFor(util?.thread));
-    });
   }
 
   public functionArgumentsJson(_args: Args, util?: Util): string {
@@ -370,11 +418,11 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         createFixedInputEditorDefinitions((where, name, scope) => {
           const target = this.runtime.getTargetById?.(where.targetId);
           return target !== undefined &&
-            hasNameConflict(this.runtime.targets, DEFINE_FUNCTION_OPCODE, {target, blockId: where.blockId, name, scope});
+            hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES, {target, blockId: where.blockId, name, scope});
         }, {
           list: () => schemaNames(this.functions.schemas().schemas),
           resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-        }),
+        }, (values) => this.definitionBlock(values)),
         this.runtime
       ));
       // Called only while a dialog is open, after the constructor has created the functions.
@@ -446,43 +494,6 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     }
   }
 
-  /** The arguments of the functions that the edited sprite defines: only their scripts can use them. */
-  private argumentShapes(): ArgumentShape[] {
-    const target = this.runtime.getEditingTarget?.() ?? undefined;
-    if (!target) return [];
-    try {
-      return argumentShapesOf(
-        this.functions.visible(target).filter((definition) => sameSprite(definition.target, target))
-      );
-    } catch {
-      // A broken definition must not break the block palette.
-      return [];
-    }
-  }
-
-  private shapesKey(calls = this.callShapes(), args = this.argumentShapes()): string {
-    return JSON.stringify([calls, args]);
-  }
-
-  private toArgumentBlocks(block: BlockDefinition, shapes: readonly ArgumentShape[]): Record<string, unknown>[] {
-    return [
-      {...this.toArgumentBlock(block, {name: '', boolean: false}), hideFromPalette: true},
-      ...shapes.map((shape) => this.toArgumentBlock(block, shape))
-    ];
-  }
-
-  private toArgumentBlock(block: BlockDefinition, shape: ArgumentShape): Record<string, unknown> {
-    return {
-      opcode: block.opcode,
-      blockType: shape.boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
-      isDynamic: true,
-      disableMonitor: true,
-      text: argumentBlockText(shape),
-      arguments: {},
-      namedArgument: shape
-    };
-  }
-
   /**
    * The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
    * Without that, a project whose functions are not callable from the edited sprite could not run.
@@ -515,6 +526,115 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       ),
       namedFunction: shape
     };
+  }
+
+  /** The hat for these values, with its argument blocks. A schema that cannot be read shows no arguments. */
+  private definitionBlock(values: DefinitionValues): DefinitionBlock {
+    let parameters: ShownArgument[] = [];
+    try {
+      parameters = definitionArguments(
+        parseSchema(values.schema, 'args schema', true, {
+          resolveSchema: (reference, label) =>
+            resolveSchemaReference(this.functions.schemas().schemas, reference, label)
+        })
+      );
+    } catch {
+      // The function is reported as broken where it is used; its hat must still be shown.
+    }
+    const japanese = isJapanese(Scratch.translate);
+    return {
+      info: {
+        opcode: 'defineFunctionWithArguments',
+        blockType: Scratch.BlockType.HAT,
+        isDynamic: true,
+        isEdgeActivated: false,
+        // An editor gives a dynamic block no icon, and the icon is what opens the form.
+        text: `[ICON] ${
+          japanese
+            ? definitionBlockText(values.name, parameters, '関数', 'を定義する')
+            : definitionBlockText(values.name, parameters, Scratch.translate('define'))
+        }`,
+        arguments: {
+          ICON: {type: Scratch.ArgumentType.IMAGE, dataURI: extensionConfig.blockIconURI},
+          ...Object.fromEntries(
+            parameters.map(({input, boolean}) => [
+              input,
+              {type: boolean ? Scratch.ArgumentType.BOOLEAN : Scratch.ArgumentType.STRING}
+            ])
+          )
+        },
+        namedDefinition: values
+      },
+      arguments: parameters.map(({input, name, boolean}) => ({
+        input,
+        name,
+        info: this.argumentInfo({name, boolean})
+      }))
+    };
+  }
+
+  /** The `mutation.blockInfo` of an argument block: the same in a hat, in the palette, and in a script. */
+  private argumentInfo({name, boolean}: Pick<ShownArgument, 'name' | 'boolean'>): Record<string, unknown> {
+    return {
+      opcode: 'namedArgument',
+      blockType: boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
+      isDynamic: true,
+      disableMonitor: true,
+      text: label(name),
+      arguments: {},
+      argumentName: name
+    };
+  }
+
+  /** The arguments of the functions the edited sprite defines, each name and shape once: only its scripts can use them. */
+  private editedArguments(): Pick<ShownArgument, 'name' | 'boolean'>[] {
+    const target = this.runtime.getEditingTarget?.() ?? undefined;
+    if (!target) return [];
+    try {
+      const shown = new Map<string, Pick<ShownArgument, 'name' | 'boolean'>>();
+      for (const definition of this.functions.visible(target)) {
+        if (!sameSprite(definition.target, target)) continue;
+        for (const {name, boolean} of definitionArguments(definition.parameters)) {
+          // A block without any text could not be picked out in the palette.
+          if (name.trim() !== '') shown.set(JSON.stringify([name, boolean]), {name, boolean});
+        }
+      }
+      return [...shown.values()];
+    } catch {
+      // A broken definition must not break the block palette.
+      return [];
+    }
+  }
+
+  private paletteKey(calls = this.callShapes(), named = this.editedArguments()): string {
+    return JSON.stringify([calls, named]);
+  }
+
+  /**
+   * Both opcodes are declared hidden, for the VM. The palette has one hat, with its argument blocks in it,
+   * and one argument block for each argument of the edited sprite's functions.
+   */
+  private toDefinitionBlocks(
+    block: BlockDefinition,
+    editedArguments: readonly Pick<ShownArgument, 'name' | 'boolean'>[]
+  ): Record<string, unknown>[] {
+    const {info, arguments: parameters} = this.definitionBlock(NEW_DEFINITION);
+    if (block.opcode === 'namedArgument') {
+      return [
+        {...parameters[0]!.info, hideFromPalette: true},
+        ...editedArguments.map((argument) => this.argumentInfo(argument))
+      ];
+    }
+    return [
+      {...info, hideFromPalette: true},
+      {
+        blockType: Scratch.BlockType.XML,
+        xml: definitionBlockXml(
+          {type: DEFINE_WITH_ARGUMENTS_OPCODE, info},
+          parameters.map((parameter) => ({input: parameter.input, type: NAMED_ARGUMENT_OPCODE, info: parameter.info}))
+        )
+      }
+    ];
   }
 
   private toScratchBlock(block: BlockDefinition): Record<string, unknown> {

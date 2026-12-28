@@ -2,6 +2,8 @@
 // See vm-integration.test.ts for SCRATCH_VM_PATH. Needs the thread execution port of the Plus VM.
 import {createRequire} from 'node:module';
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {CALL_BLOCKS_PORT, type CallBlocksPort} from '../src/call-block-port.js';
+import {DEFINITION_BLOCKS_PORT, type DefinitionBlock, type DefinitionBlocksPort} from '../src/definition-block-port.js';
 import {NamedFunctionsExtension} from '../src/extension.js';
 import type {RuntimeLike} from '../src/runtime-types.js';
 
@@ -14,6 +16,7 @@ interface VM {
     greenFlag(): void;
     _step(): void;
     getSpriteTargetByName(name: string): {
+      id: string;
       lookupVariableByNameAndType(name: string, type: string): {value: unknown};
     };
     getThreadExecutionPort?: unknown;
@@ -39,6 +42,7 @@ interface Node {
   inputs: Record<string, Node | string>;
   branches?: Record<string, Node[]>;
   fields?: Record<string, unknown>;
+  mutation?: Record<string, unknown>;
 }
 
 const node = (opcode: string, inputs: Node['inputs'] = {}, rest: Partial<Node> = {}): Node => ({opcode, inputs, ...rest});
@@ -68,14 +72,52 @@ const functions: Record<string, Node[]> = {
   pong: [when('1', '0'), giveBack(add(multiply(n(), '100'), call('ping', minus('1'))))]
 };
 
-function buildProject(expression: Node) {
+const schema = '{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}';
+
+/** The blocks that show the arguments, in place of the ones that take their names as text. */
+interface ShownBlocks {
+  definitions: DefinitionBlocksPort;
+  callOpcode: string;
+  callInfo: Record<string, unknown>[];
+}
+
+function shownBlocks(vm: VM): ShownBlocks {
+  const ports = vm.runtime as unknown as Record<symbol, unknown>;
+  const calls = ports[CALL_BLOCKS_PORT] as CallBlocksPort;
+  return {
+    definitions: ports[DEFINITION_BLOCKS_PORT] as DefinitionBlocksPort,
+    callOpcode: calls.opcode,
+    callInfo: calls.callBlocks(vm.runtime.getSpriteTargetByName('S').id)
+  };
+}
+
+const mutation = (blockInfo: unknown) => ({mutation: {tagName: 'mutation', children: [], blockInfo}});
+
+function buildProject(expression: Node, shown?: ShownBlocks) {
+  const define = (name: string): DefinitionBlock => shown!.definitions.definitionBlock({
+    name, scope: 'global', description: name, schema, returns: '', exportAs: 'none'
+  });
+  /** The same expression with an argument block, or a call block with an input for `n`. */
+  const show = (item: Node): Node => {
+    if (item.opcode === `${ID}_functionArgument`) {
+      return node(shown!.definitions.argumentOpcode, {}, mutation(define('any').arguments[0]!.info));
+    }
+    if (item.opcode === `${ID}_callFunction`) {
+      const value = ((item.inputs.ARGS as Node).inputs.STRING2 as Node).inputs.STRING1!;
+      const info = shown!.callInfo.find((entry) => (entry.namedFunction as {name: string}).name === item.inputs.NAME);
+      return node(shown!.callOpcode, {ARG1: value}, mutation(info));
+    }
+    return item;
+  };
   const blocks: Record<string, Block> = {};
   let count = 0;
-  const place = (item: Node, parent: string | null, extra: Block = {}): string => {
+  const place = (given: Node, parent: string | null, extra: Block = {}): string => {
+    const item = shown ? show(given) : given;
     const id = `b${count++}`;
     const inputs: Record<string, unknown> = {};
     blocks[id] = {
-      opcode: item.opcode, next: null, parent, inputs, fields: item.fields ?? {}, shadow: false, topLevel: false, ...extra
+      opcode: item.opcode, next: null, parent, inputs, fields: item.fields ?? {}, shadow: false, topLevel: false,
+      ...(item.mutation ? {mutation: item.mutation} : {}), ...extra
     };
     for (const [name, value] of Object.entries(item.inputs)) {
       inputs[name] = typeof value === 'string' ? [1, [10, value]] : [3, place(value, id), [10, '']];
@@ -95,8 +137,16 @@ function buildProject(expression: Node) {
     const id = place(hat, null, {topLevel: true, x: 0, y: 0});
     blocks[id]!.next = placeStack(body, id);
   };
-  const schema = '{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}';
   for (const [name, body] of Object.entries(functions)) {
+    if (shown) {
+      const made = define(name);
+      const {input, info} = made.arguments[0]!;
+      const hat = place(node(shown.definitions.hatOpcode, {}, mutation(made.info)), null, {topLevel: true, x: 0, y: 0});
+      const argument = place(node(shown.definitions.argumentOpcode, {}, mutation(info)), hat, {shadow: true});
+      blocks[hat]!.inputs = {[input]: [1, argument]};
+      blocks[hat]!.next = placeStack(body, hat);
+      continue;
+    }
     script(node(`${ID}_defineFunction`, {NAME: name, DESCRIPTION: name, SCHEMA: schema}, {fields: {EXPORT: ['none', null]}}), body);
   }
   script(node('event_whenflagclicked'), [
@@ -120,9 +170,14 @@ function buildProject(expression: Node) {
   };
 }
 
-describe.skipIf(!hasPort()).each([{compiler: true}, {compiler: false}])(
-  'recursion on a real Plus VM (compiler: $compiler)',
-  ({compiler}) => {
+describe.skipIf(!hasPort()).each([
+  {compiler: true, arguments: 'as text'},
+  {compiler: false, arguments: 'as text'},
+  {compiler: true, arguments: 'as blocks'},
+  {compiler: false, arguments: 'as blocks'}
+])(
+  'recursion on a real Plus VM (compiler: $compiler, arguments $arguments)',
+  ({compiler, arguments: style}) => {
     afterEach(() => {
       vi.unstubAllGlobals();
     });
@@ -141,6 +196,8 @@ describe.skipIf(!hasPort()).each([{compiler: true}, {compiler: false}])(
       vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
       try {
         await vm.loadProject(buildProject(expression));
+        // The call blocks are made from the functions of the project just loaded.
+        if (style === 'as blocks') await vm.loadProject(buildProject(expression, shownBlocks(vm)));
         const sprite = vm.runtime.getSpriteTargetByName('S');
         const read = (name: string) => sprite.lookupVariableByNameAndType(name, '').value;
         vm.runtime.greenFlag();

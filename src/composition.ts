@@ -75,6 +75,8 @@ export interface NamedFunctionsOptions {
   runtime: RuntimeLike;
   /** Opcode of the consumer extension's `define function` hat, e.g. `myextension_defineFunction`. */
   functionHatOpcode: string;
+  /** Opcode of a hat that keeps its definition in its mutation and shows its arguments as blocks, if any. */
+  functionHatWithArgumentsOpcode?: string;
   /**
    * Opcodes of the consumer extension's visual schema-builder blocks. When omitted, SCHEMA and
    * RETURNS accept JSON text only, exactly as before.
@@ -137,6 +139,7 @@ interface PromiseEntry {
 
 class NamedFunctionsImpl implements NamedFunctions {
   private readonly dispatcher: FunctionDispatcher;
+  private readonly hatOpcodes: readonly string[];
   private readonly promises = new Map<string, PromiseEntry>();
   private readonly waiting: Array<() => void> = [];
   private inFlight = 0;
@@ -147,8 +150,12 @@ class NamedFunctionsImpl implements NamedFunctions {
   public constructor(private readonly options: NamedFunctionsOptions) {
     this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
     this.maxRetained = Math.max(1, options.maxRetainedPromises ?? 256);
+    this.hatOpcodes = [
+      options.functionHatOpcode,
+      ...(options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : [])
+    ];
     const dispatcherOptions = {
-      hatOpcode: options.functionHatOpcode,
+      hatOpcodes: this.hatOpcodes,
       knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
       ...(options.timeoutMs === undefined ? {} : {timeoutMs: options.timeoutMs}),
       ...(options.setTimer ? {setTimer: options.setTimer} : {}),
@@ -161,10 +168,10 @@ class NamedFunctionsImpl implements NamedFunctions {
   public scan(): FunctionScan {
     const opcodes = this.options.schemaBlockOpcodes;
     if (!opcodes) {
-      return scanFunctionDefinitions(this.options.runtime.targets, this.options.functionHatOpcode);
+      return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes);
     }
     const schemas = this.schemas().schemas;
-    return scanFunctionDefinitions(this.options.runtime.targets, this.options.functionHatOpcode, {
+    return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes, {
       resolveSchema: (reference, label) => resolveSchemaReference(schemas, reference, label)
     });
   }
