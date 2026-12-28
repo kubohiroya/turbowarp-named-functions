@@ -1,4 +1,5 @@
 import type {FixedInputBinding, FixedInputEditorOptions, JsonObject} from '@kubohiroya/turbowarp-extension-data-editor';
+import {projectOpcode} from './project-opcode.js';
 import {extensionConfig} from './config.js';
 import {FUNCTION_NAME_PATTERN, MAX_DESCRIPTION_LENGTH, parseSchema, type FunctionScope} from './function-registry.js';
 import {readDefinitionValues, type DefinitionValues} from './definition-block.js';
@@ -189,7 +190,7 @@ export function createFixedInputEditorDefinitions(
           description: String(values.DESCRIPTION), schema: String(values.SCHEMA), returns: String(values.RETURNS),
           exportAs: values.EXPORT === 'tool' ? 'tool' : 'none', runMode: values.RUN === 'frames' ? 'frames' : 'instant'
         });
-        const opcode = `${extensionConfig.id}_namedArgument`;
+        const opcode = projectOpcode(`${extensionConfig.id}_namedArgument`);
         return {
           blockInfo: info as JsonObject,
           shadows: parameters.map((parameter) => ({input: parameter.input, opcode, blockInfo: parameter.info as JsonObject})),

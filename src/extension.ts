@@ -12,6 +12,7 @@ import {
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
+import {projectOpcode} from './project-opcode.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
 import {extensionConfig} from './config';
@@ -116,8 +117,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly runModeChecked = new WeakSet<RuntimeTarget>();
   /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
   private readonly upgradeHats = () => {
-    upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
-    upgradeLegacyRunModes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.runModeChecked);
+    upgradeLegacyScopes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
+    upgradeLegacyRunModes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
   };
   /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
   private paletteShapes = '';
@@ -157,24 +158,26 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     try {
       this.functions = createNamedFunctions({
         ...deps,
-        functionHatOpcode: DEFINE_FUNCTION_OPCODE,
-        functionHatWithArgumentsOpcode: DEFINE_WITH_ARGUMENTS_OPCODE,
-        schemaBlockOpcodes: SCHEMA_BLOCK_OPCODES
+        functionHatOpcode: projectOpcode(DEFINE_FUNCTION_OPCODE),
+        functionHatWithArgumentsOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
+        schemaBlockOpcodes: Object.fromEntries(
+          Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, projectOpcode(opcode)])
+        ) as unknown as SchemaBlockOpcodes
       });
     } catch (error) {
       this.unregisterFixedInputEditors();
       throw error;
     }
     this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
-      opcode: CALL_WITH_INPUTS_OPCODE,
+      opcode: projectOpcode(CALL_WITH_INPUTS_OPCODE),
       callBlocks: (targetId) => {
         const target = this.runtime.getTargetById?.(targetId);
         return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
       }
     });
     this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
-      hatOpcode: DEFINE_WITH_ARGUMENTS_OPCODE,
-      argumentOpcode: NAMED_ARGUMENT_OPCODE,
+      hatOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
+      argumentOpcode: projectOpcode(NAMED_ARGUMENT_OPCODE),
       definitionBlock: (values) => this.definitionBlock(values)
     });
     this.upgradeHats();
@@ -435,7 +438,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         createFixedInputEditorDefinitions((where, name, scope) => {
           const target = this.runtime.getTargetById?.(where.targetId);
           return target !== undefined &&
-            hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES, {target, blockId: where.blockId, name, scope});
+            hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(projectOpcode), {target, blockId: where.blockId, name, scope});
         }, {
           list: () => schemaNames(this.functions.schemas().schemas),
           resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
