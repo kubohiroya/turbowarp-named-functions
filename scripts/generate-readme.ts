@@ -104,6 +104,8 @@ for (const locale of LOCALES) {
   }
 }
 
+await updateSiteReference();
+
 if (errors.length > 0) {
   throw new Error(errors.join('\n'));
 }
@@ -146,4 +148,58 @@ function formatDefault(value: BlockArgument['defaultValue']): string {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The complete block reference of the English guide. `generate-fixed-input-docs.mjs` adds its help to it. */
+async function updateSiteReference(): Promise<void> {
+  const url = new URL('../site/index.html', import.meta.url);
+  const page = await readFile(url, 'utf8');
+  const count = `${definitions.blocks.length} blocks`;
+  const list = definitions.blocks
+    .map((block) => `<li><a href="#block-${block.opcode}"><code>${escapeHtml(block.text)}</code></a></li>`)
+    .join('\n');
+  const entries = definitions.blocks.map((block) => renderSiteBlock(block, fixedInputHelp(page, block.opcode))).join('\n');
+  const next = page
+    .replace(/(>Complete block reference \()\d+ blocks(?=\)<)/, (_all, before: string) => before + count)
+    .replace(/(<p>All )\d+ blocks(?= are documented below)/, (_all, before: string) => before + count)
+    .replace(
+      /(<nav aria-label="Block reference"><ul>)[\s\S]*?(<\/ul><\/nav>\n)[\s\S]*<\/article>(?=\n<p><a href="[^"]*">Repository guide and examples)/,
+      (_all, start: string, end: string) => `${start}${list}\n${end}${entries}`
+    );
+  if (!next.includes(`${list}\n</ul></nav>\n${entries}`)) throw new Error('site/index.html has no complete block reference to update.');
+  if (checkOnly) {
+    if (next !== page) errors.push('site/index.html complete block reference is not up to date.');
+  } else {
+    await writeFile(url, next);
+  }
+}
+
+function fixedInputHelp(page: string, opcode: string): string {
+  const article = page.match(new RegExp(`<article id="block-${opcode}"[^>]*>[\\s\\S]*?</article>`))?.[0] ?? '';
+  return article.match(/<!-- BEGIN FIXED INPUT HELP -->[\s\S]*?<!-- END FIXED INPUT HELP -->/)?.[0] ?? '';
+}
+
+function renderSiteBlock(block: BlockDefinition, help: string): string {
+  const rows = Object.entries(block.arguments ?? {}).map(([name, argument]) => {
+    const items = argument.menu ? definitions.menus?.[argument.menu]?.items : undefined;
+    const choices = items === undefined
+      ? ''
+      : typeof items === 'string'
+        ? LOCALES[0]!.dynamicChoices
+        : `<ul>${items.map((item) => `<li><code>${escapeHtml(typeof item === 'string' ? item : item.value)}</code></li>`).join('')}</ul>`;
+    return `<tr><th scope="row"><code>${escapeHtml(name)}</code></th><td>${argument.type}</td>` +
+      `<td><code>${escapeHtml(String(argument.defaultValue))}</code></td><td>${choices}</td></tr>`;
+  });
+  const table = rows.length === 0
+    ? '<p>This block has no arguments.</p>'
+    : '<div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th>' +
+      `<th>Menu choices</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+  const description = escapeHtml(block.description).replace(/`([^`]+)`/g, '<code>$1</code>');
+  return `<article id="block-${block.opcode}" class="block-reference-entry"><h3><code>${escapeHtml(block.text)}</code></h3>` +
+    `<p>${description}</p><p>Block type: ${block.blockType}. Opcode: <code>${block.opcode}</code>. ` +
+    `<a href="#block-${block.opcode}">Permanent link</a></p>${table}${help}</article>`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }

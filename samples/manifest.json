@@ -16,6 +16,25 @@
         }
       ],
       "instructions": "The named function returns Hello, TurboWarp!."
+    },
+    {
+      "name": "map-filter-reduce",
+      "title": "Filter, map, and reduce a list",
+      "checks": [
+        {
+          "variable": "kept",
+          "equals": "[4,5]"
+        },
+        {
+          "variable": "doubled",
+          "equals": "[8,10]"
+        },
+        {
+          "variable": "total",
+          "equals": 18
+        }
+      ],
+      "instructions": "Functions pick the numbers over 3, double them, and add them up: [4,5], [8,10], 18."
     }
   ]
 }

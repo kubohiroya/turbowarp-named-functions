@@ -53,7 +53,11 @@ function zip(entries) {
 function assertArgumentStorage(id, block, definition, menus) {
   const fields = [];
   const inputs = [];
-  for (const [name, argument] of Object.entries(definition.arguments ?? {})) {
+  // A dynamic block has its own arguments, in its mutation. Its icon is an image, not an input.
+  const blockArguments = definition.dynamic
+    ? Object.fromEntries(Object.entries(block.mutation.blockInfo.arguments).filter(([, {type}]) => type !== 'image'))
+    : definition.arguments ?? {};
+  for (const [name, argument] of Object.entries(blockArguments)) {
     const isField = argument.menu !== undefined && !menus[argument.menu].acceptReporters;
     (isField ? fields : inputs).push(name);
   }

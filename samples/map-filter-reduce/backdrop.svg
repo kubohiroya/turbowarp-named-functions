@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360" viewBox="0 0 480 360">
+<rect width="480" height="360" fill="#f1f5f9"/><g font-family="sans-serif" fill="#172b4d">
+<text x="18" y="34" font-size="22" font-weight="bold">Named Functions: filter, map, reduce</text>
+<text x="18" y="65" font-size="14">Click the green flag. The list is [1,2,3,4,5].</text>
+<text x="18" y="90" font-size="14">Pick the numbers over 3, double them, then add them up.</text>
+<text x="18" y="321" font-size="12">Change the list or a function, and run again.</text>
+<text x="18" y="345" font-size="12">No account, API key, camera, or external device required.</text>
+</g></svg>

@@ -19,6 +19,10 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 緑の旗を押します。
 `defineFunction`で引数を受け、`functionArgument`・`returnValue`・`callFunction`で挨拶を返す。サンプルの元データと期待結果は[`samples/README.md`](samples/README.md)に記載しています。
 
+[**filter・map・reduceのデモを開く**](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fmap-filter-reduce.sb3) · [SB3をダウンロード](https://kubohiroya.github.io/turbowarp-named-functions/samples/map-filter-reduce.sb3)
+
+緑の旗を押すと、3より大きい数を選び、2倍にして、合計します。結果は順に`[4,5]`、`[8,10]`、`18`です。
+
 `pnpm run samples:build`でSB3を再生成し、`pnpm run samples:check`で更新漏れと生成処理を確認します。
 
 ## できること
@@ -26,6 +30,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 - `define function`ハットで関数を定義する（名前、範囲〔このスプライトのみ／すべてのスプライト〕、説明、引数のJSON Schema）
 - 関数を名前で呼び出す、またはそのスプライトが呼べる関数の選択肢から選んで呼び出す
 - 名前で呼び出して結果を待つ（`call function`）、または開始してあとで待つ（`start function`、`await`、`await all`）
+- JSON配列の各項目に関数を適用する（`map`、`filter`、`reduce`）
 - 関数を実行する前に、引数をスキーマで検査する（コード生成を使わない）
 - TurboWarp Plusのランタイムでは、呼び出したブロックの中で関数を実行し、関数が自分自身を呼ぶ（再帰する）こともできる。素のTurboWarpでは、再帰を待ち続けずにエラーにする
 - ほかの拡張が自分のブロックと組み合わせて同じ機能を使えるよう、Composition APIを提供する
