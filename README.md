@@ -581,6 +581,19 @@ extension the new names, so it would not find the functions of the project.
 - The `module` mode uses the `./bundle-module` entry, so that the members share their common
   dependencies. This extension has no runtime dependency of its own to share.
 
+In either mode, add `"blockEditorRegistrations": true` to the bundle in `embedded-extensions.json`, so that
+the forms opened from a block's icon, such as the one of a function definition, work in TurboWarp Plus
+Editor. Without it, functions still run, but the icon opens nothing.
+
+```json
+{
+  "id": "projectbundle",
+  "name": "Project Extension Bundle",
+  "members": ["kubohiroyanamedfunctions", "kubohiroyayamljson"],
+  "blockEditorRegistrations": true
+}
+```
+
 ```js
 import {bundleModuleMetadata, createExtension} from '@kubohiroya/turbowarp-named-functions/bundle-module';
 ```
