@@ -28,7 +28,7 @@ import {validateAgainstSchema} from './schema-validator.js';
  */
 
 export interface FunctionDispatcherOptions {
-  hatOpcode: string;
+  hatOpcodes: readonly string[];
   /** Names that have a `define function` hat. Used to fail fast on unknown names. */
   knownNames: () => ReadonlySet<string>;
   timeoutMs?: number;
@@ -271,7 +271,7 @@ export class FunctionDispatcher {
     this.running.set(invocation.name, invocation);
     this.starting = invocation;
     invocation.startedAtStep = this.step;
-    this.runtime.startHats(this.options.hatOpcode);
+    for (const opcode of this.options.hatOpcodes) this.runtime.startHats(opcode);
   }
 
   private afterStep(): void {

@@ -37,6 +37,24 @@
       }
     },
     {
+      "opcode": "defineFunctionWithArguments",
+      "blockType": "HAT",
+      "dynamic": true,
+      "text": "define my_function [ARG1] [ARG2]",
+      "description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; use `function argument` there.",
+      "descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では`function argument`を使ってください。",
+      "arguments": {
+        "ARG1": {
+          "type": "STRING",
+          "defaultValue": "a"
+        },
+        "ARG2": {
+          "type": "STRING",
+          "defaultValue": "b"
+        }
+      }
+    },
+    {
       "opcode": "defineSchema",
       "blockType": "HAT",
       "text": "define schema [NAME] version [VERSION]",
@@ -203,6 +221,15 @@
           "defaultValue": "a"
         }
       }
+    },
+    {
+      "opcode": "namedArgument",
+      "blockType": "REPORTER",
+      "dynamic": true,
+      "text": "a",
+      "description": "The value of one argument, by its name. These blocks come from the hat that shows its arguments, not from the palette. Outside a running function, or when the definition no longer has the argument, it is empty.",
+      "descriptionJa": "名前の付いた引数1つの値です。パレットにはなく、引数を並べたハットから取り出します。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
+      "arguments": {}
     },
     {
       "opcode": "functionArgumentsJson",

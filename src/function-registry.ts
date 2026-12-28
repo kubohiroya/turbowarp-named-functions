@@ -1,4 +1,5 @@
 import {readLiteralInput, readOptionalLiteralInput} from './block-literals.js';
+import {readDefinitionValues} from './definition-block.js';
 import type {RuntimeTarget, SerializedBlock} from './runtime-types.js';
 import {validateSchemaDefinition} from './schema-validator.js';
 
@@ -53,7 +54,7 @@ export interface FunctionScanOptions {
  */
 export function scanFunctionDefinitions(
   targets: readonly RuntimeTarget[],
-  hatOpcode: string,
+  hatOpcode: string | readonly string[],
   options: FunctionScanOptions = {}
 ): FunctionScan {
   const scanned: Array<{definition: FunctionDefinition; where: string}> = [];
@@ -64,7 +65,7 @@ export function scanFunctionDefinitions(
     const targetName = target.getName?.() ?? (target.isStage ? 'Stage' : 'sprite');
     const blocks = target.blocks._blocks;
     for (const block of Object.values(blocks)) {
-      if (block.opcode !== hatOpcode || block.topLevel === false) continue;
+      if (!isHat(block, hatOpcode)) continue;
       const where = `${targetName} (block ${block.id})`;
       try {
         scanned.push({definition: readDefinition(block, blocks, targetName, target, options), where});
@@ -142,7 +143,7 @@ export function upgradeLegacyScopes(
  */
 export function hasNameConflict(
   targets: readonly RuntimeTarget[],
-  hatOpcode: string,
+  hatOpcode: string | readonly string[],
   candidate: {target: RuntimeTarget; blockId: string; name: string; scope: FunctionScope}
 ): boolean {
   const name = candidate.name.trim();
@@ -150,12 +151,12 @@ export function hasNameConflict(
     if (target.isOriginal === false) continue;
     const blocks = target.blocks._blocks;
     for (const block of Object.values(blocks)) {
-      if (block.opcode !== hatOpcode || block.topLevel === false || block.id === candidate.blockId) continue;
+      if (!isHat(block, hatOpcode) || block.id === candidate.blockId) continue;
       let other: string;
       let otherScope: FunctionScope;
       try {
-        other = readLiteralInput(block, blocks, 'NAME').trim();
-        otherScope = readScope(block);
+        ({name: other, scope: otherScope} = readHat(block, blocks));
+        other = other.trim();
       } catch {
         continue;
       }
@@ -225,25 +226,27 @@ function readDefinition(
   target: RuntimeTarget,
   options: FunctionScanOptions
 ): FunctionDefinition {
-  const name = readLiteralInput(block, blocks, 'NAME').trim();
+  const values = readHat(block, blocks);
+  const name = values.name.trim();
   if (!FUNCTION_NAME_PATTERN.test(name)) {
     throw new Error('function name must be 1-64 letters, digits, "_" or "-"');
   }
-  const description = readLiteralInput(block, blocks, 'DESCRIPTION').trim();
+  const description = readHatText(block, blocks, 'DESCRIPTION', 'description').trim();
   if (description.length > MAX_DESCRIPTION_LENGTH) {
     throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
   }
-  const parameters = parseSchema(readLiteralInput(block, blocks, 'SCHEMA'), 'args schema', true, options);
-  const returnsText = readOptionalLiteralInput(block, blocks, 'RETURNS');
+  const parameters = parseSchema(readHatText(block, blocks, 'SCHEMA', 'schema'), 'args schema', true, options);
+  const stored = readDefinitionValues(block.mutation);
+  const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, 'RETURNS');
   const returns = returnsText === undefined || returnsText.trim() === ''
     ? undefined
     : parseSchema(returnsText, 'returns schema', false, options);
-  const exportValue = String(block.fields?.EXPORT?.value ?? 'none');
+  const exportValue = stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? 'none');
   const exportAs = exportValue === 'tool' ? 'tool' : 'none';
   if (exportAs === 'tool' && description.length === 0) {
     throw new Error('a function exported as a tool needs a description');
   }
-  const scope = readScope(block);
+  const {scope} = values;
   if (exportAs === 'tool' && scope !== 'global') {
     throw new Error('a function exported as a tool must be for all sprites');
   }
@@ -257,6 +260,28 @@ function readDefinition(
     targetName,
     target,
     blockId: block.id
+  };
+}
+
+function isHat(block: SerializedBlock, hatOpcode: string | readonly string[]): boolean {
+  return block.topLevel !== false &&
+    (typeof hatOpcode === 'string' ? block.opcode === hatOpcode : hatOpcode.includes(block.opcode));
+}
+
+/** A hat that shows its arguments keeps its values in the mutation; `define function` in its inputs. */
+function readHatText(
+  block: SerializedBlock,
+  blocks: Record<string, SerializedBlock>,
+  input: 'NAME' | 'DESCRIPTION' | 'SCHEMA',
+  key: 'name' | 'description' | 'schema'
+): string {
+  return readDefinitionValues(block.mutation)?.[key] ?? readLiteralInput(block, blocks, input);
+}
+
+function readHat(block: SerializedBlock, blocks: Record<string, SerializedBlock>): {name: string; scope: FunctionScope} {
+  return {
+    name: readHatText(block, blocks, 'NAME', 'name'),
+    scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
   };
 }
 

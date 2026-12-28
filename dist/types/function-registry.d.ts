@@ -42,7 +42,7 @@ export interface FunctionScanOptions {
  * Reads every `define function` hat in the project. NAME, DESCRIPTION, and SCHEMA are part of the
  * tool contract sent to the model before any script runs, so they must be literal text.
  */
-export declare function scanFunctionDefinitions(targets: readonly RuntimeTarget[], hatOpcode: string, options?: FunctionScanOptions): FunctionScan;
+export declare function scanFunctionDefinitions(targets: readonly RuntimeTarget[], hatOpcode: string | readonly string[], options?: FunctionScanOptions): FunctionScan;
 /**
  * Writes `SCOPE = global` into `define function` hats saved before SCOPE existed, so the stored
  * value matches what the block shows (the menu's first choice) and a change made on the block is
@@ -56,7 +56,7 @@ export declare function upgradeLegacyScopes(targets: readonly RuntimeTarget[], h
  * in the project, and a sprite name is unique in its sprite and differs from every global name.
  * Hats whose NAME is not literal text are not compared.
  */
-export declare function hasNameConflict(targets: readonly RuntimeTarget[], hatOpcode: string, candidate: {
+export declare function hasNameConflict(targets: readonly RuntimeTarget[], hatOpcode: string | readonly string[], candidate: {
     target: RuntimeTarget;
     blockId: string;
     name: string;

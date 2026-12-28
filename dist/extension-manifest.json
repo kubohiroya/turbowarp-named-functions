@@ -98,6 +98,20 @@
       ]
     },
     {
+      "opcode": "defineFunctionWithArguments",
+      "blockType": "HAT",
+      "arguments": [
+        {
+          "id": "ARG1",
+          "type": "STRING"
+        },
+        {
+          "id": "ARG2",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "defineSchema",
       "blockType": "HAT",
       "arguments": [
@@ -158,6 +172,11 @@
     },
     {
       "opcode": "lastError",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "namedArgument",
       "blockType": "REPORTER",
       "arguments": []
     },
