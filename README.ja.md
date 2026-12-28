@@ -409,11 +409,23 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 
 [Mozilla Public License 2.0](LICENSE) (SPDX: `MPL-2.0`).
 
+## 関数の引数の編集フォーム
+
+`call function`、`call [FUNCTION]`、`start function` のアイコンを押すと、呼び出す関数の引数を1つずつ入力欄で編集できます。入力欄は、その関数の `args schema`（`define schema` の名前で指定したものを含む）から作ります。
+
+- 必須項目、型、値の範囲、選択肢は、保存前に検査します。呼び出しの検査で使わないキーワード（`format` など）は、フォームでも使いません。
+- 関数は、フォームを開くたびに、そのスプライトから呼べるものの中から名前で探します。関数名を変えたときは、フォームを開き直してください。
+- 関数名がブロックで差し込まれているときは、引数ごとの入力欄を出しません。`ARGS` の値はそのまま残ります。
+- 関数が見つからないときも入力欄を出さず、保存時に「Unknown function」と表示します。`ARGS` の値は変わりません。
+- 保存する値は、これまで通り `ARGS` のJSON文字列です。
+
+この機能には、`@kubohiroya/turbowarp-extension-data-editor` 0.12.0以降を組み込んだGUIが必要です。
+
 ## 固定引数の編集フォーム（S3-4）
 
-共通エディターの起動時フラグ `blockEditorFixedInputs` とDialogsがONのGUIでは、`defineFunction` の `EXPORT` だけを固定フォームとして登録します。旧GUI・フラグOFFでは追加登録を行いません。Schemaの正本は `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties/EXPORT`、codecと登録は `src/fixed-input-editors.ts` です。既存raw値・未変更alias・未知enumは無操作保存で書き換えず、reporterを評価しません。明示変更だけを検査し、他の引数やブロック宣言、保存形式を変更しません。
+共通エディターの起動時フラグ `blockEditorFixedInputs` とDialogsがONのGUIでは、`defineFunction` の全引数（`NAME`、`SCOPE`、`DESCRIPTION`、`SCHEMA`、`RETURNS`、`EXPORT`）を1つの固定フォームとして登録します。旧GUI・フラグOFFでは追加登録を行いません。Schemaの正本は `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties`、codecと登録は `src/fixed-input-editors.ts` です。既存raw値・未変更alias・未知enumは無操作保存で書き換えず、reporterを評価しません。明示変更だけを検査し、他の引数やブロック宣言、保存形式を変更しません。
 
-HATの直付けEXPORT dropdownはnone/toolを保存値として使用します。NAME/DESCRIPTION/SCHEMA/RETURNSを編集・実行せず、関数探索・HAT開始・tool公開はフォームの検査から呼びません。
+HATの直付けEXPORT dropdownはnone/toolを保存値として使用します。`NAME` は、選んだ範囲（`SCOPE`）にあるほかの `define function` の名前と重ならないかを検査します。フォームの検査は、関数の実行・HAT開始・tool公開を行いません。
 
 登録はoptional API（apiVersion:1）に限定し、RUNTIME_DISPOSED/明示disposeで解除します。起動フラグOFF＋再読込で従来経路へ切り戻せます。依存を戻す場合はmanifest/lock/実解決を一組で復旧します。npm公開や後続段階の動的候補は含みません。
 
