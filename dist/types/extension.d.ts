@@ -2,6 +2,8 @@ import { type NamedFunctionsOptions, type SchemaBlockOpcodes } from './compositi
 import type { BlockUtilityLike } from './runtime-types.js';
 export declare const DEFINE_FUNCTION_OPCODE: string;
 export declare const DEFINE_SCHEMA_OPCODE: string;
+/** Opcode of the call blocks with one input per argument. */
+export declare const CALL_WITH_INPUTS_OPCODE: string;
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export declare const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes;
 export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode'>;
@@ -22,6 +24,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private paletteTimer;
     /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
     private readonly schedulePaletteRefresh;
+    private readonly withdrawCallBlocks;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -74,13 +77,14 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private callByName;
     private settleCall;
     private guard;
-    /** The functions the edited sprite can call through a block with one input per argument. */
+    /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
     private callShapes;
     /**
      * The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
      * Without that, a project whose functions are not callable from the edited sprite could not run.
      */
     private toCallBlocks;
+    private toCallBlock;
     private toScratchBlock;
 }
 export {};

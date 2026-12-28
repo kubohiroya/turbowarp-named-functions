@@ -108,6 +108,22 @@ function asRecord$1(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 //#endregion
+//#region src/call-block-port.ts
+/**
+* Where an editor finds, on the VM's runtime, the blocks that call each function with one input per
+* argument. A placed block keeps the shape it was made with, so an editor that wants placed blocks to
+* follow a changed definition compares them with these and makes them again.
+*/
+var CALL_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/call-blocks/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerCallBlocks(runtime, port) {
+	const holder = runtime;
+	holder[CALL_BLOCKS_PORT] = port;
+	return () => {
+		if (holder[CALL_BLOCKS_PORT] === port) delete holder[CALL_BLOCKS_PORT];
+	};
+}
+//#endregion
 //#region src/block-literals.ts
 function readLiteralInput(block, blocks, inputName) {
 	const input = block.inputs?.[inputName];
@@ -1238,8 +1254,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"dynamic": true,
 			"text": "call add a [ARG1] b [ARG2]",
-			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with: after changing them in the definition, replace the block with a new one from the palette. Otherwise the same as `call function`.",
-			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックを置いたときのまま残ります。定義の側で変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
 			"arguments": {
 				"ARG1": {
 					"type": "NUMBER",
@@ -2077,6 +2093,9 @@ var blockDefinitions = block_definitions_default.blocks;
 var menuDefinitions = block_definitions_default.menus;
 var DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 var DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
+/** Opcode of the call blocks with one input per argument. */
+var CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
+var callBlockDefinition = blockDefinitions.find(({ dynamic }) => dynamic);
 var PALETTE_REFRESH_DELAY_MS = 100;
 /** Opcodes of the blocks that make up a `define schema` stack. */
 var SCHEMA_BLOCK_OPCODES = {
@@ -2127,6 +2146,13 @@ var NamedFunctionsExtension = class {
 			this.unregisterFixedInputEditors();
 			throw error;
 		}
+		this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
+			opcode: CALL_WITH_INPUTS_OPCODE,
+			callBlocks: (targetId) => {
+				const target = this.runtime.getTargetById?.(targetId);
+				return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
+			}
+		});
 		this.upgradeScopes();
 		this.runtime.on("PROJECT_LOADED", this.upgradeScopes);
 		this.runtime.on("PROJECT_CHANGED", this.upgradeScopes);
@@ -2136,6 +2162,7 @@ var NamedFunctionsExtension = class {
 		this.runtime.on("PROJECT_LOADED", this.restoreFixedInputEditors);
 	}
 	dispose() {
+		this.withdrawCallBlocks();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeScopes);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeScopes);
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
@@ -2338,10 +2365,10 @@ var NamedFunctionsExtension = class {
 			return fallback;
 		}
 	}
-	/** The functions the edited sprite can call through a block with one input per argument. */
-	callShapes() {
+	/** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
+	callShapes(target = this.runtime.getEditingTarget?.() ?? void 0) {
 		try {
-			return this.functions.visible(this.runtime.getEditingTarget?.() ?? void 0).flatMap((definition) => callShapeOf(definition) ?? []);
+			return this.functions.visible(target).flatMap((definition) => callShapeOf(definition) ?? []);
 		} catch {
 			return [];
 		}
@@ -2351,7 +2378,16 @@ var NamedFunctionsExtension = class {
 	* Without that, a project whose functions are not callable from the edited sprite could not run.
 	*/
 	toCallBlocks(block, shapes) {
-		const toBlock = (shape) => ({
+		return [{
+			...this.toCallBlock(block, {
+				name: "",
+				parameters: []
+			}),
+			hideFromPalette: true
+		}, ...shapes.map((shape) => this.toCallBlock(block, shape))];
+	}
+	toCallBlock(block, shape) {
+		return {
 			opcode: block.opcode,
 			blockType: Scratch.BlockType[block.blockType],
 			isDynamic: true,
@@ -2365,14 +2401,7 @@ var NamedFunctionsExtension = class {
 				defaultValue: 0
 			}])),
 			namedFunction: shape
-		});
-		return [{
-			...toBlock({
-				name: "",
-				parameters: []
-			}),
-			hideFromPalette: true
-		}, ...shapes.map(toBlock)];
+		};
 	}
 	toScratchBlock(block) {
 		const scratchBlock = {
