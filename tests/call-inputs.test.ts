@@ -14,8 +14,8 @@ const toBoolean = (value: unknown) =>
 
 beforeEach(() => {
   vi.stubGlobal('Scratch', {
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
-    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', XML: 'xml'},
+    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
     Cast: {toString: (value: unknown) => String(value), toNumber: (value: unknown) => Number(value), toBoolean},
     translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
   });

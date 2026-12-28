@@ -35,6 +35,8 @@ export interface NamedFunctionsOptions {
     runtime: RuntimeLike;
     /** Opcode of the consumer extension's `define function` hat, e.g. `myextension_defineFunction`. */
     functionHatOpcode: string;
+    /** Opcode of a hat that keeps its definition in its mutation and shows its arguments as blocks, if any. */
+    functionHatWithArgumentsOpcode?: string;
     /**
      * Opcodes of the consumer extension's visual schema-builder blocks. When omitted, SCHEMA and
      * RETURNS accept JSON text only, exactly as before.

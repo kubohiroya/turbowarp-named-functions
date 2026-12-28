@@ -38,10 +38,13 @@ export function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'param
   for (const [name, rule] of properties) {
     const type = asRecord(rule)?.type;
     if (!required.has(name) || !isParameterType(type)) return null;
-    parameters.push({input: `ARG${parameters.length + 1}`, name, type});
+    parameters.push({input: inputName(parameters.length), name, type});
   }
   return {name: definition.name, parameters};
 }
+
+/** Inputs are named by position: an argument name can be any JSON key. */
+export const inputName = (index: number): string => `ARG${index + 1}`;
 
 /** Block text such as `call add a [ARG1] b [ARG2]`. `after` is for languages with words after the name. */
 export function callBlockText(shape: CallShape, before: string, after = ''): string {
@@ -49,15 +52,22 @@ export function callBlockText(shape: CallShape, before: string, after = ''): str
   return [...head, ...shape.parameters.map(({input, name}) => `${label(name)} [${input}]`)].join(' ');
 }
 
+/** The `mutation.blockInfo` of the running dynamic block. */
+export function savedBlockInfo(
+  args: Record<string, unknown>,
+  util: BlockUtilityLike | undefined
+): Record<string, unknown> | null {
+  // The interpreter passes the mutation with the arguments, and the top of its stack is the block that
+  // starts the statement. The compiler passes no mutation, and puts the id of this very block there.
+  return asRecord((asRecord(args.mutation) ?? mutationOnStack(util))?.blockInfo);
+}
+
 /** Reads the shape of the running block, or null when the block carries none. */
 export function readCallShape(
   args: Record<string, unknown>,
   util: BlockUtilityLike | undefined
 ): CallShape | null {
-  // The interpreter passes the mutation with the arguments, and the top of its stack is the block that
-  // starts the statement. The compiler passes no mutation, and puts the id of this very block there.
-  const mutation = asRecord(args.mutation) ?? mutationOnStack(util);
-  const saved = asRecord(asRecord(mutation?.blockInfo)?.namedFunction);
+  const saved = asRecord(savedBlockInfo(args, util)?.namedFunction);
   if (!saved || typeof saved.name !== 'string' || !Array.isArray(saved.parameters)) return null;
   const parameters: CallParameter[] = [];
   for (const entry of saved.parameters) {
@@ -107,7 +117,7 @@ function mutationOnStack(util: BlockUtilityLike | undefined): Record<string, unk
 }
 
 /** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
-function label(text: string): string {
+export function label(text: string): string {
   return text.replaceAll('[', '［').replaceAll(']', '］').replaceAll('%', '％');
 }
 

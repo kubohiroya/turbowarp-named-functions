@@ -1,6 +1,8 @@
-import type {FixedInputBinding, FixedInputEditorOptions} from '@kubohiroya/turbowarp-extension-data-editor';
+import type {FixedInputBinding, FixedInputEditorOptions, JsonObject} from '@kubohiroya/turbowarp-extension-data-editor';
 import {extensionConfig} from './config.js';
 import {FUNCTION_NAME_PATTERN, MAX_DESCRIPTION_LENGTH, parseSchema, type FunctionScope} from './function-registry.js';
+import {readDefinitionValues, type DefinitionValues} from './definition-block.js';
+import type {DefinitionBlock} from './definition-block-port.js';
 import {FIXED_INPUT_CONTRACT_REVISION, fixedInputSchemaBundle} from './fixed-input-schema.js';
 
 const exportChoices: readonly string[] = ['none', 'tool'];
@@ -127,17 +129,18 @@ const nameBinding = (scope: FunctionScope, conflicts: NameConflictCheck): FixedI
 });
 
 /**
- * The `define function` dialog: every input in one save. NAME is validated against the scope chosen
- * in the dialog, so a name already used in that scope disables Save. SCHEMA and RETURNS are edited
- * by name, in a form, or as JSON text.
+ * The dialog of a hat that defines a function: every input in one save. NAME is validated against the
+ * scope chosen in the dialog, so a name already used in that scope disables Save. SCHEMA and RETURNS are
+ * edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
+ * its mutation, and `definitionBlock` makes that block from them.
  */
 export function createFixedInputEditorDefinitions(
-  conflicts: NameConflictCheck, schemas: SchemaNames
+  conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock
 ): readonly FixedInputEditorOptions[] {
-  return [{
-    apiVersion: 1, extensionId: extensionConfig.id, editorId: 'defineFunction-fixed-inputs',
-    opcodes: [`${extensionConfig.id}_defineFunction`],
-    contractId: 'turbowarp-named-functions:defineFunction', contractRevision: FIXED_INPUT_CONTRACT_REVISION,
+  const dialog = (hat: 'defineFunction' | 'defineFunctionWithArguments'): FixedInputEditorOptions => ({
+    apiVersion: 1, extensionId: extensionConfig.id, editorId: `${hat}-fixed-inputs`,
+    opcodes: [`${extensionConfig.id}_${hat}`],
+    contractId: `turbowarp-named-functions:${hat}`, contractRevision: FIXED_INPUT_CONTRACT_REVISION,
     bindings: [
       nameBinding('global', conflicts),
       choiceBinding('SCOPE', scopeChoices, {global: 'all sprites', sprite: 'this sprite only'}),
@@ -155,6 +158,31 @@ export function createFixedInputEditorDefinitions(
       ]
     }],
     validationContext: () => ({consumerId: extensionConfig.id, nowMs: Date.now(), settings: null})
+  });
+  return [dialog('defineFunction'), {
+    ...dialog('defineFunctionWithArguments'),
+    store: {
+      read: (blockInfo) => {
+        const values = readDefinitionValues({blockInfo});
+        return values && {NAME: values.name, SCOPE: values.scope, DESCRIPTION: values.description,
+          SCHEMA: values.schema, RETURNS: values.returns, EXPORT: values.exportAs};
+      },
+      write: (_blockInfo, values) => {
+        const {info, arguments: parameters} = definitionBlock({
+          name: String(values.NAME), scope: values.SCOPE === 'sprite' ? 'sprite' : 'global',
+          description: String(values.DESCRIPTION), schema: String(values.SCHEMA), returns: String(values.RETURNS),
+          exportAs: values.EXPORT === 'tool' ? 'tool' : 'none'
+        });
+        const opcode = `${extensionConfig.id}_namedArgument`;
+        return {
+          blockInfo: info as JsonObject,
+          shadows: parameters.map((parameter) => ({input: parameter.input, opcode, blockInfo: parameter.info as JsonObject})),
+          // An argument that became a Boolean, or stopped being one, has another shape in the script too.
+          follow: (type, blockInfo) => type === opcode
+            ? (parameters.find(({name}) => name === blockInfo.argumentName)?.info as JsonObject | undefined) ?? null : null
+        };
+      }
+    }
   }];
 }
 

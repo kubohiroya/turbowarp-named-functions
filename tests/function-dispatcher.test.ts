@@ -15,7 +15,7 @@ const OPCODE = 'ext_defineFunction';
 function setup(names = ['f', 'g'], timeoutMs = 30_000, runtime = new FakeRuntime()) {
   const timers: Array<{callback: () => void; ms: number; cleared: boolean}> = [];
   const dispatcher = new FunctionDispatcher(runtime, {
-    hatOpcode: OPCODE,
+    hatOpcodes: [OPCODE],
     knownNames: () => new Set(names),
     timeoutMs,
     setTimer: (callback, ms) => {

@@ -6,8 +6,8 @@ import {FakeRuntime, targetWithFunctions, targetWithSchemas} from './helpers/fak
 
 beforeEach(() => {
   vi.stubGlobal('Scratch', {
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
-    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', XML: 'xml'},
+    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
     Cast: {toString: (value: unknown) => String(value), toNumber: (value: unknown) => Number(value)},
     translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
   });
@@ -52,7 +52,8 @@ describe('Japanese labels', () => {
 
   it('labels every block, keeps each argument once and lists the labels in the README', () => {
     const readme = readFileSync(new URL('../README.ja.md', import.meta.url), 'utf8');
-    for (const block of extensionIn('ja').info.blocks.filter(({hideFromPalette}) => !hideFromPalette)) {
+    // The hat that shows its arguments is XML in the palette; see definition-block.test.ts.
+    for (const block of extensionIn('ja').info.blocks.filter(({hideFromPalette, text}) => !hideFromPalette && text)) {
       expect(block.text).toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
       expect([...block.text.matchAll(/\[(\w+)\]/gu)].map((match) => match[1]).sort())
         .toEqual(Object.keys(block.arguments).sort());
@@ -79,9 +80,11 @@ describe('NamedFunctionsExtension', () => {
     const info = extension.getInfo() as {id: string; blocks: Array<{opcode: string; blockType: string; isEdgeActivated?: boolean}>};
     expect(info.id).toBe('kubohiroyanamedfunctions');
     // The call block with one input per argument is there once per function, and once hidden.
-    expect([...new Set(info.blocks.map((block) => block.opcode))]).toEqual(definitions.blocks.map((block) => block.opcode));
-    expect(info.blocks).toHaveLength(definitions.blocks.length + 1);
-    for (const block of info.blocks) {
+    const blocks = info.blocks.filter((block) => block.blockType !== 'xml');
+    expect([...new Set(blocks.map((block) => block.opcode))]).toEqual(definitions.blocks.map((block) => block.opcode));
+    expect(blocks).toHaveLength(definitions.blocks.length + 1);
+    expect(info.blocks).toHaveLength(blocks.length + 1);
+    for (const block of blocks) {
       expect(typeof (extension as unknown as Record<string, unknown>)[block.opcode]).toBe('function');
       if (block.blockType === 'hat') expect(block.isEdgeActivated).toBe(false);
     }

@@ -15,8 +15,8 @@ interface ScratchApi {
     register(extension: TurboWarpExtension): void;
   };
   vm?: {runtime: unknown};
-  BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT', string>;
-  ArgumentType: Record<'STRING' | 'NUMBER' | 'BOOLEAN', string>;
+  BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'XML', string>;
+  ArgumentType: Record<'STRING' | 'NUMBER' | 'BOOLEAN' | 'IMAGE', string>;
   Cast: {
     toString(value: unknown): string;
     toNumber(value: unknown): number;

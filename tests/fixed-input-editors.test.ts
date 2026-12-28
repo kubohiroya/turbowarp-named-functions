@@ -9,6 +9,7 @@ import {compileSchemaBundle} from '@kubohiroya/turbowarp-extension-data-editor/s
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from '../src/fixed-input-editors.js';
 import {fixedInputSchemaBundle} from '../src/fixed-input-schema.js';
 import type {FunctionScope} from '../src/function-registry.js';
+import type {DefinitionValues} from '../src/definition-block.js';
 
 /** Names other hats already use, as the conflict check sees them. */
 let taken: Array<{name: string; scope: FunctionScope}> = [];
@@ -22,7 +23,10 @@ const schemaNames = {
     return {type: 'object', properties: {x: {type: 'number'}}};
   }
 };
-const fixedInputEditorDefinitions = createFixedInputEditorDefinitions(conflicts, schemaNames);
+const definitionBlock = vi.fn((values: DefinitionValues) => ({
+  info: {namedDefinition: values}, arguments: [{input: 'ARG1', name: 'a', info: {argumentName: 'a'}}]
+}));
+const fixedInputEditorDefinitions = createFixedInputEditorDefinitions(conflicts, schemaNames, definitionBlock);
 const options = fixedInputEditorDefinitions[0]!;
 const argument = 'EXPORT';
 const opening = 'none';
@@ -79,6 +83,23 @@ describe('fixed input owner contract', () => {
     expect(definition().readOnlyArguments).toEqual([]);
     expect(definition().opcodes).toEqual(options.opcodes);
   });
+  it('edits the hat that shows its arguments through what that block stores', () => {
+    const [plain, stored] = fixedInputEditorDefinitions.map((item) => createFixedInputEditor(item));
+    expect(stored!.opcodes).toEqual(['kubohiroyanamedfunctions_defineFunctionWithArguments']);
+    expect(stored!.editableArguments).toEqual(plain!.editableArguments);
+    expect(plain!.store).toBeUndefined();
+    const {read, write} = stored!.store!;
+    const values = {NAME: 'add', SCOPE: 'sprite', DESCRIPTION: 'd', SCHEMA: '{}', RETURNS: 'Point', EXPORT: 'none'};
+    const made = write({}, values);
+    expect(read(made.blockInfo)).toEqual(values);
+    expect(made.shadows).toEqual([{input: 'ARG1', opcode: 'kubohiroyanamedfunctions_namedArgument', blockInfo: {argumentName: 'a'}}]);
+    expect(read({})).toBeNull();
+    const argumentOpcode = 'kubohiroyanamedfunctions_namedArgument';
+    expect(made.follow!(argumentOpcode, {argumentName: 'a', text: 'old'})).toEqual({argumentName: 'a'});
+    // An argument that is gone leaves its blocks as they are.
+    expect(made.follow!(argumentOpcode, {argumentName: 'gone'})).toBeNull();
+    expect(made.follow!('kubohiroyanamedfunctions_callFunctionWithInputs', {argumentName: 'a'})).toBeNull();
+  });
   it('keeps no-op raw and unrelated arguments without a patch', async () => {
     const f = fixture();
     expect(await f.session.save()).toEqual({status: 'saved', changed: false});
@@ -128,8 +149,8 @@ describe('fixed input owner contract', () => {
       vm: {runtime: {on: (event: string, fn: () => void) => listeners.set(event, fn),
         off: (event: string) => listeners.delete(event)}}};
     const dispose = registerFixedInputEditors(scratch, fixedInputEditorDefinitions);
-    listeners.get('RUNTIME_DISPOSED')!();dispose();expect(unregister).toHaveBeenCalledTimes(1);expect(listeners.size).toBe(0);
-    registerFixedInputEditors(scratch, fixedInputEditorDefinitions)();expect(unregister).toHaveBeenCalledTimes(2);
+    listeners.get('RUNTIME_DISPOSED')!();dispose();expect(unregister).toHaveBeenCalledTimes(fixedInputEditorDefinitions.length);expect(listeners.size).toBe(0);
+    registerFixedInputEditors(scratch, fixedInputEditorDefinitions)();expect(unregister).toHaveBeenCalledTimes(2 * fixedInputEditorDefinitions.length);
   });
   it('releases prior registrations if a later registration fails', () => {
     const unregister = vi.fn();let calls = 0;
@@ -205,11 +226,11 @@ describe('real Named Functions HAT metadata and registry parity', () => {
       BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'boolean', HAT: 'hat'},
       ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'boolean'}, translate: (value: string) => value});
     const extension = new NamedFunctionsExtension({runtime});const before = extension.getInfo();expect(extension.getInfo()).toEqual(before);
-    expect(register).toHaveBeenCalledTimes(1);expect(start).not.toHaveBeenCalled();
+    expect(register).toHaveBeenCalledTimes(fixedInputEditorDefinitions.length);expect(start).not.toHaveBeenCalled();
     const hat = (before.blocks as {opcode: string; blockType: string; isEdgeActivated?: boolean}[]).find(block => block.opcode === 'defineFunction')!;
     expect(hat.blockType).toBe('hat');expect(hat.isEdgeActivated).toBe(false);
     expect((before.menus as {exportModes: unknown}).exportModes).toEqual({acceptReporters: false, items: ['none', 'tool']});
-    extension.dispose();extension.dispose();expect(remove).toHaveBeenCalledTimes(1);
+    extension.dispose();extension.dispose();expect(remove).toHaveBeenCalledTimes(fixedInputEditorDefinitions.length);
   });
   it.each(['none', 'tool', ' TOOL ', 'future'])('preserves unchanged direct field %s while leaving registry runtime unchanged', async raw => {
     const target = targetWithFunctions(DEFINE_FUNCTION_OPCODE, [{name: 'sample'}]);
@@ -240,11 +261,12 @@ it('registers the editor again for each project the extension stays loaded for',
   vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: register}}});
   const extension = new NamedFunctionsExtension({runtime});
   runtime.emit('RUNTIME_DISPOSED');runtime.emit('PROJECT_LOADED');
-  expect(register).toHaveBeenCalledTimes(2);expect(removes[0]).toHaveBeenCalledTimes(1);expect(removes[1]).not.toHaveBeenCalled();
+  expect(register).toHaveBeenCalledTimes(2 * fixedInputEditorDefinitions.length);
+  expect(removes.map((remove) => remove.mock.calls.length)).toEqual([1, 1, 0, 0]);
   runtime.emit('PROJECT_LOADED');
-  expect(register).toHaveBeenCalledTimes(2);
+  expect(register).toHaveBeenCalledTimes(2 * fixedInputEditorDefinitions.length);
   extension.dispose();runtime.emit('PROJECT_LOADED');
-  expect(removes[1]).toHaveBeenCalledTimes(1);expect(register).toHaveBeenCalledTimes(2);
+  expect(removes.map((remove) => remove.mock.calls.length)).toEqual([1, 1, 1, 1]);expect(register).toHaveBeenCalledTimes(2 * fixedInputEditorDefinitions.length);
 });
 
 it('does not construct function execution state if fixed registration fails', () => {
@@ -259,7 +281,7 @@ it('rolls back fixed registration if the existing function composition construct
   });
   vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: () => remove}}});
   expect(() => new NamedFunctionsExtension({runtime})).toThrow('composition constructor failure');
-  expect(remove).toHaveBeenCalledTimes(1);runtime.emit('RUNTIME_DISPOSED');expect(remove).toHaveBeenCalledTimes(1);
+  expect(remove).toHaveBeenCalledTimes(fixedInputEditorDefinitions.length);runtime.emit('RUNTIME_DISPOSED');expect(remove).toHaveBeenCalledTimes(fixedInputEditorDefinitions.length);
 });
 
 it('keeps the docsURI landing-page block anchor linked to generated fixed-form help and the canonical Schema copy', () => {
