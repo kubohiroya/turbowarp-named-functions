@@ -45,6 +45,22 @@ function zip(entries) {
   return Buffer.concat([...local, directory, end]);
 }
 
+/**
+ * A sample must store each argument where the editor stores it: a dropdown that does not accept
+ * reporters is a field on the block, everything else is an input. The VM keeps both, but the editor
+ * ignores an input it does not know, and then refuses to open the block's form.
+ */
+function assertArgumentStorage(id, block, definition, menus) {
+  const fields = [];
+  const inputs = [];
+  for (const [name, argument] of Object.entries(definition.arguments ?? {})) {
+    const isField = argument.menu !== undefined && !menus[argument.menu].acceptReporters;
+    (isField ? fields : inputs).push(name);
+  }
+  assert.deepEqual(Object.keys(block.fields).sort(), fields.sort(), `Fields of ${id} differ from ${definition.opcode}`);
+  assert.deepEqual(Object.keys(block.inputs).sort(), inputs.sort(), `Inputs of ${id} differ from ${definition.opcode}`);
+}
+
 export async function buildSamples({check = false} = {}) {
   const {extension, baseURL, samples} = manifest;
   const base = new URL(baseURL);
@@ -56,7 +72,9 @@ export async function buildSamples({check = false} = {}) {
   const bundle = await readFile(new URL(extension.bundle, root), 'utf8');
   assert.ok(bundle.includes(`// ID: ${extension.id}\n`), 'Bundle ID must match samples/manifest.json');
   const definitions = JSON.parse(await readFile(new URL('src/block-definitions.json', root), 'utf8'));
-  const opcodes = new Set(definitions.blocks.filter(block => block.opcode).map(block => `${extension.id}_${block.opcode}`));
+  const opcodes = new Map(
+    definitions.blocks.filter(block => block.opcode).map(block => [`${extension.id}_${block.opcode}`, block])
+  );
   const menuOpcodes = new Set(definitions.blocks.flatMap(block =>
     Object.values(block.arguments ?? {}).filter(arg => arg.menu).map(arg => `${extension.id}_menu_${arg.menu}`)
   ));
@@ -77,7 +95,11 @@ export async function buildSamples({check = false} = {}) {
       for (const [id, block] of Object.entries(blocks)) {
         if (block.opcode.startsWith(`${extension.id}_`)) {
           assert.ok(opcodes.has(block.opcode) || menuOpcodes.has(block.opcode), `Unknown extension opcode: ${block.opcode}`);
-          if (opcodes.has(block.opcode)) extensionBlocks++;
+          const definition = opcodes.get(block.opcode);
+          if (definition) {
+            assertArgumentStorage(id, block, definition, definitions.menus ?? {});
+            extensionBlocks++;
+          }
         }
         for (const reference of [block.next, block.parent]) {
           assert.ok(reference === null || Object.hasOwn(blocks, reference), `Broken block reference in ${id}`);

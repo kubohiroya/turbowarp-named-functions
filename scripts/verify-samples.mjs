@@ -68,6 +68,20 @@ test('broken block references are rejected before generating a project', async t
   assert.match(checked.stderr, /Broken block reference/);
 });
 
+test('an argument stored where the editor does not look for it is rejected', async t => {
+  const {dir, name} = await fixture(t);
+  const path = join(dir, `samples/${name}/project.json`);
+  const project = JSON.parse(await readFile(path, 'utf8'));
+  const [hat] = project.targets.flatMap(target => Object.values(target.blocks))
+    .filter(block => block.opcode.endsWith('_defineFunction'));
+  hat.inputs.EXPORT = [1, [10, hat.fields.EXPORT[0]]];
+  delete hat.fields.EXPORT;
+  await writeFile(path, JSON.stringify(project));
+  const checked = run(dir, 'build-samples', '--check');
+  assert.notEqual(checked.status, 0);
+  assert.match(checked.stderr, /differ from defineFunction/);
+});
+
 test('a manifest with the wrong bundle ID is rejected', async t => {
   const {dir} = await fixture(t);
   const path = join(dir, 'samples/manifest.json');
