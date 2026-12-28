@@ -31,6 +31,7 @@ import {
   upgradeLegacyRunModes,
   upgradeLegacyScopes
 } from './composition.js';
+import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget} from './runtime-types.js';
 
 type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT';
@@ -104,7 +105,10 @@ export const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes = {
 export type NamedFunctionsExtensionDependencies = Omit<
   NamedFunctionsOptions,
   'functionHatOpcode' | 'functionHatWithArgumentsOpcode'
->;
+> & {
+  /** What the host gives this extension. Without it, the page's own `Scratch`. */
+  scratch?: ScratchApi;
+};
 
 type Args = Record<string, unknown>;
 type Util = BlockUtilityLike & {stopThisScript?: () => void};
@@ -112,14 +116,20 @@ type Util = BlockUtilityLike & {stopThisScript?: () => void};
 /** Block surface over the named-functions composition. */
 export class NamedFunctionsExtension implements TurboWarpExtension {
   private lastErrorMessage = '';
+  private readonly givenScratch: ScratchApi | undefined;
+  /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
+  private get scratch(): ScratchApi {
+    return this.givenScratch ?? (typeof Scratch === 'undefined' ? ({} as ScratchApi) : Scratch);
+  }
+  private readonly inProject = (opcode: string): string => projectOpcode(opcode, this.scratch);
   private readonly functions: NamedFunctions;
   private readonly runtime: RuntimeLike;
   private readonly scopeChecked = new WeakSet<RuntimeTarget>();
   private readonly runModeChecked = new WeakSet<RuntimeTarget>();
   /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
   private readonly upgradeHats = () => {
-    upgradeLegacyScopes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
-    upgradeLegacyRunModes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
+    upgradeLegacyScopes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
+    upgradeLegacyRunModes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
   };
   /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
   private paletteShapes = '';
@@ -153,16 +163,17 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.unregisterFixedInputEditors = this.registerEditors();
   };
 
-  public constructor(deps: NamedFunctionsExtensionDependencies) {
+  public constructor({scratch, ...deps}: NamedFunctionsExtensionDependencies) {
+    this.givenScratch = scratch;
     this.runtime = deps.runtime;
     this.unregisterFixedInputEditors = this.registerEditors();
     try {
       this.functions = createNamedFunctions({
         ...deps,
-        functionHatOpcode: projectOpcode(DEFINE_FUNCTION_OPCODE),
-        functionHatWithArgumentsOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
+        functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
+        functionHatWithArgumentsOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
         schemaBlockOpcodes: Object.fromEntries(
-          Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, projectOpcode(opcode)])
+          Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, this.inProject(opcode)])
         ) as unknown as SchemaBlockOpcodes
       });
     } catch (error) {
@@ -170,15 +181,15 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       throw error;
     }
     this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
-      opcode: projectOpcode(CALL_WITH_INPUTS_OPCODE),
+      opcode: this.inProject(CALL_WITH_INPUTS_OPCODE),
       callBlocks: (targetId) => {
         const target = this.runtime.getTargetById?.(targetId);
         return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
       }
     });
     this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
-      hatOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
-      argumentOpcode: projectOpcode(NAMED_ARGUMENT_OPCODE),
+      hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+      argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
       definitionBlock: (values) => this.definitionBlock(values)
     });
     this.upgradeHats();
@@ -203,6 +214,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime.off?.('PROJECT_LOADED', this.restoreFixedInputEditors);
     this.fixedInputEditorsReleased = false;
     this.unregisterFixedInputEditors();
+    this.functions.release();
   }
 
   public getInfo(): Record<string, unknown> {
@@ -212,7 +224,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.paletteShapes = this.paletteKey(shapes, editedArguments);
     return {
       id: extensionConfig.id,
-      name: Scratch.translate(definitions.extensionName),
+      name: this.scratch.translate(definitions.extensionName),
       docsURI: extensionConfig.docsURI,
       blockIconURI: extensionConfig.blockIconURI,
       blocks: blockDefinitions.flatMap((block) =>
@@ -231,7 +243,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
               typeof menu.items === 'string'
                 ? menu.items
                 : menu.items.map((item) =>
-                    typeof item === 'string' ? item : {text: menuText(item.text), value: item.value}
+                    typeof item === 'string' ? item : {text: this.menuText(item.text), value: item.value}
                   )
           }
         ])
@@ -242,7 +254,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   // ---- definition ---------------------------------------------------------------------------
 
   public defineFunction(args: Args, util?: Util): boolean {
-    return this.functions.matchHat(Scratch.Cast.toString(args.NAME), util?.thread);
+    return this.functions.matchHat(this.scratch.Cast.toString(args.NAME), util?.thread);
   }
 
   /** The hat that shows its arguments. What it defines is in its mutation; see `definition-block.ts`. */
@@ -289,7 +301,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       const scan = this.functions.schemas();
       try {
         return JSON.stringify(
-          resolveSchemaReference(scan.schemas, Scratch.Cast.toString(args.NAME), 'schema name')
+          resolveSchemaReference(scan.schemas, this.scratch.Cast.toString(args.NAME), 'schema name')
         );
       } catch (error) {
         // A schema that failed to load is simply absent, so name the definition errors as well.
@@ -301,7 +313,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public isSchemaDefined(args: Args): boolean {
     try {
-      resolveSchemaReference(this.functions.schemas().schemas, Scratch.Cast.toString(args.NAME), 'schema name');
+      resolveSchemaReference(this.functions.schemas().schemas, this.scratch.Cast.toString(args.NAME), 'schema name');
       return true;
     } catch {
       return false;
@@ -310,7 +322,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public functionArgument(args: Args, util?: Util): string | number | boolean {
     return this.guard('', () =>
-      toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), Scratch.Cast.toString(args.PATH)))
+      toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), this.scratch.Cast.toString(args.PATH)))
     );
   }
 
@@ -320,7 +332,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public returnValue(args: Args, util?: Util): void {
     this.guard(undefined, () => {
-      this.functions.returnFrom(util?.thread, parseJsonOrText(Scratch.Cast.toString(args.VALUE)));
+      this.functions.returnFrom(util?.thread, parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
       util?.stopThisScript?.();
     });
   }
@@ -352,7 +364,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       if (!shape) throw new Error('This call block does not say which function it calls.');
       return this.functions.callNow(
         shape.name,
-        collectArguments(shape, args),
+        collectArguments(shape, args, this.scratch.Cast),
         util?.thread ? {caller: util.thread} : {}
       );
     });
@@ -380,15 +392,15 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     } catch {
       // A broken definition must not break the block palette.
     }
-    if (names.length === 0) return [{text: menuText('(no functions)'), value: ''}];
+    if (names.length === 0) return [{text: this.menuText('(no functions)'), value: ''}];
     return names.map((name) => ({text: name, value: name}));
   }
 
   public startFunction(args: Args, util?: Util): string {
     return this.guard('', () => {
       const ref = this.functions.start(
-        Scratch.Cast.toString(args.NAME),
-        parseArguments(Scratch.Cast.toString(args.ARGS)),
+        this.scratch.Cast.toString(args.NAME),
+        parseArguments(this.scratch.Cast.toString(args.ARGS)),
         util?.thread ? {caller: util.thread} : {}
       );
       return JSON.stringify(ref);
@@ -397,7 +409,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public async awaitResult(args: Args): Promise<string | number | boolean> {
     try {
-      const result = await this.functions.await(parseJsonOrText(Scratch.Cast.toString(args.PROMISE)));
+      const result = await this.functions.await(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
       this.lastErrorMessage = '';
       return toScratchValue(result);
     } catch (error) {
@@ -408,7 +420,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public async awaitAll(args: Args): Promise<string> {
     try {
-      const results = await this.functions.awaitAll(parseJsonOrText(Scratch.Cast.toString(args.PROMISES)));
+      const results = await this.functions.awaitAll(parseJsonOrText(this.scratch.Cast.toString(args.PROMISES)));
       this.lastErrorMessage = '';
       return JSON.stringify(results);
     } catch (error) {
@@ -418,11 +430,11 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   public isSettled(args: Args): boolean {
-    return this.functions.isSettled(parseJsonOrText(Scratch.Cast.toString(args.PROMISE)));
+    return this.functions.isSettled(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
   }
 
   public isDefined(args: Args, util?: Util): boolean {
-    return this.functions.isDefined(Scratch.Cast.toString(args.NAME), util?.thread?.target);
+    return this.functions.isDefined(this.scratch.Cast.toString(args.NAME), util?.thread?.target);
   }
 
   public lastError(): string {
@@ -433,35 +445,34 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
   private followLanguage(): void {
-    if (this.disposed || this.fixedInputEditorsReleased || isJapanese(Scratch.translate) === this.formsInJapanese) return;
+    if (this.disposed || this.fixedInputEditorsReleased || isJapanese(this.scratch.translate) === this.formsInJapanese) return;
     this.unregisterFixedInputEditors();
     this.unregisterFixedInputEditors = this.registerEditors();
   }
 
   /** Registers every data editor; the returned function removes them all. */
   private registerEditors(): () => void {
-    const scratch = typeof Scratch === 'undefined' ? {} : Scratch;
-    this.formsInJapanese = isJapanese((scratch as Partial<typeof Scratch>).translate);
+    this.formsInJapanese = isJapanese(this.scratch.translate);
     const removers: (() => void)[] = [];
     const unregister = () => {
       for (const remove of removers.splice(0).reverse()) remove();
     };
     try {
       removers.push(registerFixedInputEditors(
-        scratch,
+        this.scratch,
         createFixedInputEditorDefinitions((where, name, scope) => {
           const target = this.runtime.getTargetById?.(where.targetId);
           return target !== undefined &&
-            hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(projectOpcode), {target, blockId: where.blockId, name, scope});
+            hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {target, blockId: where.blockId, name, scope});
         }, {
           list: () => schemaNames(this.functions.schemas().schemas),
           resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-        }, (values) => this.definitionBlock(values), this.formsInJapanese),
+        }, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject),
         this.runtime
       ));
       // Called only while a dialog is open, after the constructor has created the functions.
       removers.push(registerJsonInputEditors(
-        scratch,
+        this.scratch,
         jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))),
         this.runtime
       ));
@@ -479,8 +490,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   ): string | number | boolean | Promise<string | number | boolean> {
     return this.settleCall(() =>
       this.functions.callNow(
-        Scratch.Cast.toString(nameArg),
-        parseArguments(Scratch.Cast.toString(argsArg)),
+        this.scratch.Cast.toString(nameArg),
+        parseArguments(this.scratch.Cast.toString(argsArg)),
         util?.thread ? {caller: util.thread} : {}
       )
     );
@@ -492,7 +503,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     util?: Util
   ): string | number | boolean | Promise<string | number | boolean> {
     return this.settleCall(() => {
-      const name = Scratch.Cast.toString(args.FUNCTION).trim();
+      const name = this.scratch.Cast.toString(args.FUNCTION).trim();
       const caller = util?.thread;
       const options = caller ? {caller} : {};
       const definition = this.functions.visible(caller?.target).find((candidate) => candidate.name === name);
@@ -500,8 +511,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       if (!definition) return this.functions.callNow(name, {}, options);
       return applyToList({
         operation,
-        list: Scratch.Cast.toString(args.LIST),
-        ...(operation === 'reduce' ? {initial: parseJsonOrText(Scratch.Cast.toString(args.INITIAL))} : {}),
+        list: this.scratch.Cast.toString(args.LIST),
+        ...(operation === 'reduce' ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
         definition,
         call: (callArguments) => this.functions.callNow(name, callArguments, options),
         ...(caller ? {isCallerRunning: () => this.runtime.threads.includes(caller)} : {})
@@ -565,20 +576,20 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private toCallBlock(block: BlockDefinition, shape: CallShape): Record<string, unknown> {
     return {
       opcode: block.opcode,
-      blockType: Scratch.BlockType[block.blockType],
+      blockType: this.scratch.BlockType[block.blockType],
       isDynamic: true,
       disableMonitor: true,
-      text: isJapanese(Scratch.translate)
+      text: isJapanese(this.scratch.translate)
         ? callBlockText(shape, '関数', 'を呼び出す')
-        : callBlockText(shape, Scratch.translate('call')),
+        : callBlockText(shape, this.scratch.translate('call')),
       arguments: Object.fromEntries(
         shape.parameters.map(({input, type}) => [
           input,
           type === 'boolean'
-            ? {type: Scratch.ArgumentType.BOOLEAN}
+            ? {type: this.scratch.ArgumentType.BOOLEAN}
             : type === 'string'
-              ? {type: Scratch.ArgumentType.STRING, defaultValue: ''}
-              : {type: Scratch.ArgumentType.NUMBER, defaultValue: 0}
+              ? {type: this.scratch.ArgumentType.STRING, defaultValue: ''}
+              : {type: this.scratch.ArgumentType.NUMBER, defaultValue: 0}
         ])
       ),
       namedFunction: shape
@@ -598,25 +609,25 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     } catch {
       // The function is reported as broken where it is used; its hat must still be shown.
     }
-    const japanese = isJapanese(Scratch.translate);
+    const japanese = isJapanese(this.scratch.translate);
     return {
       info: {
         opcode: 'defineFunctionWithArguments',
-        blockType: Scratch.BlockType.HAT,
+        blockType: this.scratch.BlockType.HAT,
         isDynamic: true,
         isEdgeActivated: false,
         // An editor gives a dynamic block no icon, and the icon is what opens the form.
         text: `[ICON] ${
           japanese
             ? definitionBlockText(values.name, parameters, '関数', 'を定義する')
-            : definitionBlockText(values.name, parameters, Scratch.translate('define'))
+            : definitionBlockText(values.name, parameters, this.scratch.translate('define'))
         }`,
         arguments: {
-          ICON: {type: Scratch.ArgumentType.IMAGE, dataURI: extensionConfig.blockIconURI},
+          ICON: {type: this.scratch.ArgumentType.IMAGE, dataURI: extensionConfig.blockIconURI},
           ...Object.fromEntries(
             parameters.map(({input, boolean}) => [
               input,
-              {type: boolean ? Scratch.ArgumentType.BOOLEAN : Scratch.ArgumentType.STRING}
+              {type: boolean ? this.scratch.ArgumentType.BOOLEAN : this.scratch.ArgumentType.STRING}
             ])
           )
         },
@@ -634,7 +645,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private argumentInfo({name, boolean}: Pick<ShownArgument, 'name' | 'boolean'>): Record<string, unknown> {
     return {
       opcode: 'namedArgument',
-      blockType: boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
+      blockType: boolean ? this.scratch.BlockType.BOOLEAN : this.scratch.BlockType.REPORTER,
       isDynamic: true,
       disableMonitor: true,
       text: label(name),
@@ -685,7 +696,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return [
       {...info, hideFromPalette: true},
       {
-        blockType: Scratch.BlockType.XML,
+        blockType: this.scratch.BlockType.XML,
         xml: definitionBlockXml(
           {type: DEFINE_WITH_ARGUMENTS_OPCODE, info},
           parameters.map((parameter) => ({input: parameter.input, type: NAMED_ARGUMENT_OPCODE, info: parameter.info}))
@@ -697,13 +708,13 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private toScratchBlock(block: BlockDefinition): Record<string, unknown> {
     const scratchBlock: Record<string, unknown> = {
       opcode: block.opcode,
-      blockType: Scratch.BlockType[block.blockType],
-      text: (isJapanese(Scratch.translate) ? japaneseLabels[block.opcode] : undefined) ?? Scratch.translate(block.text),
+      blockType: this.scratch.BlockType[block.blockType],
+      text: (isJapanese(this.scratch.translate) ? japaneseLabels[block.opcode] : undefined) ?? this.scratch.translate(block.text),
       arguments: Object.fromEntries(
         Object.entries(block.arguments).map(([name, argument]) => [
           name,
           {
-            type: Scratch.ArgumentType[argument.type],
+            type: this.scratch.ArgumentType[argument.type],
             defaultValue: argument.defaultValue,
             ...(argument.menu ? {menu: argument.menu} : {})
           }
@@ -713,10 +724,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (block.blockType === 'HAT') scratchBlock.isEdgeActivated = false;
     return scratchBlock;
   }
-}
 
-function menuText(text: string): string {
-  return (isJapanese(Scratch.translate) ? japaneseMenuTexts[text] : undefined) ?? Scratch.translate(text);
+  private menuText(text: string): string {
+    return (isJapanese(this.scratch.translate) ? japaneseMenuTexts[text] : undefined) ?? this.scratch.translate(text);
+  }
 }
 
 /** `Name`, or `Name@version` for every version of a name defined more than once. */

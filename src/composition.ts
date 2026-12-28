@@ -154,6 +154,7 @@ class NamedFunctionsImpl implements NamedFunctions {
   private nextPromiseId = 1;
   private readonly maxInFlight: number;
   private readonly maxRetained: number;
+  private readonly forgetPromises = () => this.promises.clear();
 
   public constructor(private readonly options: NamedFunctionsOptions) {
     this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
@@ -171,7 +172,7 @@ class NamedFunctionsImpl implements NamedFunctions {
       ...(options.clearTimer ? {clearTimer: options.clearTimer} : {})
     };
     this.dispatcher = new FunctionDispatcher(options.runtime, dispatcherOptions);
-    options.runtime.on('PROJECT_STOP_ALL', () => this.promises.clear());
+    options.runtime.on('PROJECT_STOP_ALL', this.forgetPromises);
   }
 
   public scan(): FunctionScan {
@@ -291,6 +292,7 @@ class NamedFunctionsImpl implements NamedFunctions {
 
   public release(): void {
     this.dispatcher.release();
+    this.options.runtime.off?.('PROJECT_STOP_ALL', this.forgetPromises);
     this.promises.clear();
   }
 

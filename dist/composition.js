@@ -955,6 +955,7 @@ var NamedFunctionsImpl = class {
 		this.waiting = [];
 		this.inFlight = 0;
 		this.nextPromiseId = 1;
+		this.forgetPromises = () => this.promises.clear();
 		this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
 		this.maxRetained = Math.max(1, options.maxRetainedPromises ?? 256);
 		this.hatOpcodes = [options.functionHatOpcode, ...options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : []];
@@ -967,7 +968,7 @@ var NamedFunctionsImpl = class {
 			...options.clearTimer ? { clearTimer: options.clearTimer } : {}
 		};
 		this.dispatcher = new FunctionDispatcher(options.runtime, dispatcherOptions);
-		options.runtime.on("PROJECT_STOP_ALL", () => this.promises.clear());
+		options.runtime.on("PROJECT_STOP_ALL", this.forgetPromises);
 	}
 	scan() {
 		if (!this.options.schemaBlockOpcodes) return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes);
@@ -1059,6 +1060,7 @@ var NamedFunctionsImpl = class {
 	}
 	release() {
 		this.dispatcher.release();
+		this.options.runtime.off?.("PROJECT_STOP_ALL", this.forgetPromises);
 		this.promises.clear();
 	}
 	lookup(ref) {

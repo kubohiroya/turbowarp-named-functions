@@ -1,0 +1,133 @@
+import { type NamedFunctionsOptions, type SchemaBlockOpcodes } from './composition.js';
+import type { ScratchApi, TurboWarpExtension } from './runtime-api.js';
+import type { BlockUtilityLike } from './runtime-types.js';
+export declare const DEFINE_FUNCTION_OPCODE: string;
+export declare const DEFINE_SCHEMA_OPCODE: string;
+/** Opcode of the call blocks with one input per argument. */
+export declare const CALL_WITH_INPUTS_OPCODE: string;
+/** Opcode of the hat that shows the arguments of its function as blocks. */
+export declare const DEFINE_WITH_ARGUMENTS_OPCODE: string;
+/** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
+export declare const NAMED_ARGUMENT_OPCODE: string;
+/** Every hat that defines a function. */
+export declare const FUNCTION_HAT_OPCODES: readonly string[];
+/** Opcodes of the blocks that make up a `define schema` stack. */
+export declare const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes;
+export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode' | 'functionHatWithArgumentsOpcode'> & {
+    /** What the host gives this extension. Without it, the page's own `Scratch`. */
+    scratch?: ScratchApi;
+};
+type Args = Record<string, unknown>;
+type Util = BlockUtilityLike & {
+    stopThisScript?: () => void;
+};
+/** Block surface over the named-functions composition. */
+export declare class NamedFunctionsExtension implements TurboWarpExtension {
+    private lastErrorMessage;
+    private readonly givenScratch;
+    /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
+    private get scratch();
+    private readonly inProject;
+    private readonly functions;
+    private readonly runtime;
+    private readonly scopeChecked;
+    private readonly runModeChecked;
+    /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
+    private readonly upgradeHats;
+    /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
+    private paletteShapes;
+    private paletteTimer;
+    /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
+    private readonly schedulePaletteRefresh;
+    private disposed;
+    private readonly withdrawCallBlocks;
+    private readonly withdrawDefinitionBlocks;
+    private unregisterFixedInputEditors;
+    /**
+     * Loading a project disposes the runtime, which releases the editor registration, but the
+     * extension stays loaded for the next project. Register again once that project has loaded.
+     */
+    private fixedInputEditorsReleased;
+    /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
+    private formsInJapanese;
+    private readonly releaseFixedInputEditors;
+    private readonly restoreFixedInputEditors;
+    constructor({ scratch, ...deps }: NamedFunctionsExtensionDependencies);
+    dispose(): void;
+    getInfo(): Record<string, unknown>;
+    defineFunction(args: Args, util?: Util): boolean;
+    /** The hat that shows its arguments. What it defines is in its mutation; see `definition-block.ts`. */
+    defineFunctionWithArguments(args: Args, util?: Util): boolean;
+    /** One argument by its exact name. Empty outside a running function, such as in a hat that is being tried. */
+    namedArgument(args: Args, util?: Util): string | number | boolean;
+    /**
+     * A `define schema` stack is a declaration, not a script: the hat never activates, and the blocks
+     * under it do nothing if a user clicks the stack.
+     */
+    defineSchema(): boolean;
+    schemaProperty(): void;
+    schemaPropertySchema(): void;
+    schemaPropertyArraySchema(): void;
+    schemaConstraint(): void;
+    schemaAllowedValues(): void;
+    schemaAdditionalProperties(): void;
+    schemaJson(args: Args): string;
+    isSchemaDefined(args: Args): boolean;
+    functionArgument(args: Args, util?: Util): string | number | boolean;
+    functionArgumentsJson(_args: Args, util?: Util): string;
+    returnValue(args: Args, util?: Util): void;
+    /**
+     * Returns the result itself when the call settled while it was made (TurboWarp Plus VM), so the
+     * calling script continues in the same step. Otherwise returns a promise and the script waits.
+     */
+    callFunction(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    callFunctionFromMenu(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** One block per function, with an input for each argument. See `call-inputs.ts`. */
+    callFunctionWithInputs(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** Applies a function to every item of an array. See `array-functions.ts`. */
+    mapList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    filterList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    reduceList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
+    functionMenu(targetId?: string | null): Array<{
+        text: string;
+        value: string;
+    }>;
+    startFunction(args: Args, util?: Util): string;
+    awaitResult(args: Args): Promise<string | number | boolean>;
+    awaitAll(args: Args): Promise<string>;
+    isSettled(args: Args): boolean;
+    isDefined(args: Args, util?: Util): boolean;
+    lastError(): string;
+    /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
+    private followLanguage;
+    /** Registers every data editor; the returned function removes them all. */
+    private registerEditors;
+    private callByName;
+    private applyFunction;
+    private settleCall;
+    private guard;
+    /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
+    private callShapes;
+    /**
+     * The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
+     * Without that, a project whose functions are not callable from the edited sprite could not run.
+     */
+    private toCallBlocks;
+    private toCallBlock;
+    /** The hat for these values, with its argument blocks. A schema that cannot be read shows no arguments. */
+    private definitionBlock;
+    /** The `mutation.blockInfo` of an argument block: the same in a hat, in the palette, and in a script. */
+    private argumentInfo;
+    /** The arguments of the functions the edited sprite defines, each name and shape once: only its scripts can use them. */
+    private editedArguments;
+    private paletteKey;
+    /**
+     * Both opcodes are declared hidden, for the VM. The palette has one hat, with its argument blocks in it,
+     * and one argument block for each argument of the edited sprite's functions.
+     */
+    private toDefinitionBlocks;
+    private toScratchBlock;
+    private menuText;
+}
+export {};

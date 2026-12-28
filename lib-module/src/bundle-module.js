@@ -1,0 +1,3063 @@
+//#region src/config.ts
+var extensionConfig = {
+	id: "kubohiroyanamedfunctions",
+	slug: "turbowarp-named-functions",
+	name: "TurboWarp-Named-Functions",
+	description: "Named JSON functions that scripts can call by name, synchronously or asynchronously.",
+	author: "Hiroya Kubo",
+	license: "MPL-2.0",
+	unsandboxed: true,
+	docsURI: "https://kubohiroya.github.io/turbowarp-named-functions/",
+	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
+};
+//#endregion
+//#region src/array-functions.ts
+/** The same limit as `for each` of Structured Data. */
+var MAX_LIST_ITEMS = 1e3;
+/** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
+function applyToList(request) {
+	const { operation, call, isCallerRunning } = request;
+	const items = parseList(request.list);
+	const [first, second] = argumentNames(request);
+	const results = [];
+	let accumulated = request.initial;
+	let index = 0;
+	const argumentsForItem = () => {
+		const values = operation === "reduce" ? [accumulated, items[index]] : [items[index], index];
+		return Object.fromEntries([first, second].flatMap((name, at) => name === void 0 ? [] : [[name, values[at]]]));
+	};
+	const take = (value) => {
+		if (operation === "reduce") accumulated = value;
+		else if (operation === "map") results.push(value ?? null);
+		else {
+			if (typeof value !== "boolean") throw new Error(`filter needs true or false from ${request.definition.name}, not ${JSON.stringify(value ?? null)}.`);
+			if (value) results.push(items[index]);
+		}
+		index += 1;
+	};
+	const failed = (error) => /* @__PURE__ */ new Error(`Item ${index} (from 0): ${error instanceof Error ? error.message : String(error)}`);
+	/** Handles items until a call has to be waited for. */
+	const run = () => {
+		while (index < items.length) try {
+			const outcome = call(argumentsForItem());
+			if (outcome.state === "pending") return {
+				state: "pending",
+				promise: outcome.promise.then(resume, fail)
+			};
+			if (outcome.state === "rejected") throw outcome.error;
+			take(outcome.value);
+		} catch (error) {
+			return {
+				state: "rejected",
+				error: failed(error)
+			};
+		}
+		return {
+			state: "fulfilled",
+			value: operation === "reduce" ? accumulated : results
+		};
+	};
+	const fail = (error) => {
+		throw failed(error);
+	};
+	const resume = (value) => {
+		try {
+			take(value);
+		} catch (error) {
+			return fail(error);
+		}
+		if (isCallerRunning && !isCallerRunning()) throw new Error("The calling script was stopped.");
+		const outcome = run();
+		if (outcome.state === "fulfilled") return outcome.value;
+		if (outcome.state === "rejected") throw outcome.error;
+		return outcome.promise;
+	};
+	return run();
+}
+function parseList(text) {
+	let list;
+	try {
+		list = JSON.parse(text);
+	} catch {}
+	if (!Array.isArray(list)) throw new Error("The list must be a JSON array, such as [1,2,3].");
+	if (list.length > 1e3) throw new Error(`The list has ${list.length} items; the limit is ${MAX_LIST_ITEMS}.`);
+	return list;
+}
+/** The first two arguments of the function, in the order of its definition. */
+function argumentNames({ operation, definition: { name, parameters } }) {
+	const { properties, required } = parameters;
+	const names = typeof properties === "object" && properties !== null ? Object.keys(properties) : [];
+	const [needed, given] = operation === "reduce" ? [2, "the result so far and an item"] : [1, "an item and its number"];
+	if (names.length < needed) throw new Error(`${operation} gives a function ${given}, but ${name} has ${names.length || "no"} argument${names.length === 1 ? "" : "s"}.`);
+	const missing = names.slice(2).filter((argument) => Array.isArray(required) && required.includes(argument));
+	if (missing.length > 0) throw new Error(`${operation} gives a function ${given}, but ${name} also needs ${missing.join(", ")}.`);
+	return names.slice(0, 2);
+}
+//#endregion
+//#region src/call-inputs.ts
+var PARAMETER_TYPES = [
+	"number",
+	"integer",
+	"string",
+	"boolean"
+];
+/**
+* The shape for calling a function, or null when a block cannot express it yet: every argument must
+* be required and of a single number, integer, string, or boolean type.
+*/
+function callShapeOf(definition) {
+	const schema = asRecord$2(definition.parameters);
+	if (!schema || schema.type !== "object") return null;
+	const properties = Object.entries(asRecord$2(schema.properties) ?? {});
+	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+	if (required.size !== properties.length) return null;
+	const parameters = [];
+	for (const [name, rule] of properties) {
+		const type = asRecord$2(rule)?.type;
+		if (!required.has(name) || !isParameterType(type)) return null;
+		parameters.push({
+			input: inputName(parameters.length),
+			name,
+			type
+		});
+	}
+	return {
+		name: definition.name,
+		parameters
+	};
+}
+/** Inputs are named by position: an argument name can be any JSON key. */
+var inputName = (index) => `ARG${index + 1}`;
+/** Block text such as `call add a [ARG1] b [ARG2]`. `after` is for languages with words after the name. */
+function callBlockText(shape, before, after = "") {
+	return [...[
+		before,
+		label(shape.name),
+		...after ? [after] : []
+	], ...shape.parameters.map(({ input, name }) => `${label(name)} [${input}]`)].join(" ");
+}
+/** The `mutation.blockInfo` of the running dynamic block. */
+function savedBlockInfo(args, util) {
+	return asRecord$2((asRecord$2(args.mutation) ?? mutationOnStack(util))?.blockInfo);
+}
+/** Reads the shape of the running block, or null when the block carries none. */
+function readCallShape(args, util) {
+	const saved = asRecord$2(savedBlockInfo(args, util)?.namedFunction);
+	if (!saved || typeof saved.name !== "string" || !Array.isArray(saved.parameters)) return null;
+	const parameters = [];
+	for (const entry of saved.parameters) {
+		const parameter = asRecord$2(entry);
+		if (typeof parameter?.input !== "string" || typeof parameter.name !== "string" || !isParameterType(parameter.type)) return null;
+		parameters.push({
+			input: parameter.input,
+			name: parameter.name,
+			type: parameter.type
+		});
+	}
+	return {
+		name: saved.name,
+		parameters
+	};
+}
+/** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
+function collectArguments(shape, args, cast) {
+	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, convert(args[input], type, cast)]));
+}
+function convert(value, type, cast) {
+	switch (type) {
+		case "number":
+		case "integer": return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
+		case "boolean": return cast.toBoolean(value ?? false);
+		case "string": return cast.toString(value ?? "");
+	}
+}
+function mutationOnStack(util) {
+	const thread = util?.thread;
+	const blockId = thread?.peekStack?.();
+	const blocks = (thread?.blockContainer ?? thread?.target?.blocks)?._blocks;
+	return blockId ? asRecord$2(blocks?.[blockId]?.mutation) : null;
+}
+/** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
+function label(text) {
+	return text.replaceAll("[", "［").replaceAll("]", "］").replaceAll("%", "％");
+}
+function isParameterType(type) {
+	return PARAMETER_TYPES.includes(type);
+}
+function asRecord$2(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
+//#region src/call-block-port.ts
+/**
+* Where an editor finds, on the VM's runtime, the blocks that call each function with one input per
+* argument. A placed block keeps the shape it was made with, so an editor that wants placed blocks to
+* follow a changed definition compares them with these and makes them again.
+*/
+var CALL_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/call-blocks/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerCallBlocks(runtime, port) {
+	const holder = runtime;
+	holder[CALL_BLOCKS_PORT] = port;
+	return () => {
+		if (holder[CALL_BLOCKS_PORT] === port) delete holder[CALL_BLOCKS_PORT];
+	};
+}
+//#endregion
+//#region src/definition-block.ts
+/**
+* The `define` hat that shows its arguments as blocks, and those argument blocks.
+*
+* Both are dynamic blocks. The hat keeps everything a `define function` hat has inputs for in its own
+* mutation (`mutation.blockInfo.namedDefinition`), and its text and inputs are made from that. Each
+* input holds an argument block as a shadow; an editor that copies it when dragged, as it does with the
+* arguments of a custom block, gives the script its value blocks.
+*/
+/** The arguments a hat shows: every property of the schema, whatever its type. */
+function definitionArguments(schema) {
+	const properties = asRecord$1(schema?.properties) ?? {};
+	return Object.entries(properties).map(([name, rule], index) => ({
+		input: inputName(index),
+		name,
+		boolean: asRecord$1(rule)?.type === "boolean"
+	}));
+}
+/** Block text such as `define add [ARG1] [ARG2]`. `after` is for languages with words after the name. */
+function definitionBlockText(name, parameters, before, after = "") {
+	return [
+		before,
+		label(name),
+		...parameters.map(({ input }) => `[${input}]`),
+		...after ? [after] : []
+	].join(" ");
+}
+/** The definition values in a block's mutation, or null when it has none, such as a `define function` hat. */
+function readDefinitionValues(mutation) {
+	const saved = asRecord$1(asRecord$1(asRecord$1(mutation)?.blockInfo)?.namedDefinition);
+	if (!saved) return null;
+	const text = (key) => typeof saved[key] === "string" ? saved[key] : "";
+	return {
+		name: text("name"),
+		scope: saved.scope === "sprite" ? "sprite" : "global",
+		description: text("description"),
+		schema: text("schema"),
+		returns: text("returns"),
+		exportAs: saved.exportAs === "tool" ? "tool" : "none",
+		runMode: saved.runMode === "frames" ? "frames" : "instant"
+	};
+}
+/** The function the running hat defines. */
+function readRunningDefinition(args, util) {
+	const own = asRecord$1(savedBlockInfo(args, util)?.namedDefinition);
+	if (typeof own?.name === "string") return own.name;
+	const thread = util?.thread;
+	return readDefinitionValues((thread?.topBlock ? thread.target?.blocks._blocks[thread.topBlock] : void 0)?.mutation)?.name ?? null;
+}
+/** The argument the running argument block stands for. */
+function readArgumentName(args, util) {
+	const name = savedBlockInfo(args, util)?.argumentName;
+	return typeof name === "string" ? name : null;
+}
+/** XML of a hat with its argument blocks, as the palette and an editor take it. */
+function definitionBlockXml(hat, parameters) {
+	const mutation = (info) => `<mutation blockInfo="${escapeXml(JSON.stringify(info))}"></mutation>`;
+	const values = parameters.map(({ input, type, info }) => `<value name="${escapeXml(input)}"><shadow type="${escapeXml(type)}">${mutation(info)}</shadow></value>`);
+	return `<block type="${escapeXml(hat.type)}">${mutation(hat.info)}${values.join("")}</block>`;
+}
+function escapeXml(text) {
+	return text.replace(/[<>&'"]/gu, (character) => `&#${character.charCodeAt(0)};`);
+}
+function asRecord$1(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
+//#region src/definition-block-port.ts
+/**
+* Where an editor finds, on the VM's runtime, how to make the hats that show their arguments as blocks.
+* A placed hat keeps the shape it was made with, so changing what it defines means making it again.
+*/
+var DEFINITION_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/definition-blocks/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerDefinitionBlocks(runtime, port) {
+	const holder = runtime;
+	holder[DEFINITION_BLOCKS_PORT] = port;
+	return () => {
+		if (holder[DEFINITION_BLOCKS_PORT] === port) delete holder[DEFINITION_BLOCKS_PORT];
+	};
+}
+//#endregion
+//#region src/block-literals.ts
+function readLiteralInput(block, blocks, inputName) {
+	const input = block.inputs?.[inputName];
+	if (!input) throw new Error(`${inputName} is missing`);
+	if (input.block && input.block !== input.shadow) throw new Error(`${inputName} must be literal text, not a reporter block`);
+	const shadowId = input.shadow ?? input.block;
+	const shadow = shadowId ? blocks[shadowId] : void 0;
+	const field = shadow?.fields ? Object.values(shadow.fields)[0] : void 0;
+	if (!field) throw new Error(`${inputName} is missing`);
+	return String(field.value ?? "");
+}
+function readOptionalLiteralInput(block, blocks, inputName) {
+	if (!block.inputs?.[inputName]) return void 0;
+	return readLiteralInput(block, blocks, inputName);
+}
+/** Reads a dropdown that does not accept reporters; the VM stores it as a field on the block. */
+function readMenuField(block, fieldName) {
+	const field = block.fields?.[fieldName];
+	if (!field) throw new Error(`${fieldName} is missing`);
+	return String(field.value ?? "");
+}
+/**
+* The blocks stacked under `block`, in order. Shadow blocks are skipped, and a `next` chain that
+* loops or leaves the container stops the walk instead of hanging.
+*/
+function stackBelow(block, blocks) {
+	const stack = [];
+	const seen = /* @__PURE__ */ new Set([block.id]);
+	let nextId = block.next ?? null;
+	while (nextId) {
+		if (seen.has(nextId)) break;
+		seen.add(nextId);
+		const next = blocks[nextId];
+		if (!next) break;
+		if (next.shadow !== true) stack.push(next);
+		nextId = next.next ?? null;
+	}
+	return stack;
+}
+//#endregion
+//#region src/schema-validator.ts
+/**
+* A small JSON Schema validator for function arguments and returns. It interprets the schema at run time and
+* never generates code, so it also works where `eval` is unavailable (for example Cloudflare Workers).
+*
+* Supported keywords: type, properties, required, additionalProperties (boolean), items, enum,
+* const, minimum, maximum, minLength, maxLength, minItems, maxItems. Other keywords, such as
+* description and title, are ignored.
+*/
+function validateAgainstSchema(value, schema, path = "$") {
+	const rule = asRecord(schema);
+	if (!rule) throw new Error(`${path} must be a JSON Schema object`);
+	assertSchemaNode(rule, path);
+	return validateValue(value, rule, path);
+}
+/** Reject malformed schemas before a function definition or call can use them. */
+function validateSchemaDefinition(schema, label = "schema") {
+	const rule = asRecord(schema);
+	if (!rule) throw new Error(`${label} must be a JSON object`);
+	assertSchemaNode(rule, label);
+}
+function validateValue(value, rule, path) {
+	const errors = [];
+	if (rule.type !== void 0) {
+		const types = Array.isArray(rule.type) ? rule.type : [rule.type];
+		if (!types.some((type) => matchesType(value, type))) return [`${path} must be ${types.join(" or ")}`];
+	}
+	if (Array.isArray(rule.enum) && !rule.enum.some((candidate) => deepEqual(candidate, value))) errors.push(`${path} must be one of ${rule.enum.map((item) => JSON.stringify(item)).join(", ")}`);
+	if ("const" in rule && !deepEqual(rule.const, value)) errors.push(`${path} must be ${JSON.stringify(rule.const)}`);
+	if (typeof value === "number") {
+		if (typeof rule.minimum === "number" && value < rule.minimum) errors.push(`${path} must be >= ${rule.minimum}`);
+		if (typeof rule.maximum === "number" && value > rule.maximum) errors.push(`${path} must be <= ${rule.maximum}`);
+	}
+	if (typeof value === "string") {
+		const length = [...value].length;
+		if (typeof rule.minLength === "number" && length < rule.minLength) errors.push(`${path} must have at least ${rule.minLength} characters`);
+		if (typeof rule.maxLength === "number" && length > rule.maxLength) errors.push(`${path} must have at most ${rule.maxLength} characters`);
+	}
+	if (Array.isArray(value)) {
+		if (typeof rule.minItems === "number" && value.length < rule.minItems) errors.push(`${path} must have at least ${rule.minItems} items`);
+		if (typeof rule.maxItems === "number" && value.length > rule.maxItems) errors.push(`${path} must have at most ${rule.maxItems} items`);
+		if (rule.items !== void 0) value.forEach((item, index) => errors.push(...validateValue(item, rule.items, `${path}[${index}]`)));
+	}
+	const object = asRecord(value);
+	if (object) {
+		const properties = asRecord(rule.properties) ?? {};
+		if (Array.isArray(rule.required)) {
+			for (const name of rule.required) if (typeof name === "string" && !Object.hasOwn(object, name)) errors.push(`${path}.${name} is required`);
+		}
+		for (const [name, child] of Object.entries(object)) if (Object.hasOwn(properties, name)) errors.push(...validateValue(child, properties[name], `${path}.${name}`));
+		else if (rule.additionalProperties === false) errors.push(`${path}.${name} is not allowed`);
+	}
+	return errors;
+}
+function assertSchemaNode(rule, path) {
+	const validTypes = /* @__PURE__ */ new Set([
+		"object",
+		"array",
+		"string",
+		"number",
+		"integer",
+		"boolean",
+		"null"
+	]);
+	if (rule.type !== void 0) {
+		const types = Array.isArray(rule.type) ? rule.type : [rule.type];
+		if (types.length === 0 || types.some((type) => typeof type !== "string" || !validTypes.has(type))) throw new Error(`${path}.type must be a supported JSON Schema type or non-empty type array`);
+	}
+	if (rule.properties !== void 0) {
+		const properties = asRecord(rule.properties);
+		if (!properties) throw new Error(`${path}.properties must be an object`);
+		for (const [name, child] of Object.entries(properties)) {
+			const childRule = asRecord(child);
+			if (!childRule) throw new Error(`${path}.properties.${name} must be a JSON Schema object`);
+			assertSchemaNode(childRule, `${path}.properties.${name}`);
+		}
+	}
+	if (rule.required !== void 0 && (!Array.isArray(rule.required) || rule.required.some((name) => typeof name !== "string"))) throw new Error(`${path}.required must be an array of strings`);
+	if (rule.additionalProperties !== void 0 && typeof rule.additionalProperties !== "boolean") throw new Error(`${path}.additionalProperties must be a boolean`);
+	if (rule.items !== void 0) {
+		const items = asRecord(rule.items);
+		if (!items) throw new Error(`${path}.items must be a JSON Schema object`);
+		assertSchemaNode(items, `${path}.items`);
+	}
+	if (rule.enum !== void 0 && (!Array.isArray(rule.enum) || rule.enum.length === 0)) throw new Error(`${path}.enum must be a non-empty array`);
+	for (const keyword of ["minimum", "maximum"]) if (rule[keyword] !== void 0 && (typeof rule[keyword] !== "number" || !Number.isFinite(rule[keyword]))) throw new Error(`${path}.${keyword} must be a finite number`);
+	for (const keyword of [
+		"minLength",
+		"maxLength",
+		"minItems",
+		"maxItems"
+	]) {
+		const value = rule[keyword];
+		if (value !== void 0 && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) throw new Error(`${path}.${keyword} must be a non-negative integer`);
+	}
+	if (typeof rule.minimum === "number" && typeof rule.maximum === "number" && rule.minimum > rule.maximum) throw new Error(`${path}.minimum cannot exceed maximum`);
+	if (typeof rule.minLength === "number" && typeof rule.maxLength === "number" && rule.minLength > rule.maxLength) throw new Error(`${path}.minLength cannot exceed maxLength`);
+	if (typeof rule.minItems === "number" && typeof rule.maxItems === "number" && rule.minItems > rule.maxItems) throw new Error(`${path}.minItems cannot exceed maxItems`);
+}
+function matchesType(value, type) {
+	switch (type) {
+		case "object": return asRecord(value) !== null;
+		case "array": return Array.isArray(value);
+		case "string": return typeof value === "string";
+		case "number": return typeof value === "number" && Number.isFinite(value);
+		case "integer": return typeof value === "number" && Number.isInteger(value);
+		case "boolean": return typeof value === "boolean";
+		case "null": return value === null;
+		default: return false;
+	}
+}
+function deepEqual(left, right) {
+	return JSON.stringify(left) === JSON.stringify(right);
+}
+function asRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
+//#region src/function-registry.ts
+var FUNCTION_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
+var MAX_DESCRIPTION_LENGTH = 1024;
+/**
+* Reads every `define function` hat in the project. NAME, DESCRIPTION, and SCHEMA are part of the
+* tool contract sent to the model before any script runs, so they must be literal text.
+*/
+function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
+	const scanned = [];
+	const errors = [];
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const targetName = target.getName?.() ?? (target.isStage ? "Stage" : "sprite");
+		const blocks = target.blocks._blocks;
+		for (const block of Object.values(blocks)) {
+			if (!isHat(block, hatOpcode)) continue;
+			const where = `${targetName} (block ${block.id})`;
+			try {
+				scanned.push({
+					definition: readDefinition(block, blocks, targetName, target, options),
+					where
+				});
+			} catch (error) {
+				errors.push(`${where}: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	}
+	const functions = [];
+	const globals = /* @__PURE__ */ new Map();
+	for (const { definition, where } of scanned) {
+		if (definition.scope !== "global") continue;
+		const previous = globals.get(definition.name);
+		if (previous !== void 0) {
+			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
+			continue;
+		}
+		globals.set(definition.name, where);
+		functions.push(definition);
+	}
+	const locals = /* @__PURE__ */ new Map();
+	for (const { definition, where } of scanned) {
+		if (definition.scope !== "sprite") continue;
+		const global = globals.get(definition.name);
+		if (global !== void 0) {
+			errors.push(`${where}: function "${definition.name}" is already defined for all sprites in ${global}`);
+			continue;
+		}
+		const own = locals.get(definition.target) ?? /* @__PURE__ */ new Map();
+		locals.set(definition.target, own);
+		const previous = own.get(definition.name);
+		if (previous !== void 0) {
+			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
+			continue;
+		}
+		own.set(definition.name, where);
+		functions.push(definition);
+	}
+	functions.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+	return {
+		functions,
+		errors
+	};
+}
+/**
+* Writes `SCOPE = global` into `define function` hats saved before SCOPE existed, so the stored
+* value matches what the block shows (the menu's first choice) and a change made on the block is
+* kept: the VM ignores a change to a field the block does not have. Each sprite is checked once;
+* pass the same `checked` set every time.
+*/
+function upgradeLegacyScopes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "SCOPE", "global");
+}
+/** Writes `RUN = instant` into hats saved before RUN existed, as `upgradeLegacyScopes` does for SCOPE. */
+function upgradeLegacyRunModes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "RUN", "instant");
+}
+function fillMissingField(targets, hatOpcode, checked, name, value) {
+	let upgraded = 0;
+	for (const target of targets) {
+		if (target.isOriginal === false || checked.has(target)) continue;
+		checked.add(target);
+		for (const block of Object.values(target.blocks._blocks)) {
+			if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.[name]) continue;
+			block.fields = {
+				...block.fields,
+				[name]: {
+					name,
+					value
+				}
+			};
+			upgraded += 1;
+		}
+	}
+	return upgraded;
+}
+/**
+* Whether naming the hat `blockId` of `target` as `name` with `scope` would clash with another
+* `define function` hat, under the same rules as `scanFunctionDefinitions`: a global name is unique
+* in the project, and a sprite name is unique in its sprite and differs from every global name.
+* Hats whose NAME is not literal text are not compared.
+*/
+function hasNameConflict(targets, hatOpcode, candidate) {
+	const name = candidate.name.trim();
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const blocks = target.blocks._blocks;
+		for (const block of Object.values(blocks)) {
+			if (!isHat(block, hatOpcode) || block.id === candidate.blockId) continue;
+			let other;
+			let otherScope;
+			try {
+				({name: other, scope: otherScope} = readHat(block, blocks));
+				other = other.trim();
+			} catch {
+				continue;
+			}
+			if (other !== name) continue;
+			if (candidate.scope === "global" || otherScope === "global" || sameSprite(target, candidate.target)) return true;
+		}
+	}
+	return false;
+}
+/** True when both are the same sprite: the original, one of its clones, or the stage itself. */
+function sameSprite(left, right) {
+	return left === right || left.sprite !== void 0 && left.sprite === right.sprite;
+}
+/**
+* Finds the function a call names. A caller's own sprite function runs as the caller (a clone runs it
+* as itself, as with a custom block); a global function runs as the sprite or stage that defines it.
+* Without a caller (a call from outside the project), only global functions are visible.
+*/
+function resolveFunction(functions, name, caller) {
+	if (caller) {
+		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === name && sameSprite(definition.target, caller));
+		if (own) return {
+			definition: own,
+			runAs: caller
+		};
+	}
+	const global = functions.find((definition) => definition.scope === "global" && definition.name === name);
+	return global ? {
+		definition: global,
+		runAs: global.target
+	} : void 0;
+}
+/** Functions a script of `caller` can call: its sprite's own functions, then the global ones. */
+function visibleFunctions(functions, caller) {
+	return functions.filter((definition) => definition.scope === "global" || caller !== void 0 && sameSprite(definition.target, caller));
+}
+function toFunctionTools(functions) {
+	return functions.filter((definition) => definition.exportAs === "tool").map((definition) => ({
+		type: "function",
+		name: definition.name,
+		description: definition.description,
+		parameters: definition.parameters
+	}));
+}
+function readDefinition(block, blocks, targetName, target, options) {
+	const values = readHat(block, blocks);
+	const name = values.name.trim();
+	if (!FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
+	const description = readHatText(block, blocks, "DESCRIPTION", "description").trim();
+	if (description.length > 1024) throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
+	const parameters = parseSchema(readHatText(block, blocks, "SCHEMA", "schema"), "args schema", true, options);
+	const stored = readDefinitionValues(block.mutation);
+	const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, "RETURNS");
+	const returns = returnsText === void 0 || returnsText.trim() === "" ? void 0 : parseSchema(returnsText, "returns schema", false, options);
+	const exportAs = (stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? "none")) === "tool" ? "tool" : "none";
+	if (exportAs === "tool" && description.length === 0) throw new Error("a function exported as a tool needs a description");
+	const { scope } = values;
+	if (exportAs === "tool" && scope !== "global") throw new Error("a function exported as a tool must be for all sprites");
+	return {
+		name,
+		scope,
+		description,
+		parameters,
+		...returns ? { returns } : {},
+		exportAs,
+		runMode: stored?.runMode ?? readRunMode(block),
+		targetName,
+		target,
+		blockId: block.id
+	};
+}
+function isHat(block, hatOpcode) {
+	return block.topLevel !== false && (typeof hatOpcode === "string" ? block.opcode === hatOpcode : hatOpcode.includes(block.opcode));
+}
+/** A hat that shows its arguments keeps its values in the mutation; `define function` in its inputs. */
+function readHatText(block, blocks, input, key) {
+	return readDefinitionValues(block.mutation)?.[key] ?? readLiteralInput(block, blocks, input);
+}
+function readHat(block, blocks) {
+	return {
+		name: readHatText(block, blocks, "NAME", "name"),
+		scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
+	};
+}
+/** RUN is a menu field, absent from hats saved before it existed. */
+function readRunMode(block) {
+	const value = block.fields?.RUN?.value;
+	if (value === void 0 || value === null || value === "instant") return "instant";
+	if (value === "frames") return "frames";
+	throw new Error(`unknown run mode "${String(value)}"`);
+}
+/** SCOPE is a menu field. Hats saved before it existed have none and keep their global meaning. */
+function readScope(block) {
+	const value = block.fields?.SCOPE?.value;
+	if (value === void 0 || value === null || value === "global") return "global";
+	if (value === "sprite") return "sprite";
+	throw new Error(`unknown function scope "${String(value)}"`);
+}
+/**
+* SCHEMA and RETURNS hold either JSON Schema text or, when the consumer supports it, the name of a
+* `define schema` hat. Text that is not JSON is treated as a name, so existing JSON projects are
+* unaffected.
+*/
+function parseSchema(text, label, requireObjectType, options) {
+	let value;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		if (options.resolveSchema) return resolveNamed(text, label, requireObjectType, options.resolveSchema);
+		throw new Error(`${label} must be valid JSON`);
+	}
+	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
+	const schema = value;
+	if (requireObjectType && schema.type !== "object") throw new Error("args schema must have \"type\": \"object\"");
+	validateSchemaDefinition(schema, label);
+	return schema;
+}
+function resolveNamed(text, label, requireObjectType, resolveSchema) {
+	const schema = resolveSchema(text, label);
+	if (requireObjectType && schema.type !== "object") throw new Error("args schema must have \"type\": \"object\"");
+	validateSchemaDefinition(schema, label);
+	return schema;
+}
+var block_editor_fixed_inputs_schema_default = {
+	$schema: "https://json-schema.org/draft/2020-12/schema",
+	$id: "https://kubohiroya.github.io/turbowarp-named-functions/schemas/block-editor-fixed-inputs.schema.json",
+	$defs: { "defineFunction": {
+		"type": "object",
+		"properties": {
+			"NAME": {
+				"type": "string",
+				"pattern": "^[A-Za-z0-9_-]{1,64}$"
+			},
+			"SCOPE": {
+				"type": "string",
+				"enum": ["global", "sprite"]
+			},
+			"EXPORT": {
+				"type": "string",
+				"enum": ["none", "tool"]
+			},
+			"RUN": {
+				"type": "string",
+				"enum": ["instant", "frames"]
+			},
+			"DESCRIPTION": {
+				"type": "string",
+				"maxLength": 1024
+			},
+			"SCHEMA": { "anyOf": [{
+				"type": "string",
+				"minLength": 1
+			}, { "type": "object" }] },
+			"RETURNS": { "anyOf": [{ "type": "string" }, { "type": "object" }] }
+		},
+		"required": ["EXPORT"],
+		"additionalProperties": true
+	} }
+};
+//#endregion
+//#region src/fixed-input-schema.ts
+var FIXED_INPUT_CONTRACT_REVISION = "fixed-inputs-v4";
+/** The on-disk owner Schema is canonical; each bundle is its single-field projection. */
+function fixedInputSchemaBundle(argument) {
+	const source = {
+		repository: "turbowarp-named-functions",
+		path: "schemas/block-editor-fixed-inputs.schema.json",
+		symbol: `#/$defs/defineFunction/properties/${argument}`
+	};
+	return {
+		identity: {
+			ownerId: "turbowarp-named-functions",
+			contractId: `defineFunction.${argument}`,
+			revision: FIXED_INPUT_CONTRACT_REVISION,
+			variantId: "default"
+		},
+		dialect: "2020-12",
+		root: {
+			retrievalUri: `https://kubohiroya.github.io/turbowarp-named-functions/schemas/defineFunction-${argument}.schema.json`,
+			document: block_editor_fixed_inputs_schema_default.$defs.defineFunction.properties[argument],
+			artifact: {
+				role: "canonical-schema",
+				source
+			}
+		},
+		resources: [],
+		provenance: {
+			canonicalSources: [source, {
+				repository: "turbowarp-named-functions",
+				path: "src/function-registry.ts",
+				symbol: "readDefinition"
+			}],
+			generatedFiles: [{
+				repository: "turbowarp-named-functions",
+				path: "site/schemas/block-editor-fixed-inputs.schema.json"
+			}],
+			referenceSchemas: [],
+			generationSources: [{
+				repository: "turbowarp-named-functions",
+				path: "scripts/generate-fixed-input-docs.mjs"
+			}]
+		}
+	};
+}
+//#endregion
+//#region src/japanese-labels.ts
+/**
+* The Japanese labels, by opcode. They are chosen here rather than registered with
+* `Scratch.translate.setup`, which replaces every registered message: extensions bundled into one
+* share that function, and would erase each other's labels.
+*/
+var japaneseLabels = {
+	defineFunction: "関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT] 実行 [RUN]",
+	defineSchema: "Schema [NAME] 版 [VERSION] を定義する",
+	schemaProperty: "プロパティ [NAME] 型 [TYPE] [PRESENCE]",
+	schemaPropertySchema: "プロパティ [NAME] Schema [SCHEMA] [PRESENCE]",
+	schemaPropertyArraySchema: "プロパティ [NAME] Schema [SCHEMA] の配列 [PRESENCE]",
+	schemaConstraint: "[KEYWORD] を [VALUE] に制限する",
+	schemaAllowedValues: "許可する値 [VALUES]",
+	schemaAdditionalProperties: "宣言していないプロパティを許可する [ALLOW]",
+	schemaJson: "Schema [NAME] の JSON",
+	isSchemaDefined: "Schema [NAME] が定義されている",
+	functionArgument: "関数の引数 [PATH]",
+	functionArgumentsJson: "関数の引数の JSON",
+	returnValue: "[VALUE] を返す",
+	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
+	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
+	mapList: "[LIST] の各項目を [FUNCTION] で変換する",
+	filterList: "[LIST] から [FUNCTION] が真になる項目を選ぶ",
+	reduceList: "[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]",
+	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
+	awaitResult: "[PROMISE] の結果を待つ",
+	awaitAll: "[PROMISES] のすべての結果を待つ",
+	isSettled: "[PROMISE] が終わった",
+	isDefined: "関数 [NAME] が定義されている",
+	lastError: "最後の関数のエラー"
+};
+/** Menu texts whose saved value is separate, by their English text. */
+var japaneseMenuTexts = {
+	"all sprites": "すべてのスプライト",
+	"this sprite only": "このスプライトのみ",
+	"all at once": "一気に",
+	"frame by frame": "画面を更新しながら",
+	"(no functions)": "（関数がありません）"
+};
+/** The inputs of the definition form, named as in the label of `define function`. */
+var japaneseInputLabels = {
+	NAME: "名前",
+	SCOPE: "範囲",
+	DESCRIPTION: "説明",
+	SCHEMA: "引数の Schema",
+	RETURNS: "戻り値の Schema",
+	EXPORT: "公開",
+	RUN: "実行"
+};
+/** The block shows the saved EXPORT values themselves, so the form keeps them next to the Japanese. */
+var japaneseExportLabels = {
+	none: "なし（none）",
+	tool: "ツール（tool）"
+};
+/** Whether the editor shows Japanese. Read on every call, because the language can change. */
+function isJapanese(translate) {
+	return /^ja(?:-|$)/iu.test(translate?.language ?? "");
+}
+//#endregion
+//#region src/fixed-input-editors.ts
+var exportChoices = ["none", "tool"];
+var scopeChoices = ["global", "sprite"];
+var runChoices = ["instant", "frames"];
+var literalString = (value) => {
+	if (typeof value !== "string") throw new TypeError("Expected literal text.");
+	return value;
+};
+var choiceBinding = (argument, choices, labels) => ({
+	argument,
+	schemaBundle: fixedInputSchemaBundle(argument),
+	control: {
+		kind: "enum",
+		label: argument,
+		choices: choices.map((value) => ({
+			value,
+			label: labels[value] ?? value
+		}))
+	},
+	read: literalString,
+	encode(value) {
+		if (typeof value !== "string" || !choices.includes(value)) throw new TypeError(`Unsupported ${argument}.`);
+		return value;
+	},
+	validateCandidate(value) {
+		return typeof value === "string" && choices.includes(value) ? [] : [{
+			path: `/inputs/${argument}`,
+			message: `Unsupported ${argument}.`
+		}];
+	}
+});
+var literalAt = (snapshot, name) => {
+	const slot = snapshot.arguments[name];
+	return slot?.kind === "literal" ? String(slot.value) : "";
+};
+/** EXPORT `tool` needs a description and `all sprites`, as `readDefinition` requires. */
+var exportBinding = () => {
+	const base = choiceBinding("EXPORT", exportChoices, {});
+	return {
+		...base,
+		validateCandidate(value, context, snapshot) {
+			const issues = base.validateCandidate(value, context, snapshot);
+			if (issues.length || value !== "tool") return issues;
+			if (snapshot.arguments.DESCRIPTION?.kind === "literal" && literalAt(snapshot, "DESCRIPTION").trim() === "") return [{
+				path: "/inputs/DESCRIPTION",
+				message: "A function exported as a tool needs a description."
+			}];
+			return literalAt(snapshot, "SCOPE") === "sprite" ? [{
+				path: "/inputs/SCOPE",
+				message: "A function exported as a tool must be for all sprites."
+			}] : [];
+		}
+	};
+};
+var descriptionBinding = () => ({
+	argument: "DESCRIPTION",
+	schemaBundle: fixedInputSchemaBundle("DESCRIPTION"),
+	control: {
+		kind: "text",
+		label: "DESCRIPTION"
+	},
+	read: literalString,
+	encode(value) {
+		if (typeof value !== "string") throw new TypeError("Expected a description.");
+		return value;
+	},
+	validateCandidate(value) {
+		return typeof value === "string" && value.trim().length <= 1024 ? [] : [{
+			path: "/inputs/DESCRIPTION",
+			message: `Descriptions are at most ${MAX_DESCRIPTION_LENGTH} characters.`
+		}];
+	}
+});
+/**
+* SCHEMA and RETURNS hold JSON Schema text or a schema name. The dialog value is the parsed object
+* for JSON text and the text itself otherwise, so a string always means a name.
+*/
+var schemaBinding = (argument, schemas) => {
+	const label = argument === "SCHEMA" ? "args schema" : "returns schema";
+	return {
+		argument,
+		schemaBundle: fixedInputSchemaBundle(argument),
+		control: {
+			kind: "json",
+			label: argument,
+			basic: "json-schema"
+		},
+		read(value) {
+			const text = literalString(value);
+			try {
+				const parsed = JSON.parse(text);
+				return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : text;
+			} catch {
+				return text;
+			}
+		},
+		encode(value) {
+			if (typeof value === "string") return value.trim();
+			if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError(`Unsupported ${argument}.`);
+			return JSON.stringify(value);
+		},
+		listNames: () => schemas.list(),
+		validateCandidate(value) {
+			if (argument === "RETURNS" && value === "") return [];
+			try {
+				parseSchema(typeof value === "string" ? value.trim() : JSON.stringify(value), label, argument === "SCHEMA", { resolveSchema: schemas.resolve });
+				return [];
+			} catch (error) {
+				return [{
+					path: `/inputs/${argument}`,
+					message: error instanceof Error ? error.message : String(error)
+				}];
+			}
+		}
+	};
+};
+/** NAME is checked against the other hats in the scope the dialog currently selects. */
+var nameBinding = (scope, conflicts) => ({
+	argument: "NAME",
+	schemaBundle: fixedInputSchemaBundle("NAME"),
+	control: {
+		kind: "text",
+		label: "NAME"
+	},
+	read: literalString,
+	encode(value) {
+		if (typeof value !== "string") throw new TypeError("Expected a function name.");
+		return value.trim();
+	},
+	validateCandidate(value, _context, snapshot) {
+		if (typeof value !== "string" || !FUNCTION_NAME_PATTERN.test(value)) return [{
+			path: "/inputs/NAME",
+			message: "Function names are 1-64 letters, digits, \"_\" or \"-\"."
+		}];
+		return conflicts({
+			targetId: snapshot.targetId,
+			blockId: snapshot.blockId
+		}, value, scope) ? [{
+			path: "/inputs/NAME",
+			message: "A function with this name already exists in this scope."
+		}] : [];
+	}
+});
+/** Names the hat by its function; its own labels are long and leave the name out. */
+var functionTitle = (name, japanese) => {
+	if (!name) return japanese ? "関数の定義" : "function definition";
+	return japanese ? `関数 ${name}` : `function ${name}`;
+};
+/** Changes only what the form shows; the saved values stay the same. */
+var inJapanese = (binding) => {
+	const { argument, control } = binding;
+	if (!control) return binding;
+	const choiceLabel = (value, label) => (argument === "EXPORT" ? japaneseExportLabels[value] : japaneseMenuTexts[label]) ?? label;
+	return {
+		...binding,
+		control: {
+			...control,
+			label: japaneseInputLabels[argument] ?? argument,
+			...control.choices ? { choices: control.choices.map(({ value, label }) => ({
+				value,
+				label: choiceLabel(String(value), label ?? String(value))
+			})) } : {}
+		}
+	};
+};
+/**
+* The dialog of a hat that defines a function: every input in one save. NAME is validated against the
+* scope chosen in the dialog, so a name already used in that scope disables Save. SCHEMA and RETURNS are
+* edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
+* its mutation, and `definitionBlock` makes that block from them.
+*/
+function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false, inProject = (opcode) => opcode) {
+	const localize = japanese ? inJapanese : (binding) => binding;
+	const dialog = (hat) => ({
+		apiVersion: 1,
+		extensionId: extensionConfig.id,
+		editorId: `${hat}-fixed-inputs`,
+		opcodes: [`${extensionConfig.id}_${hat}`],
+		contractId: `turbowarp-named-functions:${hat}`,
+		contractRevision: FIXED_INPUT_CONTRACT_REVISION,
+		bindings: [
+			nameBinding("global", conflicts),
+			choiceBinding("SCOPE", scopeChoices, {
+				global: "all sprites",
+				sprite: "this sprite only"
+			}),
+			descriptionBinding(),
+			schemaBinding("SCHEMA", schemas),
+			schemaBinding("RETURNS", schemas),
+			exportBinding(),
+			choiceBinding("RUN", runChoices, {
+				instant: "all at once",
+				frames: "frame by frame"
+			})
+		].map(localize),
+		dependencies: [{
+			selector: "SCOPE",
+			dependents: ["NAME"]
+		}],
+		branchPolicies: [{
+			selector: "SCOPE",
+			cases: [{
+				values: ["global"],
+				activeDependents: ["NAME"],
+				bindings: [localize(nameBinding("global", conflicts))]
+			}, {
+				values: ["sprite"],
+				activeDependents: ["NAME"],
+				bindings: [localize(nameBinding("sprite", conflicts))]
+			}]
+		}],
+		validationContext: () => ({
+			consumerId: extensionConfig.id,
+			nowMs: Date.now(),
+			settings: null
+		})
+	});
+	return [{
+		...dialog("defineFunction"),
+		blockName: (snapshot) => functionTitle(literalAt(snapshot, "NAME").trim(), japanese)
+	}, {
+		...dialog("defineFunctionWithArguments"),
+		store: {
+			read: (blockInfo) => {
+				const values = readDefinitionValues({ blockInfo });
+				return values && {
+					NAME: values.name,
+					SCOPE: values.scope,
+					DESCRIPTION: values.description,
+					SCHEMA: values.schema,
+					RETURNS: values.returns,
+					EXPORT: values.exportAs,
+					RUN: values.runMode ?? "instant"
+				};
+			},
+			write: (_blockInfo, values) => {
+				const { info, arguments: parameters } = definitionBlock({
+					name: String(values.NAME),
+					scope: values.SCOPE === "sprite" ? "sprite" : "global",
+					description: String(values.DESCRIPTION),
+					schema: String(values.SCHEMA),
+					returns: String(values.RETURNS),
+					exportAs: values.EXPORT === "tool" ? "tool" : "none",
+					runMode: values.RUN === "frames" ? "frames" : "instant"
+				});
+				const opcode = inProject(`${extensionConfig.id}_namedArgument`);
+				return {
+					blockInfo: info,
+					shadows: parameters.map((parameter) => ({
+						input: parameter.input,
+						opcode,
+						blockInfo: parameter.info
+					})),
+					follow: (type, blockInfo) => type === opcode ? parameters.find(({ name }) => name === blockInfo.argumentName)?.info ?? null : null
+				};
+			}
+		}
+	}];
+}
+/** Register metadata only; the GUI startup capability owns editor activation. */
+function registerFixedInputEditors(scratch, definitions, runtimeOverride) {
+	const host = scratch;
+	const api = host.gui?.blockEditors;
+	if (!definitions.length || api?.apiVersion !== 1 || typeof api.registerFixedInputEditor !== "function") return () => {};
+	const runtime = runtimeOverride ?? host.vm?.runtime;
+	const removers = [];
+	let active = true;
+	const dispose = () => {
+		if (!active) return;
+		active = false;
+		runtime?.off?.("RUNTIME_DISPOSED", dispose);
+		for (const remove of removers.splice(0).reverse()) remove();
+	};
+	try {
+		for (const definition of definitions) {
+			const remove = api.registerFixedInputEditor.call(api, definition);
+			if (typeof remove !== "function") throw new TypeError("Invalid fixed input registration disposer.");
+			removers.push(remove);
+		}
+		runtime?.on?.("RUNTIME_DISPOSED", dispose);
+	} catch (error) {
+		dispose();
+		throw error;
+	}
+	return dispose;
+}
+//#endregion
+//#region src/project-opcode.ts
+/**
+* The opcode a block of this extension has in the project. It differs from the one declared here when
+* the extension is bundled with others into one: sb3-toolchain then renames the blocks and offers
+* `projectOpcode`. Use it to find or compare saved blocks. `getInfo()` and the registration of block
+* editors keep the declared opcode, which the bundle renames itself.
+*/
+function projectOpcode(opcode, scratch) {
+	return scratch.extensions?.projectOpcode?.(opcode) ?? opcode;
+}
+//#endregion
+//#region src/json-input-editors.ts
+/**
+* JSON editors for the inputs that hold JSON text, opened from the block's editor icon.
+*
+* `define function` is not here: the editor registry allows one editor per opcode, and that block
+* already has the fixed-input editor for EXPORT.
+*/
+var PROMISE_REF_SCHEMA = {
+	type: "object",
+	properties: { $promise: {
+		type: "string",
+		pattern: "^p_[0-9]+$"
+	} },
+	required: ["$promise"],
+	additionalProperties: false
+};
+var SCHEMAS = {
+	args: { type: "object" },
+	promise: PROMISE_REF_SCHEMA,
+	promises: {
+		type: "array",
+		items: PROMISE_REF_SCHEMA
+	}
+};
+function bundle(key, document = SCHEMAS[key]) {
+	const source = {
+		repository: "turbowarp-named-functions",
+		path: "src/json-input-editors.ts",
+		symbol: `SCHEMAS.${key}`
+	};
+	return {
+		identity: {
+			ownerId: "turbowarp-named-functions",
+			contractId: `json-input.${key}`,
+			revision: "json-inputs-v1",
+			variantId: "default"
+		},
+		dialect: "2020-12",
+		root: {
+			retrievalUri: `https://kubohiroya.github.io/turbowarp-named-functions/schemas/json-input-${key}.schema.json`,
+			document,
+			artifact: {
+				role: "canonical-schema",
+				source
+			}
+		},
+		resources: [],
+		provenance: {
+			canonicalSources: [source],
+			generatedFiles: [],
+			referenceSchemas: [],
+			generationSources: []
+		}
+	};
+}
+/** Keywords whose value the form schema takes over as it is. */
+var COPIED_KEYWORDS = [
+	"title",
+	"description",
+	"type",
+	"enum",
+	"const",
+	"required",
+	"additionalProperties",
+	"minimum",
+	"maximum",
+	"minLength",
+	"maxLength",
+	"minItems",
+	"maxItems"
+];
+/**
+* The part of a function's args schema that calls are checked against, plus its labels. A call
+* ignores every other keyword, such as `format` or `$ref`, so the form must not refuse a value, or
+* fail to open, because of one.
+*/
+function formSchema(rule) {
+	const schema = {};
+	for (const keyword of COPIED_KEYWORDS) {
+		if (rule[keyword] === void 0) continue;
+		if ((keyword === "title" || keyword === "description") && typeof rule[keyword] !== "string") continue;
+		const value = rule[keyword];
+		schema[keyword] = (keyword === "type" || keyword === "required") && Array.isArray(value) ? [...new Set(value)] : value;
+	}
+	if (rule.properties !== void 0) schema.properties = Object.fromEntries(Object.entries(rule.properties).map(([name, child]) => [name, formSchema(child)]));
+	if (rule.items !== void 0) schema.items = formSchema(rule.items);
+	return schema;
+}
+/** The function's name, or undefined when a reporter supplies it or the GUI does not report it. */
+function calledName(snapshot, input) {
+	const slot = snapshot.contextArguments?.[input];
+	return slot?.kind === "literal" ? String(slot.value).trim() : void 0;
+}
+function calledFunction(snapshot, input, functions) {
+	const name = calledName(snapshot, input);
+	return name === void 0 ? void 0 : functions(snapshot.targetId).find((candidate) => candidate.name === name);
+}
+/** Checks call arguments against the schema of the function the block names in `input`. */
+function validateCallArguments(data, snapshot, input, functions) {
+	const name = calledName(snapshot, input);
+	if (name === void 0) return [];
+	const definition = calledFunction(snapshot, input, functions);
+	if (!definition) return [{ message: `Unknown function: ${name}` }];
+	return validateAgainstSchema(data, definition.parameters).map((message) => ({ message }));
+}
+function jsonInputEditorDefinitions(functions) {
+	const common = {
+		apiVersion: 1,
+		extensionId: extensionConfig.id,
+		format: "json",
+		validationContext: () => ({
+			consumerId: extensionConfig.id,
+			nowMs: Date.now(),
+			settings: null
+		})
+	};
+	const id = (opcode) => `${extensionConfig.id}_${opcode}`;
+	const callArguments = (editorId, opcodes, input) => ({
+		...common,
+		editorId,
+		opcodes: opcodes.map(id),
+		argument: "ARGS",
+		contextArguments: [input],
+		schemaBundle: bundle("args"),
+		resolveSchemaBundle: (snapshot) => {
+			const definition = calledFunction(snapshot, input, functions);
+			return definition ? bundle("args", formSchema(definition.parameters)) : null;
+		},
+		validateData: (data, snapshot) => validateCallArguments(data, snapshot, input, functions)
+	});
+	return [
+		callArguments("call-arguments", ["callFunction", "startFunction"], "NAME"),
+		callArguments("call-arguments-from-menu", ["callFunctionFromMenu"], "FUNCTION"),
+		{
+			...common,
+			editorId: "promise-reference",
+			opcodes: [id("awaitResult"), id("isSettled")],
+			argument: "PROMISE",
+			schemaBundle: bundle("promise")
+		},
+		{
+			...common,
+			editorId: "promise-references",
+			opcodes: [id("awaitAll")],
+			argument: "PROMISES",
+			schemaBundle: bundle("promises")
+		}
+	];
+}
+/** Registers the editors when the GUI offers schema bundle editors; otherwise does nothing. */
+function registerJsonInputEditors(scratch, definitions, runtimeOverride) {
+	const host = scratch;
+	const api = host.gui?.blockEditors;
+	if (!definitions.length || api?.apiVersion !== 1 || typeof api.registerSchemaBundle !== "function") return () => {};
+	const runtime = runtimeOverride ?? host.vm?.runtime;
+	const removers = [];
+	let active = true;
+	const dispose = () => {
+		if (!active) return;
+		active = false;
+		runtime?.off?.("RUNTIME_DISPOSED", dispose);
+		for (const remove of removers.splice(0).reverse()) remove();
+	};
+	try {
+		for (const definition of definitions) {
+			const remove = api.registerSchemaBundle.call(api, definition);
+			if (typeof remove !== "function") throw new TypeError("Invalid JSON input editor registration disposer.");
+			removers.push(remove);
+		}
+		runtime?.on?.("RUNTIME_DISPOSED", dispose);
+	} catch (error) {
+		dispose();
+		throw error;
+	}
+	return dispose;
+}
+var block_definitions_default = {
+	extensionName: "Named Functions",
+	blocks: [
+		{
+			"opcode": "defineFunction",
+			"blockType": "HAT",
+			"text": "define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]",
+			"description": "Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE `this sprite only` (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; `all sprites` makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a `define schema` hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation. RUN decides how the script runs on the TurboWarp Plus runtime: `all at once` finishes inside the calling block, compiled even when the compiler is off, and suits calculation and recursion; `frame by frame` runs it as its own script, so motion and other changes on the stage are drawn along the way, and the caller waits. Hats saved before RUN existed run all at once.",
+			"descriptionJa": "名前を持つ関数を定義します。NAME、DESCRIPTION、SCHEMAには文字列を直接書く必要があります。SCOPEを`this sprite only`（新しく置いたハットの既定値）にすると、定義したスプライトまたは背景と、そのクローンのスクリプトからだけ呼べます。`all sprites`にすると、ほかのスプライトや背景、ツールからも呼べます。SCOPEができる前に保存したハットは`all sprites`として扱います。SCHEMAとRETURNSには、JSON Schema文字列、または`define schema`ハットの名前（Name@1.0.0の形でバージョン固定も可）を書けます。RETURNSは任意で、空欄なら戻り値を検証しません。RUNは、TurboWarp Plusのランタイムでのスクリプトの動かし方です。`all at once`は、呼び出したブロックの中で最後まで一気に実行します。コンパイラを使わない設定でもその関数はコンパイルするので、計算や再帰に向きます。`frame by frame`は独立したスクリプトとして動かすので、動きなどの途中の変化が画面に描かれ、呼び出し側は終わるまで待ちます。RUNができる前に保存したハットは`all at once`として扱います。",
+			"arguments": {
+				"NAME": {
+					"type": "STRING",
+					"defaultValue": "add"
+				},
+				"SCOPE": {
+					"type": "STRING",
+					"defaultValue": "sprite",
+					"menu": "functionScopes"
+				},
+				"DESCRIPTION": {
+					"type": "STRING",
+					"defaultValue": "Adds two numbers."
+				},
+				"SCHEMA": {
+					"type": "STRING",
+					"defaultValue": "{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"number\"},\"b\":{\"type\":\"number\"}},\"required\":[\"a\",\"b\"]}"
+				},
+				"RETURNS": {
+					"type": "STRING",
+					"defaultValue": ""
+				},
+				"EXPORT": {
+					"type": "STRING",
+					"defaultValue": "none",
+					"menu": "exportModes"
+				},
+				"RUN": {
+					"type": "STRING",
+					"defaultValue": "instant",
+					"menu": "runModes"
+				}
+			}
+		},
+		{
+			"opcode": "defineFunctionWithArguments",
+			"blockType": "HAT",
+			"dynamic": true,
+			"text": "define my_function [ARG1] [ARG2]",
+			"description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
+			"descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
+			"arguments": {
+				"ARG1": {
+					"type": "STRING",
+					"defaultValue": "a"
+				},
+				"ARG2": {
+					"type": "STRING",
+					"defaultValue": "b"
+				}
+			}
+		},
+		{
+			"opcode": "defineSchema",
+			"blockType": "HAT",
+			"text": "define schema [NAME] version [VERSION]",
+			"description": "Declares a named JSON Schema from the property blocks stacked under it. NAME and VERSION must be literal text, and VERSION must be a complete SemVer value. The stack is read as a declaration and never run; the result is the same canonical JSON Schema that schema text produces.",
+			"descriptionJa": "下に積まれたpropertyブロックから、名前付きJSON Schemaを宣言します。NAMEとVERSIONには文字列を直接書く必要があり、VERSIONは完全なSemVer値でなければなりません。この積み木は宣言として読まれるだけで実行されず、結果はSchema文字列と同じcanonical JSON Schemaになります。",
+			"arguments": {
+				"NAME": {
+					"type": "STRING",
+					"defaultValue": "Player"
+				},
+				"VERSION": {
+					"type": "STRING",
+					"defaultValue": "1.0.0"
+				}
+			}
+		},
+		{
+			"opcode": "schemaProperty",
+			"blockType": "COMMAND",
+			"text": "property [NAME] type [TYPE] [PRESENCE]",
+			"description": "Inside a `define schema` stack, declares one property of the schema.",
+			"descriptionJa": "`define schema`の積み木の中で、Schemaのプロパティを1つ宣言します。",
+			"arguments": {
+				"NAME": {
+					"type": "STRING",
+					"defaultValue": "name"
+				},
+				"TYPE": {
+					"type": "STRING",
+					"defaultValue": "string",
+					"menu": "propertyTypes"
+				},
+				"PRESENCE": {
+					"type": "STRING",
+					"defaultValue": "required",
+					"menu": "presenceModes"
+				}
+			}
+		},
+		{
+			"opcode": "schemaPropertySchema",
+			"blockType": "COMMAND",
+			"text": "property [NAME] schema [SCHEMA] [PRESENCE]",
+			"description": "Declares a property whose value follows another named schema. SCHEMA is a `define schema` name, optionally pinned as Name@1.0.0.",
+			"descriptionJa": "別の名前付きSchemaに従う値を持つプロパティを宣言します。SCHEMAには`define schema`の名前を書き、Name@1.0.0の形でバージョンを固定できます。",
+			"arguments": {
+				"NAME": {
+					"type": "STRING",
+					"defaultValue": "profile"
+				},
+				"SCHEMA": {
+					"type": "STRING",
+					"defaultValue": "Profile"
+				},
+				"PRESENCE": {
+					"type": "STRING",
+					"defaultValue": "required",
+					"menu": "presenceModes"
+				}
+			}
+		},
+		{
+			"opcode": "schemaPropertyArraySchema",
+			"blockType": "COMMAND",
+			"text": "property [NAME] array of schema [SCHEMA] [PRESENCE]",
+			"description": "Declares a property holding an array whose items follow another named schema.",
+			"descriptionJa": "項目が別の名前付きSchemaに従う配列を持つプロパティを宣言します。",
+			"arguments": {
+				"NAME": {
+					"type": "STRING",
+					"defaultValue": "items"
+				},
+				"SCHEMA": {
+					"type": "STRING",
+					"defaultValue": "Item"
+				},
+				"PRESENCE": {
+					"type": "STRING",
+					"defaultValue": "optional",
+					"menu": "presenceModes"
+				}
+			}
+		},
+		{
+			"opcode": "schemaConstraint",
+			"blockType": "COMMAND",
+			"text": "limit [KEYWORD] to [VALUE]",
+			"description": "Adds a limit to the property declared just above. `minItems` and `maxItems` apply to an array property itself; the other limits apply to each of its items.",
+			"descriptionJa": "すぐ上で宣言したプロパティに制約を加えます。`minItems`と`maxItems`は配列そのものに、その他の制約は配列の各項目に適用されます。",
+			"arguments": {
+				"KEYWORD": {
+					"type": "STRING",
+					"defaultValue": "minimum",
+					"menu": "constraintKeywords"
+				},
+				"VALUE": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
+			"opcode": "schemaAllowedValues",
+			"blockType": "COMMAND",
+			"text": "allowed values [VALUES]",
+			"description": "Restricts the property declared just above to an enum. VALUES is a JSON array, or a comma-separated list of strings.",
+			"descriptionJa": "すぐ上で宣言したプロパティの値をenumに制限します。VALUESにはJSON配列、またはカンマ区切りの文字列を書きます。",
+			"arguments": { "VALUES": {
+				"type": "STRING",
+				"defaultValue": "red, green, blue"
+			} }
+		},
+		{
+			"opcode": "schemaAdditionalProperties",
+			"blockType": "COMMAND",
+			"text": "allow undeclared properties [ALLOW]",
+			"description": "Sets whether the schema accepts properties it does not declare. Left out, undeclared properties are accepted, as in JSON Schema.",
+			"descriptionJa": "宣言していないプロパティをSchemaが受け入れるかどうかを設定します。省略した場合は、JSON Schemaと同じく受け入れます。",
+			"arguments": { "ALLOW": {
+				"type": "STRING",
+				"defaultValue": "no",
+				"menu": "allowModes"
+			} }
+		},
+		{
+			"opcode": "schemaJson",
+			"blockType": "REPORTER",
+			"text": "schema [NAME] JSON",
+			"description": "Reports the canonical JSON Schema a `define schema` hat lowers to, or an empty string if it is unknown or invalid.",
+			"descriptionJa": "`define schema`ハットが変換されたcanonical JSON Schemaを返します。未定義または不正な場合は空文字列を返します。",
+			"arguments": { "NAME": {
+				"type": "STRING",
+				"defaultValue": "Player"
+			} }
+		},
+		{
+			"opcode": "isSchemaDefined",
+			"blockType": "BOOLEAN",
+			"text": "schema [NAME] defined?",
+			"description": "True when a valid `define schema` hat has that name. A name may be pinned as Name@1.0.0.",
+			"descriptionJa": "その名前の正しい`define schema`ハットがあればtrueを返します。Name@1.0.0の形でバージョンを固定できます。",
+			"arguments": { "NAME": {
+				"type": "STRING",
+				"defaultValue": "Player"
+			} }
+		},
+		{
+			"opcode": "functionArgument",
+			"blockType": "REPORTER",
+			"text": "function argument [PATH]",
+			"description": "Inside a function, reports the argument at a dotted path such as a or items.0.name.",
+			"descriptionJa": "関数の中で、aやitems.0.nameのようなドット区切りのパスにある引数を返します。",
+			"arguments": { "PATH": {
+				"type": "STRING",
+				"defaultValue": "a"
+			} }
+		},
+		{
+			"opcode": "namedArgument",
+			"blockType": "REPORTER",
+			"dynamic": true,
+			"text": "a",
+			"description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
+			"descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。TurboWarp Plus Editorでは、引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
+			"arguments": {}
+		},
+		{
+			"opcode": "functionArgumentsJson",
+			"blockType": "REPORTER",
+			"text": "function arguments JSON",
+			"description": "Inside a function, reports all arguments as JSON text.",
+			"descriptionJa": "関数の中で、すべての引数をJSONテキストとして返します。",
+			"arguments": {}
+		},
+		{
+			"opcode": "returnValue",
+			"blockType": "COMMAND",
+			"text": "return [VALUE]",
+			"description": "Inside a function, returns a value and ends the script. JSON text is returned as JSON; other text is returned as a string.",
+			"descriptionJa": "関数の中で値を返し、スクリプトを終了します。JSONテキストはJSONとして、それ以外のテキストは文字列として返します。",
+			"arguments": { "VALUE": {
+				"type": "STRING",
+				"defaultValue": "0"
+			} }
+		},
+		{
+			"opcode": "callFunction",
+			"blockType": "REPORTER",
+			"text": "call function [NAME] with [ARGS]",
+			"description": "Calls a function by name and waits for its result. The name is looked up among this sprite's own functions, then the functions for all sprites. ARGS is JSON text and is checked against the args schema. On the TurboWarp Plus runtime a function that does not wait finishes within the call; on stock TurboWarp a call takes at least one frame.",
+			"descriptionJa": "名前で関数を呼び出し、結果を待って返します。名前は、このスプライト自身の関数、すべてのスプライト用の関数の順に探します。ARGSはJSONテキストで、args schemaで検査されます。TurboWarp Plusのランタイムでは待ちのない関数は呼び出しの中で終わり、素のTurboWarpでは少なくとも1フレームかかります。",
+			"arguments": {
+				"NAME": {
+					"type": "STRING",
+					"defaultValue": "add"
+				},
+				"ARGS": {
+					"type": "STRING",
+					"defaultValue": "{\"a\":1,\"b\":2}"
+				}
+			}
+		},
+		{
+			"opcode": "callFunctionFromMenu",
+			"blockType": "REPORTER",
+			"text": "call [FUNCTION] with [ARGS]",
+			"description": "Calls a function chosen from the functions this sprite can call: its own functions and the functions for all sprites. Otherwise the same as `call function`.",
+			"descriptionJa": "このスプライトが呼べる関数（このスプライト自身の関数と、すべてのスプライト用の関数）から選んで呼び出します。それ以外は`call function`と同じです。",
+			"arguments": {
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionNames"
+				},
+				"ARGS": {
+					"type": "STRING",
+					"defaultValue": "{}"
+				}
+			}
+		},
+		{
+			"opcode": "callFunctionWithInputs",
+			"blockType": "REPORTER",
+			"dynamic": true,
+			"text": "call add a [ARG1] b [ARG2]",
+			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+			"arguments": {
+				"ARG1": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				},
+				"ARG2": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
+			"opcode": "mapList",
+			"blockType": "REPORTER",
+			"text": "map [LIST] with [FUNCTION]",
+			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.",
+			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。配列は1000件までです。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionNames"
+				}
+			}
+		},
+		{
+			"opcode": "filterList",
+			"blockType": "REPORTER",
+			"text": "filter [LIST] with [FUNCTION]",
+			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the items for which it returned true. The function receives the same arguments as with `map` and must return true or false; any other result is an error.",
+			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果が真の項目だけを並べたJSON配列を返します。関数に渡す引数は`map`と同じです。関数は真か偽を返す必要があり、それ以外の結果はエラーになります。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionNames"
+				}
+			}
+		},
+		{
+			"opcode": "reduceList",
+			"blockType": "REPORTER",
+			"text": "reduce [LIST] with [FUNCTION] from [INITIAL]",
+			"description": "Combines the items of a JSON array into one value. The first argument of the function receives the result so far, which starts as INITIAL, and the second receives the item; what it returns is the next result. An empty array reports INITIAL.",
+			"descriptionJa": "JSON配列の項目を1つの値にまとめます。関数の1番目の引数にそれまでの結果（最初はINITIAL）を、2番目の引数に項目を渡し、返した値を次の結果にします。空の配列では、INITIALを返します。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionNames"
+				},
+				"INITIAL": {
+					"type": "STRING",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
+			"opcode": "startFunction",
+			"blockType": "REPORTER",
+			"text": "start function [NAME] with [ARGS]",
+			"description": "Starts a function without waiting and reports a promise reference as JSON text.",
+			"descriptionJa": "関数を待たずに開始し、Promiseへの参照をJSONテキストで返します。",
+			"arguments": {
+				"NAME": {
+					"type": "STRING",
+					"defaultValue": "add"
+				},
+				"ARGS": {
+					"type": "STRING",
+					"defaultValue": "{\"a\":1,\"b\":2}"
+				}
+			}
+		},
+		{
+			"opcode": "awaitResult",
+			"blockType": "REPORTER",
+			"text": "await [PROMISE]",
+			"description": "Waits for a promise reference from start function and reports its result.",
+			"descriptionJa": "start functionが返したPromiseへの参照を待ち、その結果を返します。",
+			"arguments": { "PROMISE": {
+				"type": "STRING",
+				"defaultValue": "{\"$promise\":\"p_1\"}"
+			} }
+		},
+		{
+			"opcode": "awaitAll",
+			"blockType": "REPORTER",
+			"text": "await all [PROMISES]",
+			"description": "Waits for a JSON array of promise references and reports a JSON array of results. Failed calls become {\"$error\": message}.",
+			"descriptionJa": "Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返します。失敗した呼び出しは{\"$error\": メッセージ}になります。",
+			"arguments": { "PROMISES": {
+				"type": "STRING",
+				"defaultValue": "[]"
+			} }
+		},
+		{
+			"opcode": "isSettled",
+			"blockType": "BOOLEAN",
+			"text": "[PROMISE] settled?",
+			"description": "Reports whether a started function has finished, without waiting.",
+			"descriptionJa": "開始した関数が終わったかを、待たずに返します。",
+			"arguments": { "PROMISE": {
+				"type": "STRING",
+				"defaultValue": "{\"$promise\":\"p_1\"}"
+			} }
+		},
+		{
+			"opcode": "isDefined",
+			"blockType": "BOOLEAN",
+			"text": "function [NAME] defined?",
+			"description": "Reports whether this sprite can call a function with this name: one of its own functions or a function for all sprites.",
+			"descriptionJa": "このスプライトがこの名前の関数を呼べるか（このスプライト自身の関数、またはすべてのスプライト用の関数があるか）を返します。",
+			"arguments": { "NAME": {
+				"type": "STRING",
+				"defaultValue": "add"
+			} }
+		},
+		{
+			"opcode": "lastError",
+			"blockType": "REPORTER",
+			"text": "last function error",
+			"description": "Reports the most recent function error, or an empty string.",
+			"descriptionJa": "直近の関数のエラーを返します。エラーがなければ空文字列を返します。",
+			"arguments": {}
+		}
+	],
+	menus: {
+		"exportModes": {
+			"acceptReporters": false,
+			"items": ["none", "tool"]
+		},
+		"functionScopes": {
+			"acceptReporters": false,
+			"items": [{
+				"text": "all sprites",
+				"value": "global"
+			}, {
+				"text": "this sprite only",
+				"value": "sprite"
+			}]
+		},
+		"runModes": {
+			"acceptReporters": false,
+			"items": [{
+				"text": "all at once",
+				"value": "instant"
+			}, {
+				"text": "frame by frame",
+				"value": "frames"
+			}]
+		},
+		"functionNames": {
+			"acceptReporters": false,
+			"items": "functionMenu"
+		},
+		"propertyTypes": {
+			"acceptReporters": false,
+			"items": [
+				"string",
+				"number",
+				"integer",
+				"boolean",
+				"null",
+				"object",
+				"array",
+				"array of string",
+				"array of number",
+				"array of integer",
+				"array of boolean",
+				"array of object"
+			]
+		},
+		"presenceModes": {
+			"acceptReporters": false,
+			"items": ["required", "optional"]
+		},
+		"constraintKeywords": {
+			"acceptReporters": false,
+			"items": [
+				"minimum",
+				"maximum",
+				"minLength",
+				"maxLength",
+				"minItems",
+				"maxItems"
+			]
+		},
+		"allowModes": {
+			"acceptReporters": false,
+			"items": ["no", "yes"]
+		}
+	}
+};
+function outcomeToPromise(outcome) {
+	if (outcome.state === "fulfilled") return Promise.resolve(outcome.value);
+	if (outcome.state === "rejected") return Promise.reject(outcome.error);
+	return outcome.promise;
+}
+var FunctionDispatcher = class {
+	constructor(runtime, options) {
+		this.runtime = runtime;
+		this.options = options;
+		this.queue = [];
+		this.running = /* @__PURE__ */ new Map();
+		this.direct = /* @__PURE__ */ new Set();
+		this.byThread = /* @__PURE__ */ new Map();
+		this.interpretedCallers = 0;
+		this.starting = null;
+		this.step = 0;
+		this.onAfterExecute = () => this.afterStep();
+		this.onStopAll = () => this.cancelAll("The project was stopped.");
+		this.timeoutMs = options.timeoutMs ?? 3e4;
+		this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
+		this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
+		const port = runtime.getThreadExecutionPort?.();
+		this.port = port?.version === 1 ? port : null;
+		runtime.on("AFTER_EXECUTE", this.onAfterExecute);
+		runtime.on("PROJECT_STOP_ALL", this.onStopAll);
+	}
+	/** True when calls can run inside the calling block. Any function may then recurse. */
+	get runsSynchronously() {
+		return this.port !== null;
+	}
+	/**
+	* Starts a named function. `caller` is the thread of the block making the call, if any; it is used
+	* to detect reentrant calls.
+	*/
+	invoke(name, args, caller, returnSchema) {
+		return outcomeToPromise(this.invokeNow({
+			name,
+			args,
+			caller,
+			returnSchema
+		}));
+	}
+	/**
+	* Starts a named function and reports right away whether it already settled. With the port and a
+	* `script`, a function that does not wait settles before this returns, unless it runs `frames` or
+	* neither it nor its caller is compiled.
+	*/
+	invokeNow(request) {
+		const { name, caller } = request;
+		if (!this.options.knownNames().has(name)) return {
+			state: "rejected",
+			error: /* @__PURE__ */ new Error(`Unknown function: ${name}`)
+		};
+		const parentChain = caller ? this.byThread.get(caller)?.chain ?? [] : [];
+		const chain = [...parentChain, name];
+		if (this.port && request.script) return this.runDirect(this.port, request, chain);
+		if (parentChain.includes(name)) return {
+			state: "rejected",
+			error: /* @__PURE__ */ new Error(`Reentrant call: ${chain.join(" -> ")}. Recursion needs the TurboWarp Plus runtime; use a custom block for recursion here.`)
+		};
+		const invocation = this.createInvocation(request, chain);
+		this.armTimer(invocation);
+		this.queue.push(invocation);
+		this.pump();
+		return invocation.outcome ?? {
+			state: "pending",
+			promise: invocation.promise
+		};
+	}
+	/** Hat predicate: true only for the script that should run the invocation being started. */
+	matchHat(name, thread) {
+		if (!thread) return false;
+		const bound = this.byThread.get(thread);
+		if (bound) return bound.name === name.trim();
+		const invocation = this.starting;
+		if (!invocation || invocation.name !== name.trim()) return false;
+		const script = invocation.script;
+		if (script && (thread.topBlock !== script.blockId || thread.target && thread.target !== script.target)) return false;
+		invocation.thread = thread;
+		this.byThread.set(thread, invocation);
+		this.starting = null;
+		return true;
+	}
+	argumentsFor(thread) {
+		const invocation = thread ? this.byThread.get(thread) : void 0;
+		if (!invocation) throw new Error("This block can only be used inside a running function.");
+		return invocation.args;
+	}
+	returnFrom(thread, value) {
+		const invocation = thread ? this.byThread.get(thread) : void 0;
+		if (!invocation) throw new Error("return can only be used inside a running function.");
+		this.settleWithValue(invocation, value);
+	}
+	cancelAll(reason) {
+		for (const invocation of [
+			...this.queue,
+			...this.running.values(),
+			...this.direct
+		]) this.settle(invocation, new Error(reason));
+		if (this.starting) this.settle(this.starting, new Error(reason));
+	}
+	get pendingCount() {
+		return this.queue.length + this.running.size + this.direct.size;
+	}
+	release() {
+		this.cancelAll("Named functions were released.");
+		this.runtime.off?.("AFTER_EXECUTE", this.onAfterExecute);
+		this.runtime.off?.("PROJECT_STOP_ALL", this.onStopAll);
+	}
+	runDirect(port, request, chain) {
+		const invocation = this.createInvocation(request, chain);
+		invocation.promise.catch(() => void 0);
+		const script = request.script;
+		try {
+			const thread = port.startScript(script.blockId, script.target);
+			invocation.thread = thread;
+			this.byThread.set(thread, invocation);
+			this.direct.add(invocation);
+			if (request.runMode !== "frames" && chain.length <= 128 && this.runInsideCall(port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
+		} catch (error) {
+			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
+		}
+		if (invocation.outcome) return invocation.outcome;
+		this.armTimer(invocation);
+		return {
+			state: "pending",
+			promise: invocation.promise
+		};
+	}
+	/** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
+	runInsideCall(port, thread, caller) {
+		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) thread.tryCompile?.();
+		const interpretedCaller = caller?.isCompiled === false;
+		if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
+		if (interpretedCaller) this.interpretedCallers += 1;
+		try {
+			return port.runNow(thread);
+		} finally {
+			if (interpretedCaller) this.interpretedCallers -= 1;
+		}
+	}
+	createInvocation(request, chain) {
+		let resolve = () => void 0;
+		let reject = () => void 0;
+		const promise = new Promise((resolvePromise, rejectPromise) => {
+			resolve = resolvePromise;
+			reject = rejectPromise;
+		});
+		return {
+			name: request.name,
+			args: request.args,
+			...request.returnSchema === void 0 ? {} : { returnSchema: request.returnSchema },
+			chain,
+			...request.script ? { script: request.script } : {},
+			promise,
+			resolve,
+			reject,
+			thread: null,
+			startedAtStep: -1,
+			timer: null,
+			settled: false,
+			outcome: null
+		};
+	}
+	armTimer(invocation) {
+		if (invocation.settled) return;
+		invocation.timer = this.setTimer(() => this.settle(invocation, /* @__PURE__ */ new Error(`Function ${invocation.name} timed out.`)), this.timeoutMs);
+	}
+	pump() {
+		if (this.starting) return;
+		const index = this.queue.findIndex((invocation) => !this.running.has(invocation.name));
+		if (index < 0) return;
+		const [invocation] = this.queue.splice(index, 1);
+		if (!invocation) return;
+		this.running.set(invocation.name, invocation);
+		this.starting = invocation;
+		invocation.startedAtStep = this.step;
+		for (const opcode of this.options.hatOpcodes) this.runtime.startHats(opcode);
+	}
+	afterStep() {
+		this.step += 1;
+		const starting = this.starting;
+		if (starting && this.step - starting.startedAtStep > 2) this.settle(starting, /* @__PURE__ */ new Error(`Function ${starting.name} did not start. Is its script already running?`));
+		for (const invocation of [...this.running.values(), ...this.direct]) if (invocation.thread && !this.runtime.threads.includes(invocation.thread)) this.settleWithValue(invocation, null);
+		this.pump();
+	}
+	settle(invocation, error, value) {
+		if (invocation.settled) return;
+		invocation.settled = true;
+		if (invocation.timer !== null) this.clearTimer(invocation.timer);
+		const queued = this.queue.indexOf(invocation);
+		if (queued >= 0) this.queue.splice(queued, 1);
+		if (this.running.get(invocation.name) === invocation) this.running.delete(invocation.name);
+		this.direct.delete(invocation);
+		if (invocation.thread) this.byThread.delete(invocation.thread);
+		if (this.starting === invocation) this.starting = null;
+		if (error) {
+			invocation.outcome = {
+				state: "rejected",
+				error
+			};
+			invocation.reject(error);
+		} else {
+			invocation.outcome = {
+				state: "fulfilled",
+				value
+			};
+			invocation.resolve(value);
+		}
+	}
+	settleWithValue(invocation, value) {
+		if (invocation.returnSchema !== void 0) {
+			const errors = validateAgainstSchema(value, invocation.returnSchema);
+			if (errors.length > 0) {
+				this.settle(invocation, /* @__PURE__ */ new Error(`Invalid return value for ${invocation.name}: ${errors.join("; ")}`));
+				return;
+			}
+		}
+		this.settle(invocation, null, value);
+	}
+};
+/** Resolves a dotted path such as `items.0.name` inside parsed JSON arguments. */
+function readArgumentPath(args, path) {
+	const trimmed = path.trim();
+	if (trimmed.length === 0) return args;
+	let current = args;
+	for (const segment of trimmed.split(".")) {
+		if (current === null || typeof current !== "object") return void 0;
+		current = current[segment];
+	}
+	return current;
+}
+/** Converts a value for a Scratch reporter: objects and arrays become JSON text. */
+function toScratchValue(value) {
+	if (value === void 0 || value === null) return "";
+	if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+	return JSON.stringify(value);
+}
+/** Parses block text: JSON text becomes JSON, anything else stays a string. */
+function parseJsonOrText(text) {
+	const trimmed = text.trim();
+	if (trimmed.length === 0) return "";
+	try {
+		return JSON.parse(trimmed);
+	} catch {
+		return text;
+	}
+}
+//#endregion
+//#region src/schema-builder.ts
+/**
+* Lowers `define schema` block stacks into the canonical JSON Schema objects consumed by
+* `validateAgainstSchema`.
+*
+* The builder is declarative: it reads literal block fields before any script runs and never
+* executes the blocks it reads. Every schema it produces is checked with `validateSchemaDefinition`,
+* so a block-built schema and a hand-written JSON one go through one validator and one diagnostic
+* format.
+*/
+var SCHEMA_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/u;
+/** Complete SemVer, as the named-data schema identity contract requires. */
+var SCHEMA_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
+var PROPERTY_TYPES = {
+	string: () => ({ type: "string" }),
+	number: () => ({ type: "number" }),
+	integer: () => ({ type: "integer" }),
+	boolean: () => ({ type: "boolean" }),
+	null: () => ({ type: "null" }),
+	object: () => ({ type: "object" }),
+	array: () => ({ type: "array" }),
+	"array of string": () => ({
+		type: "array",
+		items: { type: "string" }
+	}),
+	"array of number": () => ({
+		type: "array",
+		items: { type: "number" }
+	}),
+	"array of integer": () => ({
+		type: "array",
+		items: { type: "integer" }
+	}),
+	"array of boolean": () => ({
+		type: "array",
+		items: { type: "boolean" }
+	}),
+	"array of object": () => ({
+		type: "array",
+		items: { type: "object" }
+	})
+};
+var CONSTRAINT_KEYWORDS = /* @__PURE__ */ new Set([
+	"minimum",
+	"maximum",
+	"minLength",
+	"maxLength",
+	"minItems",
+	"maxItems"
+]);
+/** Keywords that describe the array itself rather than each of its items. */
+var ARRAY_LEVEL_KEYWORDS = /* @__PURE__ */ new Set(["minItems", "maxItems"]);
+/**
+* Reads every `define schema` hat in the project and lowers it to a canonical JSON Schema.
+* A hat that cannot be read is reported in `errors` and left out of `schemas`.
+*/
+function scanSchemaDefinitions(targets, opcodes) {
+	const drafts = [];
+	const errors = [];
+	const seen = /* @__PURE__ */ new Map();
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const targetName = target.getName?.() ?? (target.isStage ? "Stage" : "sprite");
+		const blocks = target.blocks._blocks;
+		for (const block of Object.values(blocks)) {
+			if (block.opcode !== opcodes.hat || block.topLevel === false) continue;
+			const where = `${targetName} (block ${block.id})`;
+			try {
+				const draft = readDraft(block, blocks, opcodes, targetName);
+				const key = `${draft.name}@${draft.version}`;
+				const previous = seen.get(key);
+				if (previous !== void 0) throw new Error(`schema "${key}" is already defined in ${previous}`);
+				seen.set(key, where);
+				drafts.push(draft);
+			} catch (error) {
+				errors.push(`${where}: ${messageOf$2(error)}`);
+			}
+		}
+	}
+	const byKey = new Map(drafts.map((draft) => [`${draft.name}@${draft.version}`, draft]));
+	const schemas = [];
+	for (const draft of drafts) try {
+		const schema = lowerDraft(draft, byKey, []);
+		validateSchemaDefinition(schema, `schema ${draft.name}`);
+		schemas.push({
+			name: draft.name,
+			version: draft.version,
+			schema,
+			targetName: draft.targetName,
+			blockId: draft.blockId
+		});
+	} catch (error) {
+		errors.push(`${draft.targetName} (block ${draft.blockId}): ${messageOf$2(error)}`);
+	}
+	schemas.sort((left, right) => compare(`${left.name}@${left.version}`, `${right.name}@${right.version}`));
+	return {
+		schemas,
+		errors
+	};
+}
+/** Parses `Name` or `Name@1.2.3`. */
+function parseSchemaReference(text, label) {
+	const trimmed = text.trim();
+	const at = trimmed.lastIndexOf("@");
+	const name = at > 0 ? trimmed.slice(0, at) : trimmed;
+	const version = at > 0 ? trimmed.slice(at + 1) : void 0;
+	if (!SCHEMA_NAME_PATTERN.test(name)) throw new Error(`${label} must be 1-128 letters, digits, ".", "_" or "-"`);
+	if (version !== void 0 && !SCHEMA_VERSION_PATTERN.test(version)) throw new Error(`${label} version "${version}" must be a complete SemVer value such as 1.0.0`);
+	return version === void 0 ? { name } : {
+		name,
+		version
+	};
+}
+/**
+* Resolves a `Name` or `Name@1.2.3` reference against scanned schemas. An unknown name or version
+* fails; a name with several versions and no pinned version is ambiguous rather than guessed.
+*/
+function resolveSchemaReference(schemas, text, label) {
+	const reference = parseSchemaReference(text, label);
+	const matches = schemas.filter((candidate) => candidate.name === reference.name);
+	if (matches.length === 0) throw new Error(`${label} refers to unknown schema "${reference.name}"`);
+	if (reference.version !== void 0) {
+		const exact = matches.find((candidate) => candidate.version === reference.version);
+		if (!exact) {
+			const available = matches.map((candidate) => candidate.version).join(", ");
+			throw new Error(`${label} refers to unknown version "${reference.version}" of schema "${reference.name}" (defined: ${available})`);
+		}
+		return exact.schema;
+	}
+	if (matches.length > 1) {
+		const available = matches.map((candidate) => candidate.version).join(", ");
+		throw new Error(`${label} refers to schema "${reference.name}", which has several versions (${available}); pin one as "${reference.name}@${matches[0]?.version}"`);
+	}
+	return matches[0].schema;
+}
+function readDraft(hat, blocks, opcodes, targetName) {
+	const name = readLiteralInput(hat, blocks, "NAME").trim();
+	if (!SCHEMA_NAME_PATTERN.test(name)) throw new Error("schema name must be 1-128 letters, digits, \".\", \"_\" or \"-\"");
+	const version = readLiteralInput(hat, blocks, "VERSION").trim();
+	if (!SCHEMA_VERSION_PATTERN.test(version)) throw new Error(`schema version "${version}" must be a complete SemVer value such as 1.0.0`);
+	const draft = {
+		name,
+		version,
+		properties: [],
+		targetName,
+		blockId: hat.id
+	};
+	const declared = /* @__PURE__ */ new Set();
+	for (const block of stackBelow(hat, blocks)) if (block.opcode === opcodes.property) draft.properties.push(readProperty(block, blocks, declared));
+	else if (block.opcode === opcodes.propertySchema || block.opcode === opcodes.propertyArraySchema) draft.properties.push(readReferenceProperty(block, blocks, declared, block.opcode === opcodes.propertyArraySchema));
+	else if (block.opcode === opcodes.constraint) applyConstraint(block, blocks, draft);
+	else if (block.opcode === opcodes.allowedValues) applyAllowedValues(block, blocks, draft);
+	else if (block.opcode === opcodes.additionalProperties) {
+		if (draft.additionalProperties !== void 0) throw new Error("\"allow undeclared properties\" is used more than once in this schema");
+		draft.additionalProperties = readMenuField(block, "ALLOW") === "yes";
+	} else throw new Error(`${block.opcode} cannot be used inside a "define schema" stack`);
+	return draft;
+}
+function readProperty(block, blocks, declared) {
+	const name = readPropertyName(block, blocks, declared);
+	const typeName = readMenuField(block, "TYPE");
+	const build = PROPERTY_TYPES[typeName];
+	if (!build) throw new Error(`property "${name}" has unsupported type "${typeName}"`);
+	return {
+		name,
+		required: readPresence(block),
+		schema: build()
+	};
+}
+function readReferenceProperty(block, blocks, declared, asArray) {
+	const name = readPropertyName(block, blocks, declared);
+	const reference = parseSchemaReference(readLiteralInput(block, blocks, "SCHEMA"), `property "${name}" schema`);
+	return {
+		name,
+		required: readPresence(block),
+		reference,
+		referenceIsArray: asArray
+	};
+}
+function readPropertyName(block, blocks, declared) {
+	const name = readLiteralInput(block, blocks, "NAME").trim();
+	if (name.length === 0) throw new Error("a property needs a name");
+	if (declared.has(name)) throw new Error(`property "${name}" is declared more than once`);
+	declared.add(name);
+	return name;
+}
+function readPresence(block) {
+	return readMenuField(block, "PRESENCE") === "required";
+}
+function applyConstraint(block, blocks, draft) {
+	const keyword = readMenuField(block, "KEYWORD");
+	if (!CONSTRAINT_KEYWORDS.has(keyword)) throw new Error(`unsupported limit "${keyword}"`);
+	const target = constraintTarget(draft, `limit "${keyword}"`, keyword);
+	const raw = readLiteralInput(block, blocks, "VALUE").trim();
+	const value = Number(raw);
+	if (raw.length === 0 || !Number.isFinite(value)) throw new Error(`limit "${keyword}" needs a number, not "${raw}"`);
+	if (target[keyword] !== void 0) throw new Error(`limit "${keyword}" is set more than once on property "${lastProperty(draft).name}"`);
+	target[keyword] = value;
+}
+function applyAllowedValues(block, blocks, draft) {
+	const target = constraintTarget(draft, "\"allowed values\"", "enum");
+	const property = lastProperty(draft);
+	if (target.enum !== void 0) throw new Error(`"allowed values" is set more than once on property "${property.name}"`);
+	const values = parseAllowedValues(readLiteralInput(block, blocks, "VALUES"), property.name);
+	const type = target.type;
+	if (type !== void 0) {
+		for (const value of values) if (validateAgainstSchema(value, { type }).length > 0) throw new Error(`allowed value ${JSON.stringify(value)} does not match the declared type of property "${property.name}"`);
+	}
+	target.enum = values;
+}
+/**
+* Where a limit or an allowed-values list belongs. For an array property the item keywords describe
+* each item, while `minItems`/`maxItems` describe the array.
+*/
+function constraintTarget(draft, label, keyword) {
+	const property = lastProperty(draft, label);
+	if (!property.schema) throw new Error(`${label} cannot be used on property "${property.name}", which uses another schema`);
+	if (!(property.schema.type === "array")) {
+		if (ARRAY_LEVEL_KEYWORDS.has(keyword)) throw new Error(`${label} can only be used on an array property, not "${property.name}"`);
+		return property.schema;
+	}
+	if (ARRAY_LEVEL_KEYWORDS.has(keyword)) return property.schema;
+	const items = property.schema.items;
+	if (items === void 0 || typeof items !== "object" || items === null || Array.isArray(items)) throw new Error(`${label} needs property "${property.name}" to declare an item type, such as "array of number"`);
+	return items;
+}
+function lastProperty(draft, label = "this block") {
+	const property = draft.properties.at(-1);
+	if (!property) throw new Error(`${label} must come after a property block`);
+	return property;
+}
+/** JSON array text, or a comma-separated list of strings. */
+function parseAllowedValues(text, propertyName) {
+	const trimmed = text.trim();
+	if (trimmed.length === 0) throw new Error(`"allowed values" for property "${propertyName}" is empty`);
+	if (trimmed.startsWith("[")) {
+		let parsed;
+		try {
+			parsed = JSON.parse(trimmed);
+		} catch {
+			throw new Error(`"allowed values" for property "${propertyName}" must be valid JSON`);
+		}
+		if (!Array.isArray(parsed) || parsed.length === 0) throw new Error(`"allowed values" for property "${propertyName}" must be a non-empty JSON array`);
+		return parsed;
+	}
+	const values = trimmed.split(",").map((value) => value.trim()).filter((value) => value.length > 0);
+	if (values.length === 0) throw new Error(`"allowed values" for property "${propertyName}" is empty`);
+	return values;
+}
+function lowerDraft(draft, byKey, stack) {
+	const key = `${draft.name}@${draft.version}`;
+	if (stack.includes(key)) throw new Error(`schema reference cycle: ${[...stack, key].join(" -> ")}`);
+	if (stack.length >= 16) throw new Error(`schema references nest deeper than 16 levels`);
+	const nextStack = [...stack, key];
+	const properties = {};
+	const required = [];
+	for (const property of draft.properties) {
+		properties[property.name] = property.reference ? lowerReference(property, draft, byKey, nextStack) : property.schema;
+		if (property.required) required.push(property.name);
+	}
+	return {
+		type: "object",
+		properties,
+		...required.length > 0 ? { required } : {},
+		...draft.additionalProperties === void 0 ? {} : { additionalProperties: draft.additionalProperties }
+	};
+}
+function lowerReference(property, draft, byKey, stack) {
+	const reference = property.reference;
+	const lowered = lowerDraft(findDraft(byKey, reference, `property "${property.name}" of schema ${draft.name}`), byKey, stack);
+	return property.referenceIsArray ? {
+		type: "array",
+		items: lowered
+	} : lowered;
+}
+function findDraft(byKey, reference, label) {
+	if (reference.version !== void 0) {
+		const exact = byKey.get(`${reference.name}@${reference.version}`);
+		if (!exact) throw new Error(`${label} refers to unknown schema "${reference.name}@${reference.version}"`);
+		return exact;
+	}
+	const matches = [...byKey.values()].filter((candidate) => candidate.name === reference.name);
+	if (matches.length === 0) throw new Error(`${label} refers to unknown schema "${reference.name}"`);
+	if (matches.length > 1) {
+		const available = matches.map((candidate) => candidate.version).join(", ");
+		throw new Error(`${label} refers to schema "${reference.name}", which has several versions (${available}); pin one as "${reference.name}@${matches[0]?.version}"`);
+	}
+	return matches[0];
+}
+function compare(left, right) {
+	return left < right ? -1 : left > right ? 1 : 0;
+}
+function messageOf$2(error) {
+	return error instanceof Error ? error.message : String(error);
+}
+//#endregion
+//#region src/composition.ts
+/**
+* Composition API: named functions without TurboWarp block definitions.
+*
+* A consumer extension owns its `define function` hat (and its opcode) and forwards the hat
+* predicate and the argument/return blocks here. Importing this module does not register a
+* TurboWarp extension and does not touch the `Scratch` global.
+*/
+function createNamedFunctions(options) {
+	return new NamedFunctionsImpl(options);
+}
+var NamedFunctionsImpl = class {
+	constructor(options) {
+		this.options = options;
+		this.promises = /* @__PURE__ */ new Map();
+		this.waiting = [];
+		this.inFlight = 0;
+		this.nextPromiseId = 1;
+		this.forgetPromises = () => this.promises.clear();
+		this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
+		this.maxRetained = Math.max(1, options.maxRetainedPromises ?? 256);
+		this.hatOpcodes = [options.functionHatOpcode, ...options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : []];
+		const dispatcherOptions = {
+			hatOpcodes: this.hatOpcodes,
+			knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
+			...options.compileFunctions === void 0 ? {} : { compileFunctions: options.compileFunctions },
+			...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs },
+			...options.setTimer ? { setTimer: options.setTimer } : {},
+			...options.clearTimer ? { clearTimer: options.clearTimer } : {}
+		};
+		this.dispatcher = new FunctionDispatcher(options.runtime, dispatcherOptions);
+		options.runtime.on("PROJECT_STOP_ALL", this.forgetPromises);
+	}
+	scan() {
+		if (!this.options.schemaBlockOpcodes) return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes);
+		const schemas = this.schemas().schemas;
+		return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes, { resolveSchema: (reference, label) => resolveSchemaReference(schemas, reference, label) });
+	}
+	schemas() {
+		const opcodes = this.options.schemaBlockOpcodes;
+		if (!opcodes) return {
+			schemas: [],
+			errors: []
+		};
+		return scanSchemaDefinitions(this.options.runtime.targets, opcodes);
+	}
+	tools() {
+		const errors = [...this.schemas().errors, ...this.scan().errors];
+		if (errors.length > 0) throw new Error(`Invalid function definitions: ${errors.join("; ")}`);
+		return toFunctionTools(this.scan().functions);
+	}
+	isDefined(name, caller) {
+		return resolveFunction(this.scan().functions, name.trim(), caller) !== void 0;
+	}
+	visible(caller) {
+		const functions = visibleFunctions(this.scan().functions, caller);
+		return [...functions.filter((definition) => definition.scope === "sprite"), ...functions.filter((definition) => definition.scope === "global")];
+	}
+	get runsSynchronously() {
+		return this.dispatcher.runsSynchronously;
+	}
+	call(name, args, options = {}) {
+		return outcomeToPromise(this.callNow(name, args, options));
+	}
+	callNow(name, args, options = {}) {
+		const trimmed = name.trim();
+		const scan = this.scan();
+		const caller = options.caller?.target;
+		const resolved = resolveFunction(scan.functions, trimmed, caller);
+		if (!resolved) return rejected(unknownFunctionMessage(scan.functions, trimmed, caller));
+		const { definition, runAs } = resolved;
+		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${trimmed} is not exported as a tool.`);
+		const errors = validateAgainstSchema(args, definition.parameters);
+		if (errors.length > 0) return rejected(`Invalid arguments for ${trimmed}: ${errors.join("; ")}`);
+		return this.dispatcher.invokeNow({
+			name: trimmed,
+			args,
+			caller: options.caller,
+			returnSchema: definition.returns,
+			script: {
+				target: runAs,
+				blockId: definition.blockId
+			},
+			runMode: definition.runMode
+		});
+	}
+	start(name, args, options = {}) {
+		const id = `p_${this.nextPromiseId++}`;
+		const promise = this.acquireSlot().then(() => this.call(name, args, options).finally(() => this.releaseSlot()));
+		const entry = {
+			promise,
+			settled: false
+		};
+		promise.then(() => entry.settled = true, () => entry.settled = true);
+		this.promises.set(id, entry);
+		this.evictSettled();
+		return { $promise: id };
+	}
+	await(ref) {
+		const entry = this.lookup(ref);
+		return entry ? entry.promise : Promise.reject(/* @__PURE__ */ new Error("Unknown or expired promise reference."));
+	}
+	async awaitAll(refs) {
+		if (!Array.isArray(refs)) throw new Error("await all needs a JSON array of promise references.");
+		return (await Promise.allSettled(refs.map((ref) => this.await(ref)))).map((result) => result.status === "fulfilled" ? result.value : { $error: messageOf$1(result.reason) });
+	}
+	isSettled(ref) {
+		return this.lookup(ref)?.settled ?? false;
+	}
+	matchHat(name, thread) {
+		return this.dispatcher.matchHat(name, thread);
+	}
+	argumentsFor(thread) {
+		return this.dispatcher.argumentsFor(thread);
+	}
+	returnFrom(thread, value) {
+		this.dispatcher.returnFrom(thread, value);
+	}
+	cancelAll(reason) {
+		this.dispatcher.cancelAll(reason);
+	}
+	release() {
+		this.dispatcher.release();
+		this.options.runtime.off?.("PROJECT_STOP_ALL", this.forgetPromises);
+		this.promises.clear();
+	}
+	lookup(ref) {
+		const id = typeof ref === "object" && ref !== null && typeof ref.$promise === "string" ? ref.$promise : void 0;
+		return id ? this.promises.get(id) : void 0;
+	}
+	acquireSlot() {
+		if (this.inFlight < this.maxInFlight) {
+			this.inFlight += 1;
+			return Promise.resolve();
+		}
+		return new Promise((resolve) => this.waiting.push(() => {
+			this.inFlight += 1;
+			resolve();
+		}));
+	}
+	releaseSlot() {
+		this.inFlight -= 1;
+		this.waiting.shift()?.();
+	}
+	evictSettled() {
+		if (this.promises.size <= this.maxRetained) return;
+		for (const [id, entry] of this.promises) {
+			if (this.promises.size <= this.maxRetained) break;
+			if (entry.settled) this.promises.delete(id);
+		}
+	}
+};
+/** Names the sprite that owns a function the caller cannot see, so the fix is obvious. */
+function unknownFunctionMessage(functions, name, caller) {
+	const elsewhere = functions.find((definition) => definition.name === name);
+	if (!elsewhere) return `Unknown function: ${name}`;
+	return caller ? `Function ${name} belongs to ${elsewhere.targetName}; make it for all sprites to call it from here.` : `Function ${name} belongs to ${elsewhere.targetName}; only functions for all sprites can be called from outside.`;
+}
+function rejected(message) {
+	return {
+		state: "rejected",
+		error: new Error(message)
+	};
+}
+function messageOf$1(error) {
+	return error instanceof Error ? error.message : String(error);
+}
+//#endregion
+//#region src/extension.ts
+var blockDefinitions = block_definitions_default.blocks;
+var menuDefinitions = block_definitions_default.menus;
+var DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
+var DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
+/** Opcode of the call blocks with one input per argument. */
+var CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
+/** Opcode of the hat that shows the arguments of its function as blocks. */
+var DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
+/** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
+var NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
+/** Every hat that defines a function. */
+var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
+var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
+/** What the hat in the palette defines. */
+var NEW_DEFINITION = {
+	name: "my_function",
+	scope: "global",
+	description: "",
+	schema: JSON.stringify({
+		type: "object",
+		properties: {
+			a: { type: "number" },
+			b: { type: "number" }
+		},
+		required: ["a", "b"],
+		additionalProperties: false
+	}),
+	returns: "",
+	exportAs: "none",
+	runMode: "instant"
+};
+var PALETTE_REFRESH_DELAY_MS = 100;
+/** Opcodes of the blocks that make up a `define schema` stack. */
+var SCHEMA_BLOCK_OPCODES = {
+	hat: DEFINE_SCHEMA_OPCODE,
+	property: `${extensionConfig.id}_schemaProperty`,
+	propertySchema: `${extensionConfig.id}_schemaPropertySchema`,
+	propertyArraySchema: `${extensionConfig.id}_schemaPropertyArraySchema`,
+	constraint: `${extensionConfig.id}_schemaConstraint`,
+	allowedValues: `${extensionConfig.id}_schemaAllowedValues`,
+	additionalProperties: `${extensionConfig.id}_schemaAdditionalProperties`
+};
+/** Block surface over the named-functions composition. */
+var NamedFunctionsExtension = class {
+	/** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
+	get scratch() {
+		return this.givenScratch ?? (typeof Scratch === "undefined" ? {} : Scratch);
+	}
+	constructor({ scratch, ...deps }) {
+		this.lastErrorMessage = "";
+		this.inProject = (opcode) => projectOpcode(opcode, this.scratch);
+		this.scopeChecked = /* @__PURE__ */ new WeakSet();
+		this.runModeChecked = /* @__PURE__ */ new WeakSet();
+		this.upgradeHats = () => {
+			upgradeLegacyScopes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
+			upgradeLegacyRunModes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
+		};
+		this.paletteShapes = "";
+		this.paletteTimer = null;
+		this.schedulePaletteRefresh = () => {
+			if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
+			this.paletteTimer = setTimeout(() => {
+				this.paletteTimer = null;
+				if (this.paletteKey() === this.paletteShapes) return;
+				this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => void 0);
+			}, PALETTE_REFRESH_DELAY_MS);
+		};
+		this.disposed = false;
+		this.fixedInputEditorsReleased = false;
+		this.formsInJapanese = false;
+		this.releaseFixedInputEditors = () => {
+			this.fixedInputEditorsReleased = true;
+		};
+		this.restoreFixedInputEditors = () => {
+			if (!this.fixedInputEditorsReleased) return;
+			this.fixedInputEditorsReleased = false;
+			this.unregisterFixedInputEditors = this.registerEditors();
+		};
+		this.givenScratch = scratch;
+		this.runtime = deps.runtime;
+		this.unregisterFixedInputEditors = this.registerEditors();
+		try {
+			this.functions = createNamedFunctions({
+				...deps,
+				functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
+				functionHatWithArgumentsOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+				schemaBlockOpcodes: Object.fromEntries(Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, this.inProject(opcode)]))
+			});
+		} catch (error) {
+			this.unregisterFixedInputEditors();
+			throw error;
+		}
+		this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
+			opcode: this.inProject(CALL_WITH_INPUTS_OPCODE),
+			callBlocks: (targetId) => {
+				const target = this.runtime.getTargetById?.(targetId);
+				return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
+			}
+		});
+		this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
+			hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+			argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
+			definitionBlock: (values) => this.definitionBlock(values)
+		});
+		this.upgradeHats();
+		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
+		this.runtime.on("PROJECT_CHANGED", this.upgradeHats);
+		this.runtime.on("PROJECT_LOADED", this.schedulePaletteRefresh);
+		this.runtime.on("PROJECT_CHANGED", this.schedulePaletteRefresh);
+		this.runtime.on("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
+		this.runtime.on("PROJECT_LOADED", this.restoreFixedInputEditors);
+	}
+	dispose() {
+		this.disposed = true;
+		this.withdrawCallBlocks();
+		this.withdrawDefinitionBlocks();
+		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
+		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
+		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
+		this.runtime.off?.("PROJECT_CHANGED", this.schedulePaletteRefresh);
+		if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
+		this.runtime.off?.("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
+		this.runtime.off?.("PROJECT_LOADED", this.restoreFixedInputEditors);
+		this.fixedInputEditorsReleased = false;
+		this.unregisterFixedInputEditors();
+		this.functions.release();
+	}
+	getInfo() {
+		this.followLanguage();
+		const shapes = this.callShapes();
+		const editedArguments = this.editedArguments();
+		this.paletteShapes = this.paletteKey(shapes, editedArguments);
+		return {
+			id: extensionConfig.id,
+			name: this.scratch.translate(block_definitions_default.extensionName),
+			docsURI: extensionConfig.docsURI,
+			blockIconURI: extensionConfig.blockIconURI,
+			blocks: blockDefinitions.flatMap((block) => !block.dynamic ? [this.toScratchBlock(block)] : block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments)),
+			menus: Object.fromEntries(Object.entries(menuDefinitions).map(([id, menu]) => [id, {
+				acceptReporters: menu.acceptReporters,
+				items: typeof menu.items === "string" ? menu.items : menu.items.map((item) => typeof item === "string" ? item : {
+					text: this.menuText(item.text),
+					value: item.value
+				})
+			}]))
+		};
+	}
+	defineFunction(args, util) {
+		return this.functions.matchHat(this.scratch.Cast.toString(args.NAME), util?.thread);
+	}
+	/** The hat that shows its arguments. What it defines is in its mutation; see `definition-block.ts`. */
+	defineFunctionWithArguments(args, util) {
+		const name = readRunningDefinition(args, util);
+		return name !== null && this.functions.matchHat(name, util?.thread);
+	}
+	/** One argument by its exact name. Empty outside a running function, such as in a hat that is being tried. */
+	namedArgument(args, util) {
+		const name = readArgumentName(args, util);
+		let values;
+		try {
+			values = this.functions.argumentsFor(util?.thread);
+		} catch {
+			return "";
+		}
+		return name !== null && typeof values === "object" && values !== null && Object.hasOwn(values, name) ? toScratchValue(values[name]) : "";
+	}
+	/**
+	* A `define schema` stack is a declaration, not a script: the hat never activates, and the blocks
+	* under it do nothing if a user clicks the stack.
+	*/
+	defineSchema() {
+		return false;
+	}
+	schemaProperty() {}
+	schemaPropertySchema() {}
+	schemaPropertyArraySchema() {}
+	schemaConstraint() {}
+	schemaAllowedValues() {}
+	schemaAdditionalProperties() {}
+	schemaJson(args) {
+		return this.guard("", () => {
+			const scan = this.functions.schemas();
+			try {
+				return JSON.stringify(resolveSchemaReference(scan.schemas, this.scratch.Cast.toString(args.NAME), "schema name"));
+			} catch (error) {
+				if (scan.errors.length === 0) throw error;
+				throw new Error(`${messageOf(error)} (invalid schema definitions: ${scan.errors.join("; ")})`);
+			}
+		});
+	}
+	isSchemaDefined(args) {
+		try {
+			resolveSchemaReference(this.functions.schemas().schemas, this.scratch.Cast.toString(args.NAME), "schema name");
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	functionArgument(args, util) {
+		return this.guard("", () => toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), this.scratch.Cast.toString(args.PATH))));
+	}
+	functionArgumentsJson(_args, util) {
+		return this.guard("", () => JSON.stringify(this.functions.argumentsFor(util?.thread) ?? null));
+	}
+	returnValue(args, util) {
+		this.guard(void 0, () => {
+			this.functions.returnFrom(util?.thread, parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
+			util?.stopThisScript?.();
+		});
+	}
+	/**
+	* Returns the result itself when the call settled while it was made (TurboWarp Plus VM), so the
+	* calling script continues in the same step. Otherwise returns a promise and the script waits.
+	*/
+	callFunction(args, util) {
+		return this.callByName(args.NAME, args.ARGS, util);
+	}
+	callFunctionFromMenu(args, util) {
+		return this.callByName(args.FUNCTION, args.ARGS, util);
+	}
+	/** One block per function, with an input for each argument. See `call-inputs.ts`. */
+	callFunctionWithInputs(args, util) {
+		return this.settleCall(() => {
+			const shape = readCallShape(args, util);
+			if (!shape) throw new Error("This call block does not say which function it calls.");
+			return this.functions.callNow(shape.name, collectArguments(shape, args, this.scratch.Cast), util?.thread ? { caller: util.thread } : {});
+		});
+	}
+	/** Applies a function to every item of an array. See `array-functions.ts`. */
+	mapList(args, util) {
+		return this.applyFunction("map", args, util);
+	}
+	filterList(args, util) {
+		return this.applyFunction("filter", args, util);
+	}
+	reduceList(args, util) {
+		return this.applyFunction("reduce", args, util);
+	}
+	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
+	functionMenu(targetId) {
+		const target = targetId ? this.runtime.getTargetById?.(targetId) : void 0;
+		let names = [];
+		try {
+			names = this.functions.visible(target).map((definition) => definition.name);
+		} catch {}
+		if (names.length === 0) return [{
+			text: this.menuText("(no functions)"),
+			value: ""
+		}];
+		return names.map((name) => ({
+			text: name,
+			value: name
+		}));
+	}
+	startFunction(args, util) {
+		return this.guard("", () => {
+			const ref = this.functions.start(this.scratch.Cast.toString(args.NAME), parseArguments(this.scratch.Cast.toString(args.ARGS)), util?.thread ? { caller: util.thread } : {});
+			return JSON.stringify(ref);
+		});
+	}
+	async awaitResult(args) {
+		try {
+			const result = await this.functions.await(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
+			this.lastErrorMessage = "";
+			return toScratchValue(result);
+		} catch (error) {
+			this.lastErrorMessage = messageOf(error);
+			return "";
+		}
+	}
+	async awaitAll(args) {
+		try {
+			const results = await this.functions.awaitAll(parseJsonOrText(this.scratch.Cast.toString(args.PROMISES)));
+			this.lastErrorMessage = "";
+			return JSON.stringify(results);
+		} catch (error) {
+			this.lastErrorMessage = messageOf(error);
+			return "";
+		}
+	}
+	isSettled(args) {
+		return this.functions.isSettled(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
+	}
+	isDefined(args, util) {
+		return this.functions.isDefined(this.scratch.Cast.toString(args.NAME), util?.thread?.target);
+	}
+	lastError() {
+		return this.lastErrorMessage;
+	}
+	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
+	followLanguage() {
+		if (this.disposed || this.fixedInputEditorsReleased || isJapanese(this.scratch.translate) === this.formsInJapanese) return;
+		this.unregisterFixedInputEditors();
+		this.unregisterFixedInputEditors = this.registerEditors();
+	}
+	/** Registers every data editor; the returned function removes them all. */
+	registerEditors() {
+		this.formsInJapanese = isJapanese(this.scratch.translate);
+		const removers = [];
+		const unregister = () => {
+			for (const remove of removers.splice(0).reverse()) remove();
+		};
+		try {
+			removers.push(registerFixedInputEditors(this.scratch, createFixedInputEditorDefinitions((where, name, scope) => {
+				const target = this.runtime.getTargetById?.(where.targetId);
+				return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {
+					target,
+					blockId: where.blockId,
+					name,
+					scope
+				});
+			}, {
+				list: () => schemaNames(this.functions.schemas().schemas),
+				resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
+			}, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject), this.runtime));
+			removers.push(registerJsonInputEditors(this.scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime));
+		} catch (error) {
+			unregister();
+			throw error;
+		}
+		return unregister;
+	}
+	callByName(nameArg, argsArg, util) {
+		return this.settleCall(() => this.functions.callNow(this.scratch.Cast.toString(nameArg), parseArguments(this.scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
+	}
+	applyFunction(operation, args, util) {
+		return this.settleCall(() => {
+			const name = this.scratch.Cast.toString(args.FUNCTION).trim();
+			const caller = util?.thread;
+			const options = caller ? { caller } : {};
+			const definition = this.functions.visible(caller?.target).find((candidate) => candidate.name === name);
+			if (!definition) return this.functions.callNow(name, {}, options);
+			return applyToList({
+				operation,
+				list: this.scratch.Cast.toString(args.LIST),
+				...operation === "reduce" ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
+				definition,
+				call: (callArguments) => this.functions.callNow(name, callArguments, options),
+				...caller ? { isCallerRunning: () => this.runtime.threads.includes(caller) } : {}
+			});
+		});
+	}
+	settleCall(call) {
+		const succeed = (result) => {
+			this.lastErrorMessage = "";
+			return toScratchValue(result);
+		};
+		const fail = (error) => {
+			this.lastErrorMessage = messageOf(error);
+			return "";
+		};
+		try {
+			const outcome = call();
+			if (outcome.state === "fulfilled") return succeed(outcome.value);
+			if (outcome.state === "rejected") return fail(outcome.error);
+			return outcome.promise.then(succeed, fail);
+		} catch (error) {
+			return fail(error);
+		}
+	}
+	guard(fallback, action) {
+		try {
+			const result = action();
+			this.lastErrorMessage = "";
+			return result;
+		} catch (error) {
+			this.lastErrorMessage = messageOf(error);
+			return fallback;
+		}
+	}
+	/** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
+	callShapes(target = this.runtime.getEditingTarget?.() ?? void 0) {
+		try {
+			return this.functions.visible(target).flatMap((definition) => callShapeOf(definition) ?? []);
+		} catch {
+			return [];
+		}
+	}
+	/**
+	* The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
+	* Without that, a project whose functions are not callable from the edited sprite could not run.
+	*/
+	toCallBlocks(block, shapes) {
+		return [{
+			...this.toCallBlock(block, {
+				name: "",
+				parameters: []
+			}),
+			hideFromPalette: true
+		}, ...shapes.map((shape) => this.toCallBlock(block, shape))];
+	}
+	toCallBlock(block, shape) {
+		return {
+			opcode: block.opcode,
+			blockType: this.scratch.BlockType[block.blockType],
+			isDynamic: true,
+			disableMonitor: true,
+			text: isJapanese(this.scratch.translate) ? callBlockText(shape, "関数", "を呼び出す") : callBlockText(shape, this.scratch.translate("call")),
+			arguments: Object.fromEntries(shape.parameters.map(({ input, type }) => [input, type === "boolean" ? { type: this.scratch.ArgumentType.BOOLEAN } : type === "string" ? {
+				type: this.scratch.ArgumentType.STRING,
+				defaultValue: ""
+			} : {
+				type: this.scratch.ArgumentType.NUMBER,
+				defaultValue: 0
+			}])),
+			namedFunction: shape
+		};
+	}
+	/** The hat for these values, with its argument blocks. A schema that cannot be read shows no arguments. */
+	definitionBlock(values) {
+		let parameters = [];
+		try {
+			parameters = definitionArguments(parseSchema(values.schema, "args schema", true, { resolveSchema: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label) }));
+		} catch {}
+		const japanese = isJapanese(this.scratch.translate);
+		return {
+			info: {
+				opcode: "defineFunctionWithArguments",
+				blockType: this.scratch.BlockType.HAT,
+				isDynamic: true,
+				isEdgeActivated: false,
+				text: `[ICON] ${japanese ? definitionBlockText(values.name, parameters, "関数", "を定義する") : definitionBlockText(values.name, parameters, this.scratch.translate("define"))}`,
+				arguments: {
+					ICON: {
+						type: this.scratch.ArgumentType.IMAGE,
+						dataURI: extensionConfig.blockIconURI
+					},
+					...Object.fromEntries(parameters.map(({ input, boolean }) => [input, { type: boolean ? this.scratch.ArgumentType.BOOLEAN : this.scratch.ArgumentType.STRING }]))
+				},
+				namedDefinition: values
+			},
+			arguments: parameters.map(({ input, name, boolean }) => ({
+				input,
+				name,
+				info: this.argumentInfo({
+					name,
+					boolean
+				})
+			}))
+		};
+	}
+	/** The `mutation.blockInfo` of an argument block: the same in a hat, in the palette, and in a script. */
+	argumentInfo({ name, boolean }) {
+		return {
+			opcode: "namedArgument",
+			blockType: boolean ? this.scratch.BlockType.BOOLEAN : this.scratch.BlockType.REPORTER,
+			isDynamic: true,
+			disableMonitor: true,
+			text: label(name),
+			arguments: {},
+			argumentName: name
+		};
+	}
+	/** The arguments of the functions the edited sprite defines, each name and shape once: only its scripts can use them. */
+	editedArguments() {
+		const target = this.runtime.getEditingTarget?.() ?? void 0;
+		if (!target) return [];
+		try {
+			const shown = /* @__PURE__ */ new Map();
+			for (const definition of this.functions.visible(target)) {
+				if (!sameSprite(definition.target, target)) continue;
+				for (const { name, boolean } of definitionArguments(definition.parameters)) if (name.trim() !== "") shown.set(JSON.stringify([name, boolean]), {
+					name,
+					boolean
+				});
+			}
+			return [...shown.values()];
+		} catch {
+			return [];
+		}
+	}
+	paletteKey(calls = this.callShapes(), named = this.editedArguments()) {
+		return JSON.stringify([calls, named]);
+	}
+	/**
+	* Both opcodes are declared hidden, for the VM. The palette has one hat, with its argument blocks in it,
+	* and one argument block for each argument of the edited sprite's functions.
+	*/
+	toDefinitionBlocks(block, editedArguments) {
+		const { info, arguments: parameters } = this.definitionBlock(NEW_DEFINITION);
+		if (block.opcode === "namedArgument") return [{
+			...parameters[0].info,
+			hideFromPalette: true
+		}, ...editedArguments.map((argument) => this.argumentInfo(argument))];
+		return [{
+			...info,
+			hideFromPalette: true
+		}, {
+			blockType: this.scratch.BlockType.XML,
+			xml: definitionBlockXml({
+				type: DEFINE_WITH_ARGUMENTS_OPCODE,
+				info
+			}, parameters.map((parameter) => ({
+				input: parameter.input,
+				type: NAMED_ARGUMENT_OPCODE,
+				info: parameter.info
+			})))
+		}];
+	}
+	toScratchBlock(block) {
+		const scratchBlock = {
+			opcode: block.opcode,
+			blockType: this.scratch.BlockType[block.blockType],
+			text: (isJapanese(this.scratch.translate) ? japaneseLabels[block.opcode] : void 0) ?? this.scratch.translate(block.text),
+			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
+				type: this.scratch.ArgumentType[argument.type],
+				defaultValue: argument.defaultValue,
+				...argument.menu ? { menu: argument.menu } : {}
+			}]))
+		};
+		if (block.blockType === "HAT") scratchBlock.isEdgeActivated = false;
+		return scratchBlock;
+	}
+	menuText(text) {
+		return (isJapanese(this.scratch.translate) ? japaneseMenuTexts[text] : void 0) ?? this.scratch.translate(text);
+	}
+};
+/** `Name`, or `Name@version` for every version of a name defined more than once. */
+function schemaNames(schemas) {
+	const counts = /* @__PURE__ */ new Map();
+	for (const schema of schemas) counts.set(schema.name, (counts.get(schema.name) ?? 0) + 1);
+	const names = schemas.map((schema) => counts.get(schema.name) > 1 ? `${schema.name}@${schema.version}` : schema.name);
+	return [...new Set(names)].sort();
+}
+/** ARGS text: empty means `{}`; otherwise it must be JSON. */
+function parseArguments(text) {
+	if (text.trim().length === 0) return {};
+	try {
+		return JSON.parse(text);
+	} catch {
+		throw new Error("ARGS must be JSON text, for example {\"a\":1}.");
+	}
+}
+function messageOf(error) {
+	return error instanceof Error ? error.message : String(error);
+}
+//#endregion
+//#region src/bundle-module.ts
+/** Static contract: importing this entry never creates or registers an extension. */
+var bundleModuleMetadata = Object.freeze({
+	formatVersion: 1,
+	id: extensionConfig.id,
+	unsandboxed: extensionConfig.unsandboxed ? "required" : "not-needed"
+});
+/** The caller supplies the member host and owns registration and lifetime. */
+function createExtension(scratch) {
+	const runtime = scratch.vm?.runtime;
+	if (!runtime) throw new Error(`${extensionConfig.name} requires access to the TurboWarp VM runtime.`);
+	return new NamedFunctionsExtension({
+		runtime,
+		compileFunctions: !new URLSearchParams(globalThis.location?.search ?? "").has("named_functions_nocompile"),
+		scratch
+	});
+}
+//#endregion
+export { bundleModuleMetadata, createExtension };

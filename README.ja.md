@@ -51,7 +51,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.14.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.15.0
 ```
 
 ## クイックスタート
@@ -513,6 +513,15 @@ Composition APIをimportしても、単独のTurboWarp機能拡張は登録さ�
 - `visible(caller)` は、`caller` のスクリプトから呼べる関数を、そのスプライト自身のもの、全スプライト用の順に返します。
 - `validateSchemaDefinition(schema, label)` は不正なスキーマで例外を投げ、`validateAgainstSchema` は値を検査します。どちらも公開しています。
 - 補助として `FUNCTION_NAME_PATTERN`・`SCHEMA_NAME_PATTERN`・`SCHEMA_VERSION_PATTERN`・`parseSchemaReference`・`MAX_SCHEMA_REFERENCE_DEPTH`・`MAX_SYNC_DEPTH`・`resolveFunction`・`visibleFunctions`・`sameSprite`・`toFunctionTools`・`parseJsonOrText`（ブロックの文字列をJSONに、JSONでなければ文字列のまま）・`readArgumentPath`（`items.0.name` のようなドット区切りのパス）・`toScratchValue`（オブジェクトはJSON文字列に、`null` は空文字列に）も公開しています。
+
+## ほかの拡張とまとめる
+
+`sb3-toolchain` の2つの方式のどちらでも、ほかの拡張と1つにまとめられます。`sb3-toolchain` は0.41.0以降を使ってください。まとめるとブロックの名前が変わりますが、それより前の版は新しい名前を拡張に知らせないため、作品内の関数が見つかりません。
+
+- 既定の `classic` 方式は `dist/turbowarp-named-functions.js` を使います。
+- `module` 方式は `./bundle-module` の入口を使い、まとめる拡張どうしで共通の依存を共有します。この拡張自身には、共有する実行時の依存はありません。
+
+`./bundle-module` をimportしても、拡張の生成や登録は行いません。`createExtension(scratch)` は、渡された `scratch` だけを使う新しいインスタンスを返します。登録と、終了時の `dispose()` は呼び出し側が行います。VMを使うため、`bundleModuleMetadata.unsandboxed` は `required` です。
 
 ## 開発
 
