@@ -49,6 +49,7 @@
         <nav class="app-bar-sections" aria-label="Guide sections">
           <a href="#quick-start">Quick start</a>
           <a href="#examples">Examples</a>
+          <a href="#arrays">Arrays</a>
           <a href="#schemas">Schemas</a>
           <a href="#composition">Composition API</a>
           <a href="#reference">Reference</a>
@@ -58,7 +59,7 @@
       </div>
     </header>
 
-    <main id="main"><p lang="en" class="complete-block-reference-link"><a href="#extension-block-reference">Complete block reference (11 blocks)</a></p>
+    <main id="main"><p lang="en" class="complete-block-reference-link"><a href="#extension-block-reference">Complete block reference (27 blocks)</a></p>
       <section class="hero" aria-labelledby="hero-title">
         <div>
           <p class="eyebrow">TurboWarp extension · User guide</p>
@@ -144,14 +145,15 @@
           <li>
             <h3>Place a define hat</h3>
             <p>
-              Drag <strong>define function</strong> into any sprite. Type the name, description,
-              and args schema directly into the hat—these fields must be literal text.
+              Drag <strong>define my_function (a) (b)</strong>, the hat that shows its arguments,
+              into any sprite. In TurboWarp Plus Editor, click the icon at its left end to set the
+              name and arguments in a form.
             </p>
           </li>
           <li>
             <h3>Write the body</h3>
             <p>
-              Read inputs with <strong>function argument</strong> and finish with
+              Drag the arguments out of the hat to use them, and finish with
               <strong>return</strong>. A script that ends without <code>return</code> reports
               <code>null</code>.
             </p>
@@ -159,11 +161,18 @@
           <li>
             <h3>Call it anywhere</h3>
             <p>
-              Use <strong>call function</strong> with JSON arguments from any sprite. The block
-              waits for the function and reports its return value.
+              Fill in the inputs of <strong>call add a ( ) b ( )</strong>, which appears in the
+              palette. The block waits for the function and reports its return value. To call the
+              function from other sprites too, set its scope to all sprites.
             </p>
           </li>
         </ol>
+        <p>
+          Stock TurboWarp does not have the form. There, use the <strong>define function
+          [NAME]</strong> hat, where you type the name, description, and args schema, and
+          <strong>call function [NAME] with [ARGS]</strong>, which takes the arguments as JSON. Both
+          hats work on TurboWarp Plus and on stock TurboWarp.
+        </p>
 
         <figure class="flow-figure">
           <figcaption class="figure-kicker">What happens during one call</figcaption>
@@ -235,8 +244,8 @@
               <div class="scratch-block variable">change <span class="slot">hp</span> by <span class="slot">0 − (call function damage with {"power":12,"armor":4})</span></div>
             </div>
             <p>
-              <strong>call function</strong> takes at least one frame, because the function runs as
-              its own script.
+              On the TurboWarp Plus runtime, a function that does not wait finishes within the call.
+              On stock TurboWarp, each call takes at least one frame.
             </p>
           </article>
 
@@ -268,6 +277,68 @@
             </p>
           </article>
         </div>
+      </section>
+
+      <section class="section" id="arrays" aria-labelledby="arrays-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Arrays</p>
+            <h2 id="arrays-title">Use a function on every item of a list</h2>
+          </div>
+          <p>
+            These blocks call your function for each item of a JSON array, in order. You do not need
+            a loop or a variable for the results so far.
+          </p>
+        </div>
+
+        <div class="example-grid">
+          <article class="example-card">
+            <span class="example-type">filter</span>
+            <h3>Pick the items that match</h3>
+            <div class="block-stack" aria-label="Example Scratch block stack">
+              <div class="scratch-block hat">define is_big <span class="slot">x</span></div>
+              <div class="scratch-block">return <span class="slot">x &gt; 3</span></div>
+            </div>
+            <div class="block-stack" aria-label="Example Scratch block stack">
+              <div class="scratch-block">filter <span class="slot">[1,2,3,4,5]</span> with <span class="slot">is_big</span></div>
+            </div>
+            <p>Reports <code>[4,5]</code>. The function must return true or false.</p>
+          </article>
+
+          <article class="example-card">
+            <span class="example-type">map</span>
+            <h3>Change every item</h3>
+            <div class="block-stack" aria-label="Example Scratch block stack">
+              <div class="scratch-block hat">define double <span class="slot">x</span></div>
+              <div class="scratch-block">return <span class="slot">x * 2</span></div>
+            </div>
+            <div class="block-stack" aria-label="Example Scratch block stack">
+              <div class="scratch-block">map <span class="slot">[4,5]</span> with <span class="slot">double</span></div>
+            </div>
+            <p>Reports <code>[8,10]</code>. If the function has a second argument, it gets the number of the item, from 0.</p>
+          </article>
+
+          <article class="example-card">
+            <span class="example-type">reduce</span>
+            <h3>Combine the items into one value</h3>
+            <div class="block-stack" aria-label="Example Scratch block stack">
+              <div class="scratch-block hat">define add <span class="slot">total</span> <span class="slot">item</span></div>
+              <div class="scratch-block">return <span class="slot">total + item</span></div>
+            </div>
+            <div class="block-stack" aria-label="Example Scratch block stack">
+              <div class="scratch-block">reduce <span class="slot">[8,10]</span> with <span class="slot">add</span> from <span class="slot">0</span></div>
+            </div>
+            <p>Reports <code>18</code>. The first argument gets the result so far, and the second gets the item.</p>
+          </article>
+        </div>
+
+        <ul>
+          <li>The result is JSON too, so the blocks can be nested.</li>
+          <li>An array can have up to 1000 items. A function with three or more required arguments cannot be used.</li>
+          <li>When an item fails, the block stops there and reports empty text. <strong>last function error</strong> has the number of the item, from 0, and the reason.</li>
+          <li>To run several blocks for each item, you can also use <code>for each</code> of <a href="https://kubohiroya.github.io/turbowarp-structured-data/">Structured Data</a>.</li>
+        </ul>
+        <p><a href="https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&amp;project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fmap-filter-reduce.sb3">Try this example in the editor</a> · <a href="https://kubohiroya.github.io/turbowarp-named-functions/samples/map-filter-reduce.sb3">Download the SB3</a></p>
       </section>
 
       <section class="section" id="schemas" aria-labelledby="schemas-title">
@@ -397,7 +468,7 @@ functions.release();</code></pre>
         <div class="section-heading">
           <div>
             <p class="eyebrow">Block reference</p>
-            <h2 id="reference-title">Eleven blocks in three groups</h2>
+            <h2 id="reference-title">27 blocks in six groups</h2>
           </div>
           <p>
             Every block, argument, and default value is listed in the
@@ -409,7 +480,9 @@ functions.release();</code></pre>
           <article class="reference-card">
             <h3>Define</h3>
             <ul>
-              <li><strong>define function …</strong> declares a name, description, args schema, optional returns schema, and export mode.</li>
+              <li><strong>define my_function (a) (b)</strong> is the hat that shows its arguments as blocks. Edit its settings in the form.</li>
+              <li><strong>a</strong> is the value of one argument, by its name.</li>
+              <li><strong>define function [NAME] …</strong> is the hat where you type the name, description, args schema, and the other settings.</li>
               <li><strong>function argument [PATH]</strong> reads one argument, such as <code>items.0.name</code>.</li>
               <li><strong>function arguments JSON</strong> reports every argument as JSON text.</li>
               <li><strong>return [VALUE]</strong> ends the function with a value.</li>
@@ -418,16 +491,40 @@ functions.release();</code></pre>
           <article class="reference-card">
             <h3>Call</h3>
             <ul>
-              <li><strong>call function [NAME] with [ARGS]</strong> waits and reports the result.</li>
+              <li><strong>call add a ( ) b ( )</strong> has an input for each argument.</li>
+              <li><strong>call [FUNCTION] with [ARGS]</strong> lets you choose the function from a menu.</li>
+              <li><strong>call function [NAME] with [ARGS]</strong> calls the function whose name you type.</li>
+            </ul>
+          </article>
+          <article class="reference-card">
+            <h3>Arrays</h3>
+            <ul>
+              <li><strong>map [LIST] with [FUNCTION]</strong> changes every item.</li>
+              <li><strong>filter [LIST] with [FUNCTION]</strong> keeps the items for which the function returns true.</li>
+              <li><strong>reduce [LIST] with [FUNCTION] from [INITIAL]</strong> combines the items into one value.</li>
+            </ul>
+          </article>
+          <article class="reference-card">
+            <h3>Start, then await</h3>
+            <ul>
               <li><strong>start function [NAME] with [ARGS]</strong> reports a promise reference immediately.</li>
               <li><strong>await [PROMISE]</strong> waits for one started call.</li>
               <li><strong>await all [PROMISES]</strong> waits for a JSON array of started calls.</li>
+              <li><strong>[PROMISE] settled?</strong> checks a started call without waiting.</li>
+            </ul>
+          </article>
+          <article class="reference-card optional">
+            <h3>Schemas</h3>
+            <ul>
+              <li>Build a named schema from one hat and six blocks for properties and their rules.</li>
+              <li><strong>allowed values [VALUES]</strong> limits a property to a fixed set of values.</li>
+              <li><strong>schema [NAME] JSON</strong> reads a schema built this way.</li>
+              <li><strong>schema [NAME] defined?</strong> checks that a valid schema exists.</li>
             </ul>
           </article>
           <article class="reference-card optional">
             <h3>Inspect</h3>
             <ul>
-              <li><strong>[PROMISE] settled?</strong> checks a started call without waiting.</li>
               <li><strong>function [NAME] defined?</strong> checks that a valid hat exists.</li>
               <li><strong>last function error</strong> explains the most recent failure.</li>
             </ul>
@@ -482,7 +579,8 @@ functions.release();</code></pre>
           <details>
             <summary>A loop that calls a function is slow</summary>
             <p>
-              Each call takes at least one frame. Move the inner work into a custom block, or start
+              On stock TurboWarp, and for functions that run frame by frame, each call takes at least
+              one frame. Move the inner work into a custom block, or start
               the calls with <strong>start function</strong> and collect them with
               <strong>await all</strong>.
             </p>
@@ -510,16 +608,34 @@ functions.release();</code></pre>
     </footer>
   <section id="runnable-sample"><h2>Runnable sample / 実行できるサンプル</h2>
 <p><a href="https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&amp;project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fcall-greeting-function.sb3">Open in TurboWarp Plus Editor</a> · <a href="https://kubohiroya.github.io/turbowarp-named-functions/samples/call-greeting-function.sb3">Download call-greeting-function.sb3</a></p>
-<p>The named function returns Hello, TurboWarp!.</p><p>緑の旗を押します。</p></section>
+<p>The named function returns Hello, TurboWarp!.</p><p>緑の旗を押します。</p>
+<p><a href="https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&amp;project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fmap-filter-reduce.sb3">Open the filter, map, and reduce demo</a> · <a href="https://kubohiroya.github.io/turbowarp-named-functions/samples/map-filter-reduce.sb3">Download map-filter-reduce.sb3</a></p>
+<p>Click the green flag. The results are <code>[4,5]</code>, <code>[8,10]</code>, and <code>18</code>.</p></section>
 <!-- BEGIN COMPLETE BLOCK REFERENCE -->
 <section lang="en" id="extension-block-reference" aria-labelledby="block-reference-title">
 <h2 id="block-reference-title">Named Functions: complete block reference</h2>
-<p>All 11 blocks are documented below, including compatibility blocks and blocks available through optional features. Select a block to read its behavior, arguments, default values, and menu choices. Each block has a permanent link.</p>
+<p>All 27 blocks are documented below, including compatibility blocks and blocks available through optional features. Select a block to read its behavior, arguments, default values, and menu choices. Each block has a permanent link.</p>
 <nav aria-label="Block reference"><ul><li><a href="#block-defineFunction"><code>define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]</code></a></li>
+<li><a href="#block-defineFunctionWithArguments"><code>define my_function [ARG1] [ARG2]</code></a></li>
+<li><a href="#block-defineSchema"><code>define schema [NAME] version [VERSION]</code></a></li>
+<li><a href="#block-schemaProperty"><code>property [NAME] type [TYPE] [PRESENCE]</code></a></li>
+<li><a href="#block-schemaPropertySchema"><code>property [NAME] schema [SCHEMA] [PRESENCE]</code></a></li>
+<li><a href="#block-schemaPropertyArraySchema"><code>property [NAME] array of schema [SCHEMA] [PRESENCE]</code></a></li>
+<li><a href="#block-schemaConstraint"><code>limit [KEYWORD] to [VALUE]</code></a></li>
+<li><a href="#block-schemaAllowedValues"><code>allowed values [VALUES]</code></a></li>
+<li><a href="#block-schemaAdditionalProperties"><code>allow undeclared properties [ALLOW]</code></a></li>
+<li><a href="#block-schemaJson"><code>schema [NAME] JSON</code></a></li>
+<li><a href="#block-isSchemaDefined"><code>schema [NAME] defined?</code></a></li>
 <li><a href="#block-functionArgument"><code>function argument [PATH]</code></a></li>
+<li><a href="#block-namedArgument"><code>a</code></a></li>
 <li><a href="#block-functionArgumentsJson"><code>function arguments JSON</code></a></li>
 <li><a href="#block-returnValue"><code>return [VALUE]</code></a></li>
-<li><a href="#block-callFunction"><code>call function [NAME] with [ARGS]</code></a></li><li><a href="#block-callFunctionFromMenu"><code>call [FUNCTION] with [ARGS]</code></a></li>
+<li><a href="#block-callFunction"><code>call function [NAME] with [ARGS]</code></a></li>
+<li><a href="#block-callFunctionFromMenu"><code>call [FUNCTION] with [ARGS]</code></a></li>
+<li><a href="#block-callFunctionWithInputs"><code>call add a [ARG1] b [ARG2]</code></a></li>
+<li><a href="#block-mapList"><code>map [LIST] with [FUNCTION]</code></a></li>
+<li><a href="#block-filterList"><code>filter [LIST] with [FUNCTION]</code></a></li>
+<li><a href="#block-reduceList"><code>reduce [LIST] with [FUNCTION] from [INITIAL]</code></a></li>
 <li><a href="#block-startFunction"><code>start function [NAME] with [ARGS]</code></a></li>
 <li><a href="#block-awaitResult"><code>await [PROMISE]</code></a></li>
 <li><a href="#block-awaitAll"><code>await all [PROMISES]</code></a></li>
@@ -527,7 +643,33 @@ functions.release();</code></pre>
 <li><a href="#block-isDefined"><code>function [NAME] defined?</code></a></li>
 <li><a href="#block-lastError"><code>last function error</code></a></li>
 </ul></nav>
-<article id="block-defineFunction" class="block-reference-entry"><h3><code>define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]</code></h3><p>Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE this sprite only (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; all sprites makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a define schema hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation. RUN decides how the script runs on the TurboWarp Plus runtime: all at once finishes inside the calling block, compiled even when the compiler is off, and suits calculation and recursion; frame by frame runs it as its own script, so motion and other changes on the stage are drawn along the way, and the caller waits. Hats saved before RUN existed run all at once.</p><p>Block type: HAT. Opcode: <code>defineFunction</code>. <a href="#block-defineFunction">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr><tr><th scope="row"><code>SCOPE</code></th><td>STRING</td><td><code>sprite</code></td><td><ul><li><code>global</code></li><li><code>sprite</code></li></ul></td></tr><tr><th scope="row"><code>DESCRIPTION</code></th><td>STRING</td><td><code>Adds two numbers.</code></td><td></td></tr><tr><th scope="row"><code>SCHEMA</code></th><td>STRING</td><td><code>{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;a&quot;:{&quot;type&quot;:&quot;number&quot;},&quot;b&quot;:{&quot;type&quot;:&quot;number&quot;}},&quot;required&quot;:[&quot;a&quot;,&quot;b&quot;]}</code></td><td></td></tr><tr><th scope="row"><code>RETURNS</code></th><td>STRING</td><td><code></code></td><td></td></tr><tr><th scope="row"><code>EXPORT</code></th><td>STRING</td><td><code>none</code></td><td><ul><li><code>none</code></li><li><code>tool</code></li></ul></td></tr><tr><th scope="row"><code>RUN</code></th><td>STRING</td><td><code>instant</code></td><td><ul><li><code>instant</code></li><li><code>frames</code></li></ul></td></tr></tbody></table></div><!-- BEGIN FIXED INPUT HELP --><p id="fixed-input-defineFunction" class="fixed-input-editor">In the fixed-input editor, NAME is typed, SCOPE is chosen from all sprites or this sprite only, EXPORT from none or tool, and RUN from all at once or frame by frame. Pressing Save checks NAME against the other define function hats in the chosen scope and refuses a name already in use, including when only SCOPE changed. The editor changes only these stored values; it does not run the function or the hat, and it leaves DESCRIPTION, SCHEMA, and RETURNS unchanged. The GUI Dialogs and FixedInputs startup flags are OFF by default; enable both and reload to use the form. Unchanged raw values are not rewritten, and connected reporters are not evaluated.</p><!-- END FIXED INPUT HELP --></article><article id="block-functionArgument" class="block-reference-entry"><h3><code>function argument [PATH]</code></h3><p>Inside a function, reports the argument at a dotted path such as a or items.0.name.</p><p>Block type: REPORTER. Opcode: <code>functionArgument</code>. <a href="#block-functionArgument">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PATH</code></th><td>STRING</td><td><code>a</code></td><td></td></tr></tbody></table></div></article><article id="block-functionArgumentsJson" class="block-reference-entry"><h3><code>function arguments JSON</code></h3><p>Inside a function, reports all arguments as JSON text.</p><p>Block type: REPORTER. Opcode: <code>functionArgumentsJson</code>. <a href="#block-functionArgumentsJson">Permanent link</a></p><p>This block has no arguments.</p></article><article id="block-returnValue" class="block-reference-entry"><h3><code>return [VALUE]</code></h3><p>Inside a function, returns a value and ends the script. JSON text is returned as JSON; other text is returned as a string.</p><p>Block type: COMMAND. Opcode: <code>returnValue</code>. <a href="#block-returnValue">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>VALUE</code></th><td>STRING</td><td><code>0</code></td><td></td></tr></tbody></table></div></article><article id="block-callFunction" class="block-reference-entry"><h3><code>call function [NAME] with [ARGS]</code></h3><p>Calls a function by name and waits for its result. The name is looked up among this sprite&#x27;s own functions, then the functions for all sprites. ARGS is JSON text and is checked against the args schema. On the TurboWarp Plus runtime a function that does not wait finishes within the call; on stock TurboWarp a call takes at least one frame.</p><p>Block type: REPORTER. Opcode: <code>callFunction</code>. <a href="#block-callFunction">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr><tr><th scope="row"><code>ARGS</code></th><td>STRING</td><td><code>{&quot;a&quot;:1,&quot;b&quot;:2}</code></td><td></td></tr></tbody></table></div></article><article id="block-callFunctionFromMenu" class="block-reference-entry"><h3><code>call [FUNCTION] with [ARGS]</code></h3><p>Calls a function chosen from the functions this sprite can call: its own functions and the functions for all sprites. Otherwise the same as call function.</p><p>Block type: REPORTER. Opcode: <code>callFunctionFromMenu</code>. <a href="#block-callFunctionFromMenu">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>FUNCTION</code></th><td>STRING</td><td><code></code></td><td>the functions this sprite can call</td></tr><tr><th scope="row"><code>ARGS</code></th><td>STRING</td><td><code>{}</code></td><td></td></tr></tbody></table></div></article><article id="block-startFunction" class="block-reference-entry"><h3><code>start function [NAME] with [ARGS]</code></h3><p>Starts a function without waiting and reports a promise reference as JSON text.</p><p>Block type: REPORTER. Opcode: <code>startFunction</code>. <a href="#block-startFunction">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr><tr><th scope="row"><code>ARGS</code></th><td>STRING</td><td><code>{&quot;a&quot;:1,&quot;b&quot;:2}</code></td><td></td></tr></tbody></table></div></article><article id="block-awaitResult" class="block-reference-entry"><h3><code>await [PROMISE]</code></h3><p>Waits for a promise reference from start function and reports its result.</p><p>Block type: REPORTER. Opcode: <code>awaitResult</code>. <a href="#block-awaitResult">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PROMISE</code></th><td>STRING</td><td><code>{&quot;$promise&quot;:&quot;p_1&quot;}</code></td><td></td></tr></tbody></table></div></article><article id="block-awaitAll" class="block-reference-entry"><h3><code>await all [PROMISES]</code></h3><p>Waits for a JSON array of promise references and reports a JSON array of results. Failed calls become {&quot;$error&quot;: message}.</p><p>Block type: REPORTER. Opcode: <code>awaitAll</code>. <a href="#block-awaitAll">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PROMISES</code></th><td>STRING</td><td><code>[]</code></td><td></td></tr></tbody></table></div></article><article id="block-isSettled" class="block-reference-entry"><h3><code>[PROMISE] settled?</code></h3><p>Reports whether a started function has finished, without waiting.</p><p>Block type: BOOLEAN. Opcode: <code>isSettled</code>. <a href="#block-isSettled">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PROMISE</code></th><td>STRING</td><td><code>{&quot;$promise&quot;:&quot;p_1&quot;}</code></td><td></td></tr></tbody></table></div></article><article id="block-isDefined" class="block-reference-entry"><h3><code>function [NAME] defined?</code></h3><p>Reports whether this sprite can call a function with this name: one of its own functions or a function for all sprites.</p><p>Block type: BOOLEAN. Opcode: <code>isDefined</code>. <a href="#block-isDefined">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr></tbody></table></div></article><article id="block-lastError" class="block-reference-entry"><h3><code>last function error</code></h3><p>Reports the most recent function error, or an empty string.</p><p>Block type: REPORTER. Opcode: <code>lastError</code>. <a href="#block-lastError">Permanent link</a></p><p>This block has no arguments.</p></article>
+<article id="block-defineFunction" class="block-reference-entry"><h3><code>define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]</code></h3><p>Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE <code>this sprite only</code> (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; <code>all sprites</code> makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a <code>define schema</code> hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation. RUN decides how the script runs on the TurboWarp Plus runtime: <code>all at once</code> finishes inside the calling block, compiled even when the compiler is off, and suits calculation and recursion; <code>frame by frame</code> runs it as its own script, so motion and other changes on the stage are drawn along the way, and the caller waits. Hats saved before RUN existed run all at once.</p><p>Block type: HAT. Opcode: <code>defineFunction</code>. <a href="#block-defineFunction">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr><tr><th scope="row"><code>SCOPE</code></th><td>STRING</td><td><code>sprite</code></td><td><ul><li><code>global</code></li><li><code>sprite</code></li></ul></td></tr><tr><th scope="row"><code>DESCRIPTION</code></th><td>STRING</td><td><code>Adds two numbers.</code></td><td></td></tr><tr><th scope="row"><code>SCHEMA</code></th><td>STRING</td><td><code>{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;a&quot;:{&quot;type&quot;:&quot;number&quot;},&quot;b&quot;:{&quot;type&quot;:&quot;number&quot;}},&quot;required&quot;:[&quot;a&quot;,&quot;b&quot;]}</code></td><td></td></tr><tr><th scope="row"><code>RETURNS</code></th><td>STRING</td><td><code></code></td><td></td></tr><tr><th scope="row"><code>EXPORT</code></th><td>STRING</td><td><code>none</code></td><td><ul><li><code>none</code></li><li><code>tool</code></li></ul></td></tr><tr><th scope="row"><code>RUN</code></th><td>STRING</td><td><code>instant</code></td><td><ul><li><code>instant</code></li><li><code>frames</code></li></ul></td></tr></tbody></table></div><!-- BEGIN FIXED INPUT HELP --><p id="fixed-input-defineFunction" class="fixed-input-editor">In the fixed-input editor, NAME is typed, SCOPE is chosen from all sprites or this sprite only, EXPORT from none or tool, and RUN from all at once or frame by frame. Pressing Save checks NAME against the other define function hats in the chosen scope and refuses a name already in use, including when only SCOPE changed. The editor changes only these stored values; it does not run the function or the hat, and it leaves DESCRIPTION, SCHEMA, and RETURNS unchanged. The GUI Dialogs and FixedInputs startup flags are OFF by default; enable both and reload to use the form. Unchanged raw values are not rewritten, and connected reporters are not evaluated.</p><!-- END FIXED INPUT HELP --></article>
+<article id="block-defineFunctionWithArguments" class="block-reference-entry"><h3><code>define my_function [ARG1] [ARG2]</code></h3><p>Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as <code>define function</code>, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.</p><p>Block type: HAT. Opcode: <code>defineFunctionWithArguments</code>. <a href="#block-defineFunctionWithArguments">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>ARG1</code></th><td>STRING</td><td><code>a</code></td><td></td></tr><tr><th scope="row"><code>ARG2</code></th><td>STRING</td><td><code>b</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-defineSchema" class="block-reference-entry"><h3><code>define schema [NAME] version [VERSION]</code></h3><p>Declares a named JSON Schema from the property blocks stacked under it. NAME and VERSION must be literal text, and VERSION must be a complete SemVer value. The stack is read as a declaration and never run; the result is the same canonical JSON Schema that schema text produces.</p><p>Block type: HAT. Opcode: <code>defineSchema</code>. <a href="#block-defineSchema">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>Player</code></td><td></td></tr><tr><th scope="row"><code>VERSION</code></th><td>STRING</td><td><code>1.0.0</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-schemaProperty" class="block-reference-entry"><h3><code>property [NAME] type [TYPE] [PRESENCE]</code></h3><p>Inside a <code>define schema</code> stack, declares one property of the schema.</p><p>Block type: COMMAND. Opcode: <code>schemaProperty</code>. <a href="#block-schemaProperty">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>name</code></td><td></td></tr><tr><th scope="row"><code>TYPE</code></th><td>STRING</td><td><code>string</code></td><td><ul><li><code>string</code></li><li><code>number</code></li><li><code>integer</code></li><li><code>boolean</code></li><li><code>null</code></li><li><code>object</code></li><li><code>array</code></li><li><code>array of string</code></li><li><code>array of number</code></li><li><code>array of integer</code></li><li><code>array of boolean</code></li><li><code>array of object</code></li></ul></td></tr><tr><th scope="row"><code>PRESENCE</code></th><td>STRING</td><td><code>required</code></td><td><ul><li><code>required</code></li><li><code>optional</code></li></ul></td></tr></tbody></table></div></article>
+<article id="block-schemaPropertySchema" class="block-reference-entry"><h3><code>property [NAME] schema [SCHEMA] [PRESENCE]</code></h3><p>Declares a property whose value follows another named schema. SCHEMA is a <code>define schema</code> name, optionally pinned as Name@1.0.0.</p><p>Block type: COMMAND. Opcode: <code>schemaPropertySchema</code>. <a href="#block-schemaPropertySchema">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>profile</code></td><td></td></tr><tr><th scope="row"><code>SCHEMA</code></th><td>STRING</td><td><code>Profile</code></td><td></td></tr><tr><th scope="row"><code>PRESENCE</code></th><td>STRING</td><td><code>required</code></td><td><ul><li><code>required</code></li><li><code>optional</code></li></ul></td></tr></tbody></table></div></article>
+<article id="block-schemaPropertyArraySchema" class="block-reference-entry"><h3><code>property [NAME] array of schema [SCHEMA] [PRESENCE]</code></h3><p>Declares a property holding an array whose items follow another named schema.</p><p>Block type: COMMAND. Opcode: <code>schemaPropertyArraySchema</code>. <a href="#block-schemaPropertyArraySchema">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>items</code></td><td></td></tr><tr><th scope="row"><code>SCHEMA</code></th><td>STRING</td><td><code>Item</code></td><td></td></tr><tr><th scope="row"><code>PRESENCE</code></th><td>STRING</td><td><code>optional</code></td><td><ul><li><code>required</code></li><li><code>optional</code></li></ul></td></tr></tbody></table></div></article>
+<article id="block-schemaConstraint" class="block-reference-entry"><h3><code>limit [KEYWORD] to [VALUE]</code></h3><p>Adds a limit to the property declared just above. <code>minItems</code> and <code>maxItems</code> apply to an array property itself; the other limits apply to each of its items.</p><p>Block type: COMMAND. Opcode: <code>schemaConstraint</code>. <a href="#block-schemaConstraint">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>KEYWORD</code></th><td>STRING</td><td><code>minimum</code></td><td><ul><li><code>minimum</code></li><li><code>maximum</code></li><li><code>minLength</code></li><li><code>maxLength</code></li><li><code>minItems</code></li><li><code>maxItems</code></li></ul></td></tr><tr><th scope="row"><code>VALUE</code></th><td>NUMBER</td><td><code>0</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-schemaAllowedValues" class="block-reference-entry"><h3><code>allowed values [VALUES]</code></h3><p>Restricts the property declared just above to an enum. VALUES is a JSON array, or a comma-separated list of strings.</p><p>Block type: COMMAND. Opcode: <code>schemaAllowedValues</code>. <a href="#block-schemaAllowedValues">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>VALUES</code></th><td>STRING</td><td><code>red, green, blue</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-schemaAdditionalProperties" class="block-reference-entry"><h3><code>allow undeclared properties [ALLOW]</code></h3><p>Sets whether the schema accepts properties it does not declare. Left out, undeclared properties are accepted, as in JSON Schema.</p><p>Block type: COMMAND. Opcode: <code>schemaAdditionalProperties</code>. <a href="#block-schemaAdditionalProperties">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>ALLOW</code></th><td>STRING</td><td><code>no</code></td><td><ul><li><code>no</code></li><li><code>yes</code></li></ul></td></tr></tbody></table></div></article>
+<article id="block-schemaJson" class="block-reference-entry"><h3><code>schema [NAME] JSON</code></h3><p>Reports the canonical JSON Schema a <code>define schema</code> hat lowers to, or an empty string if it is unknown or invalid.</p><p>Block type: REPORTER. Opcode: <code>schemaJson</code>. <a href="#block-schemaJson">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>Player</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-isSchemaDefined" class="block-reference-entry"><h3><code>schema [NAME] defined?</code></h3><p>True when a valid <code>define schema</code> hat has that name. A name may be pinned as Name@1.0.0.</p><p>Block type: BOOLEAN. Opcode: <code>isSchemaDefined</code>. <a href="#block-isSchemaDefined">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>Player</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-functionArgument" class="block-reference-entry"><h3><code>function argument [PATH]</code></h3><p>Inside a function, reports the argument at a dotted path such as a or items.0.name.</p><p>Block type: REPORTER. Opcode: <code>functionArgument</code>. <a href="#block-functionArgument">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PATH</code></th><td>STRING</td><td><code>a</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-namedArgument" class="block-reference-entry"><h3><code>a</code></h3><p>The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (<code>a</code> is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.</p><p>Block type: REPORTER. Opcode: <code>namedArgument</code>. <a href="#block-namedArgument">Permanent link</a></p><p>This block has no arguments.</p></article>
+<article id="block-functionArgumentsJson" class="block-reference-entry"><h3><code>function arguments JSON</code></h3><p>Inside a function, reports all arguments as JSON text.</p><p>Block type: REPORTER. Opcode: <code>functionArgumentsJson</code>. <a href="#block-functionArgumentsJson">Permanent link</a></p><p>This block has no arguments.</p></article>
+<article id="block-returnValue" class="block-reference-entry"><h3><code>return [VALUE]</code></h3><p>Inside a function, returns a value and ends the script. JSON text is returned as JSON; other text is returned as a string.</p><p>Block type: COMMAND. Opcode: <code>returnValue</code>. <a href="#block-returnValue">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>VALUE</code></th><td>STRING</td><td><code>0</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-callFunction" class="block-reference-entry"><h3><code>call function [NAME] with [ARGS]</code></h3><p>Calls a function by name and waits for its result. The name is looked up among this sprite's own functions, then the functions for all sprites. ARGS is JSON text and is checked against the args schema. On the TurboWarp Plus runtime a function that does not wait finishes within the call; on stock TurboWarp a call takes at least one frame.</p><p>Block type: REPORTER. Opcode: <code>callFunction</code>. <a href="#block-callFunction">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr><tr><th scope="row"><code>ARGS</code></th><td>STRING</td><td><code>{&quot;a&quot;:1,&quot;b&quot;:2}</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-callFunctionFromMenu" class="block-reference-entry"><h3><code>call [FUNCTION] with [ARGS]</code></h3><p>Calls a function chosen from the functions this sprite can call: its own functions and the functions for all sprites. Otherwise the same as <code>call function</code>.</p><p>Block type: REPORTER. Opcode: <code>callFunctionFromMenu</code>. <a href="#block-callFunctionFromMenu">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>FUNCTION</code></th><td>STRING</td><td><code></code></td><td>the functions this sprite can call</td></tr><tr><th scope="row"><code>ARGS</code></th><td>STRING</td><td><code>{}</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-callFunctionWithInputs" class="block-reference-entry"><h3><code>call add a [ARG1] b [ARG2]</code></h3><p>Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; <code>add</code> with <code>a</code> and <code>b</code> is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as <code>call function</code>.</p><p>Block type: REPORTER. Opcode: <code>callFunctionWithInputs</code>. <a href="#block-callFunctionWithInputs">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>ARG1</code></th><td>NUMBER</td><td><code>0</code></td><td></td></tr><tr><th scope="row"><code>ARG2</code></th><td>NUMBER</td><td><code>0</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-mapList" class="block-reference-entry"><h3><code>map [LIST] with [FUNCTION]</code></h3><p>Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.</p><p>Block type: REPORTER. Opcode: <code>mapList</code>. <a href="#block-mapList">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>LIST</code></th><td>STRING</td><td><code>[1,2,3]</code></td><td></td></tr><tr><th scope="row"><code>FUNCTION</code></th><td>STRING</td><td><code></code></td><td>the functions this sprite can call</td></tr></tbody></table></div></article>
+<article id="block-filterList" class="block-reference-entry"><h3><code>filter [LIST] with [FUNCTION]</code></h3><p>Calls the function for each item of a JSON array, in order, and reports a JSON array of the items for which it returned true. The function receives the same arguments as with <code>map</code> and must return true or false; any other result is an error.</p><p>Block type: REPORTER. Opcode: <code>filterList</code>. <a href="#block-filterList">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>LIST</code></th><td>STRING</td><td><code>[1,2,3]</code></td><td></td></tr><tr><th scope="row"><code>FUNCTION</code></th><td>STRING</td><td><code></code></td><td>the functions this sprite can call</td></tr></tbody></table></div></article>
+<article id="block-reduceList" class="block-reference-entry"><h3><code>reduce [LIST] with [FUNCTION] from [INITIAL]</code></h3><p>Combines the items of a JSON array into one value. The first argument of the function receives the result so far, which starts as INITIAL, and the second receives the item; what it returns is the next result. An empty array reports INITIAL.</p><p>Block type: REPORTER. Opcode: <code>reduceList</code>. <a href="#block-reduceList">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>LIST</code></th><td>STRING</td><td><code>[1,2,3]</code></td><td></td></tr><tr><th scope="row"><code>FUNCTION</code></th><td>STRING</td><td><code></code></td><td>the functions this sprite can call</td></tr><tr><th scope="row"><code>INITIAL</code></th><td>STRING</td><td><code>0</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-startFunction" class="block-reference-entry"><h3><code>start function [NAME] with [ARGS]</code></h3><p>Starts a function without waiting and reports a promise reference as JSON text.</p><p>Block type: REPORTER. Opcode: <code>startFunction</code>. <a href="#block-startFunction">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr><tr><th scope="row"><code>ARGS</code></th><td>STRING</td><td><code>{&quot;a&quot;:1,&quot;b&quot;:2}</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-awaitResult" class="block-reference-entry"><h3><code>await [PROMISE]</code></h3><p>Waits for a promise reference from start function and reports its result.</p><p>Block type: REPORTER. Opcode: <code>awaitResult</code>. <a href="#block-awaitResult">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PROMISE</code></th><td>STRING</td><td><code>{&quot;$promise&quot;:&quot;p_1&quot;}</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-awaitAll" class="block-reference-entry"><h3><code>await all [PROMISES]</code></h3><p>Waits for a JSON array of promise references and reports a JSON array of results. Failed calls become {&quot;$error&quot;: message}.</p><p>Block type: REPORTER. Opcode: <code>awaitAll</code>. <a href="#block-awaitAll">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PROMISES</code></th><td>STRING</td><td><code>[]</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-isSettled" class="block-reference-entry"><h3><code>[PROMISE] settled?</code></h3><p>Reports whether a started function has finished, without waiting.</p><p>Block type: BOOLEAN. Opcode: <code>isSettled</code>. <a href="#block-isSettled">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>PROMISE</code></th><td>STRING</td><td><code>{&quot;$promise&quot;:&quot;p_1&quot;}</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-isDefined" class="block-reference-entry"><h3><code>function [NAME] defined?</code></h3><p>Reports whether this sprite can call a function with this name: one of its own functions or a function for all sprites.</p><p>Block type: BOOLEAN. Opcode: <code>isDefined</code>. <a href="#block-isDefined">Permanent link</a></p><div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th><th>Menu choices</th></tr></thead><tbody><tr><th scope="row"><code>NAME</code></th><td>STRING</td><td><code>add</code></td><td></td></tr></tbody></table></div></article>
+<article id="block-lastError" class="block-reference-entry"><h3><code>last function error</code></h3><p>Reports the most recent function error, or an empty string.</p><p>Block type: REPORTER. Opcode: <code>lastError</code>. <a href="#block-lastError">Permanent link</a></p><p>This block has no arguments.</p></article>
 <p><a href="https://github.com/kubohiroya/turbowarp-named-functions/blob/main/README.md">Repository guide and examples</a></p>
 </section>
 <!-- END COMPLETE BLOCK REFERENCE -->

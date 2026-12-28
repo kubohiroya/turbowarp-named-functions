@@ -1,0 +1,719 @@
+{
+  "targets": [
+    {
+      "isStage": true,
+      "name": "Stage",
+      "variables": {
+        "kept": [
+          "1 filter",
+          ""
+        ],
+        "doubled": [
+          "2 map",
+          ""
+        ],
+        "total": [
+          "3 reduce",
+          ""
+        ]
+      },
+      "lists": {},
+      "broadcasts": {},
+      "blocks": {
+        "b1": {
+          "opcode": "event_whenflagclicked",
+          "next": "b3",
+          "parent": null,
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 80,
+          "y": 80
+        },
+        "b2": {
+          "opcode": "kubohiroyanamedfunctions_filterList",
+          "next": null,
+          "parent": "b3",
+          "inputs": {
+            "LIST": [
+              1,
+              [
+                10,
+                "[1,2,3,4,5]"
+              ]
+            ]
+          },
+          "fields": {
+            "FUNCTION": [
+              "is_big",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b3": {
+          "opcode": "data_setvariableto",
+          "next": "b5",
+          "parent": "b1",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b2",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "VARIABLE": [
+              "1 filter",
+              "kept"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b4": {
+          "opcode": "kubohiroyanamedfunctions_mapList",
+          "next": null,
+          "parent": "b5",
+          "inputs": {
+            "LIST": [
+              3,
+              [
+                12,
+                "1 filter",
+                "kept"
+              ],
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "FUNCTION": [
+              "double",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b5": {
+          "opcode": "data_setvariableto",
+          "next": "b7",
+          "parent": "b3",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b4",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "VARIABLE": [
+              "2 map",
+              "doubled"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b6": {
+          "opcode": "kubohiroyanamedfunctions_reduceList",
+          "next": null,
+          "parent": "b7",
+          "inputs": {
+            "LIST": [
+              3,
+              [
+                12,
+                "2 map",
+                "doubled"
+              ],
+              [
+                10,
+                ""
+              ]
+            ],
+            "INITIAL": [
+              1,
+              [
+                10,
+                "0"
+              ]
+            ]
+          },
+          "fields": {
+            "FUNCTION": [
+              "add",
+              null
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b7": {
+          "opcode": "data_setvariableto",
+          "next": null,
+          "parent": "b5",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b6",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {
+            "VARIABLE": [
+              "3 reduce",
+              "total"
+            ]
+          },
+          "shadow": false,
+          "topLevel": false
+        },
+        "b8": {
+          "opcode": "kubohiroyanamedfunctions_defineFunctionWithArguments",
+          "next": "b10",
+          "parent": null,
+          "inputs": {
+            "ARG1": [
+              1,
+              "b9"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 80,
+          "y": 320,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "defineFunctionWithArguments",
+              "blockType": "hat",
+              "isDynamic": true,
+              "isEdgeActivated": false,
+              "text": "[ICON] define is_big [ARG1]",
+              "arguments": {
+                "ICON": {
+                  "type": "image",
+                  "dataURI": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
+                },
+                "ARG1": {
+                  "type": "string"
+                }
+              },
+              "namedDefinition": {
+                "name": "is_big",
+                "scope": "sprite",
+                "description": "Is the number bigger than 3?",
+                "schema": "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"number\"}},\"required\":[\"x\"]}",
+                "returns": "{\"type\":\"boolean\"}",
+                "exportAs": "none",
+                "runMode": "instant"
+              }
+            }
+          }
+        },
+        "b9": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b8",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "x",
+              "arguments": {},
+              "argumentName": "x"
+            }
+          }
+        },
+        "b10": {
+          "opcode": "kubohiroyanamedfunctions_returnValue",
+          "next": null,
+          "parent": "b8",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b11",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b11": {
+          "opcode": "operator_gt",
+          "next": null,
+          "parent": "b10",
+          "inputs": {
+            "OPERAND1": [
+              3,
+              "b12",
+              [
+                10,
+                ""
+              ]
+            ],
+            "OPERAND2": [
+              1,
+              [
+                10,
+                "3"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b12": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b11",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "x",
+              "arguments": {},
+              "argumentName": "x"
+            }
+          }
+        },
+        "b13": {
+          "opcode": "kubohiroyanamedfunctions_defineFunctionWithArguments",
+          "next": "b15",
+          "parent": null,
+          "inputs": {
+            "ARG1": [
+              1,
+              "b14"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 80,
+          "y": 470,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "defineFunctionWithArguments",
+              "blockType": "hat",
+              "isDynamic": true,
+              "isEdgeActivated": false,
+              "text": "[ICON] define double [ARG1]",
+              "arguments": {
+                "ICON": {
+                  "type": "image",
+                  "dataURI": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
+                },
+                "ARG1": {
+                  "type": "string"
+                }
+              },
+              "namedDefinition": {
+                "name": "double",
+                "scope": "sprite",
+                "description": "Double the number.",
+                "schema": "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"number\"}},\"required\":[\"x\"]}",
+                "returns": "{\"type\":\"number\"}",
+                "exportAs": "none",
+                "runMode": "instant"
+              }
+            }
+          }
+        },
+        "b14": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b13",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "x",
+              "arguments": {},
+              "argumentName": "x"
+            }
+          }
+        },
+        "b15": {
+          "opcode": "kubohiroyanamedfunctions_returnValue",
+          "next": null,
+          "parent": "b13",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b16",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b16": {
+          "opcode": "operator_multiply",
+          "next": null,
+          "parent": "b15",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b17",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              1,
+              [
+                4,
+                "2"
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b17": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b16",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "x",
+              "arguments": {},
+              "argumentName": "x"
+            }
+          }
+        },
+        "b18": {
+          "opcode": "kubohiroyanamedfunctions_defineFunctionWithArguments",
+          "next": "b21",
+          "parent": null,
+          "inputs": {
+            "ARG1": [
+              1,
+              "b19"
+            ],
+            "ARG2": [
+              1,
+              "b20"
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": true,
+          "x": 80,
+          "y": 620,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "defineFunctionWithArguments",
+              "blockType": "hat",
+              "isDynamic": true,
+              "isEdgeActivated": false,
+              "text": "[ICON] define add [ARG1] [ARG2]",
+              "arguments": {
+                "ICON": {
+                  "type": "image",
+                  "dataURI": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
+                },
+                "ARG1": {
+                  "type": "string"
+                },
+                "ARG2": {
+                  "type": "string"
+                }
+              },
+              "namedDefinition": {
+                "name": "add",
+                "scope": "sprite",
+                "description": "Add an item to the total so far.",
+                "schema": "{\"type\":\"object\",\"properties\":{\"total\":{\"type\":\"number\"},\"item\":{\"type\":\"number\"}},\"required\":[\"total\",\"item\"]}",
+                "returns": "{\"type\":\"number\"}",
+                "exportAs": "none",
+                "runMode": "instant"
+              }
+            }
+          }
+        },
+        "b19": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b18",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "total",
+              "arguments": {},
+              "argumentName": "total"
+            }
+          }
+        },
+        "b20": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b18",
+          "inputs": {},
+          "fields": {},
+          "shadow": true,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "item",
+              "arguments": {},
+              "argumentName": "item"
+            }
+          }
+        },
+        "b21": {
+          "opcode": "kubohiroyanamedfunctions_returnValue",
+          "next": null,
+          "parent": "b18",
+          "inputs": {
+            "VALUE": [
+              3,
+              "b22",
+              [
+                10,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b22": {
+          "opcode": "operator_add",
+          "next": null,
+          "parent": "b21",
+          "inputs": {
+            "NUM1": [
+              3,
+              "b23",
+              [
+                4,
+                ""
+              ]
+            ],
+            "NUM2": [
+              3,
+              "b24",
+              [
+                4,
+                ""
+              ]
+            ]
+          },
+          "fields": {},
+          "shadow": false,
+          "topLevel": false
+        },
+        "b23": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b22",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "total",
+              "arguments": {},
+              "argumentName": "total"
+            }
+          }
+        },
+        "b24": {
+          "opcode": "kubohiroyanamedfunctions_namedArgument",
+          "next": null,
+          "parent": "b22",
+          "inputs": {},
+          "fields": {},
+          "shadow": false,
+          "topLevel": false,
+          "mutation": {
+            "tagName": "mutation",
+            "children": [],
+            "blockInfo": {
+              "opcode": "namedArgument",
+              "blockType": "reporter",
+              "isDynamic": true,
+              "disableMonitor": true,
+              "text": "item",
+              "arguments": {},
+              "argumentName": "item"
+            }
+          }
+        }
+      },
+      "comments": {},
+      "currentCostume": 0,
+      "costumes": [
+        {
+          "assetId": "",
+          "name": "Instructions",
+          "bitmapResolution": 1,
+          "md5ext": "backdrop.svg",
+          "dataFormat": "svg",
+          "rotationCenterX": 240,
+          "rotationCenterY": 180
+        }
+      ],
+      "sounds": [],
+      "volume": 100,
+      "layerOrder": 0,
+      "tempo": 60,
+      "videoTransparency": 50,
+      "videoState": "off",
+      "textToSpeechLanguage": null
+    }
+  ],
+  "monitors": [
+    {
+      "id": "kept",
+      "mode": "default",
+      "opcode": "data_variable",
+      "params": {
+        "VARIABLE": "1 filter"
+      },
+      "spriteName": null,
+      "value": "",
+      "width": 0,
+      "height": 0,
+      "x": 18,
+      "y": 130,
+      "visible": true,
+      "sliderMin": 0,
+      "sliderMax": 100,
+      "isDiscrete": true
+    },
+    {
+      "id": "doubled",
+      "mode": "default",
+      "opcode": "data_variable",
+      "params": {
+        "VARIABLE": "2 map"
+      },
+      "spriteName": null,
+      "value": "",
+      "width": 0,
+      "height": 0,
+      "x": 18,
+      "y": 170,
+      "visible": true,
+      "sliderMin": 0,
+      "sliderMax": 100,
+      "isDiscrete": true
+    },
+    {
+      "id": "total",
+      "mode": "default",
+      "opcode": "data_variable",
+      "params": {
+        "VARIABLE": "3 reduce"
+      },
+      "spriteName": null,
+      "value": "",
+      "width": 0,
+      "height": 0,
+      "x": 18,
+      "y": 210,
+      "visible": true,
+      "sliderMin": 0,
+      "sliderMax": 100,
+      "isDiscrete": true
+    }
+  ],
+  "extensions": [],
+  "meta": {
+    "semver": "3.0.0",
+    "vm": "0.2.0",
+    "agent": "TurboWarp Plus minimal samples"
+  }
+}

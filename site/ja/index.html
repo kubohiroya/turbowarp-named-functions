@@ -40,6 +40,7 @@
         <nav class="app-bar-sections" aria-label="ガイドのセクション">
           <a href="#quick-start">はじめに</a>
           <a href="#examples">使用例</a>
+          <a href="#arrays">配列</a>
           <a href="#schemas">スキーマ</a>
           <a href="#composition">Composition API</a>
           <a href="#reference">ブロック一覧</a>
@@ -128,22 +129,25 @@
           <li>
             <h3>定義のハットを置く</h3>
             <p>
-              任意のスプライトに<strong>「関数を定義する」</strong>を置きます。名前・説明・引数のSchemaはハットに直接入力します。これらはリテラル文字列である必要があります。
+              任意のスプライトに、引数が並んだハット<strong>「関数 my_function (a) (b) を定義する」</strong>を置きます。TurboWarp Plus Editorでは、左端のアイコンを押すと、名前と引数をフォームで決められます。
             </p>
           </li>
           <li>
             <h3>本体を書く</h3>
             <p>
-              <strong>「関数の引数」</strong>で入力を読み、<strong>「返す」</strong>で終えます。値を返さずに終わったスクリプトは<code>null</code>を返します。
+              ハットの引数をドラッグして取り出し、計算などに使います。<strong>「返す」</strong>で終えます。値を返さずに終わったスクリプトは<code>null</code>を返します。
             </p>
           </li>
           <li>
             <h3>どこからでも呼ぶ</h3>
             <p>
-              どのスプライトからでも、JSON引数を付けて<strong>「関数を呼び出す」</strong>を使います。ブロックは関数の終了を待ち、戻り値を返します。
+              パレットに加わる<strong>「関数 add を呼び出す a ( ) b ( )」</strong>の欄に値を入れます。ブロックは関数の終了を待ち、戻り値を返します。ほかのスプライトからも呼ぶ関数は、範囲を「すべてのスプライト」にします。
             </p>
           </li>
         </ol>
+        <p>
+          素のTurboWarpではフォームを使えません。名前・説明・引数のSchemaを直接入力するハット<strong>「関数 [NAME] を定義する」</strong>と、JSONで引数を渡す<strong>「関数 [NAME] を引数 [ARGS] で呼び出す」</strong>を使います。どちらのハットも、TurboWarp Plusと素のTurboWarpの両方で動きます。
+        </p>
 
         <figure class="flow-figure">
           <figcaption class="figure-kicker">1回の呼び出しで起きること</figcaption>
@@ -211,7 +215,7 @@
               <div class="scratch-block variable"><span class="slot">hp</span>を <span class="slot">0 − (関数 damage を引数 {"power":12,"armor":4} で呼び出す)</span> ずつ変える</div>
             </div>
             <p>
-              関数は独立したスクリプトとして動くため、<strong>「関数を呼び出す」</strong>は最低1フレームかかります。
+              TurboWarp Plusのランタイムでは、待ちのない関数は呼び出しの中で終わります。素のTurboWarpでは、1回の呼び出しに最低1フレームかかります。
             </p>
           </article>
 
@@ -240,6 +244,67 @@
             </p>
           </article>
         </div>
+      </section>
+
+      <section class="section" id="arrays" aria-labelledby="arrays-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">配列</p>
+            <h2 id="arrays-title">リストの全項目に関数を使う</h2>
+          </div>
+          <p>
+            作った関数を、JSON配列の項目ごとに順に呼び出します。繰り返しや、途中の結果をためる変数を自分で用意する必要はありません。
+          </p>
+        </div>
+
+        <div class="example-grid">
+          <article class="example-card">
+            <span class="example-type">filter</span>
+            <h3>条件に合う項目を選ぶ</h3>
+            <div class="block-stack" aria-label="Scratchブロックの例">
+              <div class="scratch-block hat">関数 is_big <span class="slot">x</span> を定義する</div>
+              <div class="scratch-block"><span class="slot">x &gt; 3</span> を返す</div>
+            </div>
+            <div class="block-stack" aria-label="Scratchブロックの例">
+              <div class="scratch-block"><span class="slot">[1,2,3,4,5]</span> から <span class="slot">is_big</span> が真になる項目を選ぶ</div>
+            </div>
+            <p>結果は<code>[4,5]</code>です。関数は真か偽を返す必要があります。</p>
+          </article>
+
+          <article class="example-card">
+            <span class="example-type">map</span>
+            <h3>すべての項目を変換する</h3>
+            <div class="block-stack" aria-label="Scratchブロックの例">
+              <div class="scratch-block hat">関数 double <span class="slot">x</span> を定義する</div>
+              <div class="scratch-block"><span class="slot">x * 2</span> を返す</div>
+            </div>
+            <div class="block-stack" aria-label="Scratchブロックの例">
+              <div class="scratch-block"><span class="slot">[4,5]</span> の各項目を <span class="slot">double</span> で変換する</div>
+            </div>
+            <p>結果は<code>[8,10]</code>です。関数に2番目の引数があれば、0から数えた番号が入ります。</p>
+          </article>
+
+          <article class="example-card">
+            <span class="example-type">reduce</span>
+            <h3>1つの値にまとめる</h3>
+            <div class="block-stack" aria-label="Scratchブロックの例">
+              <div class="scratch-block hat">関数 add <span class="slot">total</span> <span class="slot">item</span> を定義する</div>
+              <div class="scratch-block"><span class="slot">total + item</span> を返す</div>
+            </div>
+            <div class="block-stack" aria-label="Scratchブロックの例">
+              <div class="scratch-block"><span class="slot">[8,10]</span> を <span class="slot">add</span> で1つにまとめる 初期値 <span class="slot">0</span></div>
+            </div>
+            <p>結果は<code>18</code>です。1番目の引数にそれまでの結果、2番目の引数に項目が入ります。</p>
+          </article>
+        </div>
+
+        <ul>
+          <li>結果もJSONなので、ブロックを入れ子にして続けて使えます。</li>
+          <li>配列は1000件までです。必須の引数が3つ以上ある関数は使えません。</li>
+          <li>失敗した項目があると、そこで止まって空の文字を返します。<strong>「最後の関数のエラー」</strong>に、0から数えた番号と理由が入ります。</li>
+          <li>1項目ごとに複数のブロックを実行したいときは、<a href="https://kubohiroya.github.io/turbowarp-structured-data/ja/">Structured Data</a>の<code>for each</code>も使えます。</li>
+        </ul>
+        <p><a href="https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&amp;project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fmap-filter-reduce.sb3">この例をエディターで試す</a> · <a href="https://kubohiroya.github.io/turbowarp-named-functions/samples/map-filter-reduce.sb3">SB3をダウンロード</a></p>
       </section>
 
       <section class="section" id="schemas" aria-labelledby="schemas-title">
@@ -360,10 +425,10 @@ functions.release();</code></pre>
         <div class="section-heading">
           <div>
             <p class="eyebrow">ブロック一覧</p>
-            <h2 id="reference-title">3グループ・11ブロック</h2>
+            <h2 id="reference-title">全27ブロック</h2>
           </div>
           <p>
-            すべてのブロック・引数・既定値は、英語版の<a href="../#extension-block-reference">完全なブロックリファレンス</a>に載っています。
+            すべてのブロック・引数・既定値は、英語版の<a href="../#extension-block-reference">完全なブロックリファレンス</a>と、<a href="https://github.com/kubohiroya/turbowarp-named-functions/blob/main/README.ja.md#ブロックリファレンス">日本語のREADME</a>に載っています。
           </p>
         </div>
 
@@ -371,7 +436,9 @@ functions.release();</code></pre>
           <article class="reference-card">
             <h3>定義</h3>
             <ul>
-              <li><strong>関数 [NAME] を定義する …</strong> 名前・説明・引数のSchema・任意の戻り値のSchema・公開方法を宣言します。</li>
+              <li><strong>関数 my_function (a) (b) を定義する</strong> 引数がブロックとして並ぶハットです。設定はフォームで編集します。</li>
+              <li><strong>a</strong> 名前の付いた引数1つの値です。</li>
+              <li><strong>関数 [NAME] を定義する …</strong> 名前・説明・引数のSchemaなどを直接入力するハットです。</li>
               <li><strong>関数の引数 [PATH]</strong> <code>items.0.name</code>のように引数を1つ読みます。</li>
               <li><strong>関数の引数の JSON</strong> すべての引数をJSON文字列で返します。</li>
               <li><strong>[VALUE] を返す</strong> 値を返して関数を終えます。</li>
@@ -380,16 +447,40 @@ functions.release();</code></pre>
           <article class="reference-card">
             <h3>呼び出し</h3>
             <ul>
-              <li><strong>関数 [NAME] を引数 [ARGS] で呼び出す</strong> 終了を待って結果を返します。</li>
+              <li><strong>関数 add を呼び出す a ( ) b ( )</strong> 引数ごとに欄がある呼び出しです。</li>
+              <li><strong>[FUNCTION] を引数 [ARGS] で呼び出す</strong> 呼べる関数をメニューから選びます。</li>
+              <li><strong>関数 [NAME] を引数 [ARGS] で呼び出す</strong> 名前を入力して呼び出します。</li>
+            </ul>
+          </article>
+          <article class="reference-card">
+            <h3>配列</h3>
+            <ul>
+              <li><strong>[LIST] の各項目を [FUNCTION] で変換する</strong>（map）</li>
+              <li><strong>[LIST] から [FUNCTION] が真になる項目を選ぶ</strong>（filter）</li>
+              <li><strong>[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]</strong>（reduce）</li>
+            </ul>
+          </article>
+          <article class="reference-card">
+            <h3>始めて、後で待つ</h3>
+            <ul>
               <li><strong>関数 [NAME] を引数 [ARGS] で開始する</strong> すぐにプロミス参照を返します。</li>
               <li><strong>[PROMISE] の結果を待つ</strong> 開始した呼び出しを1つ待ちます。</li>
               <li><strong>[PROMISES] のすべての結果を待つ</strong> プロミス参照のJSON配列をまとめて待ちます。</li>
+              <li><strong>[PROMISE] が終わった</strong> 待たずに、終わったかを確認します。</li>
+            </ul>
+          </article>
+          <article class="reference-card optional">
+            <h3>Schema</h3>
+            <ul>
+              <li>名前の付いたSchemaを、ハット1つとプロパティなどのブロック6つで組み立てます。</li>
+              <li><strong>許可する値 [VALUES]</strong> プロパティの値を、決まった選択肢に限ります。</li>
+              <li><strong>Schema [NAME] の JSON</strong> 組み立てたSchemaを読みます。</li>
+              <li><strong>Schema [NAME] が定義されている</strong> 有効なSchemaがあるかを確認します。</li>
             </ul>
           </article>
           <article class="reference-card optional">
             <h3>確認</h3>
             <ul>
-              <li><strong>[PROMISE] が終わった</strong> 待たずに、開始した呼び出しが終わったかを確認します。</li>
               <li><strong>関数 [NAME] が定義されている</strong> 有効なハットがあるかを確認します。</li>
               <li><strong>最後の関数のエラー</strong> 直近の失敗の理由を返します。</li>
             </ul>
@@ -434,7 +525,7 @@ functions.release();</code></pre>
           <details>
             <summary>関数を呼ぶループが遅い</summary>
             <p>
-              呼び出しごとに最低1フレームかかります。内側の処理をブロック定義に移すか、<strong>「関数を開始する」</strong>で呼び出しを始めて<strong>「すべての結果を待つ」</strong>でまとめて受け取ってください。
+              素のTurboWarpと、「画面を更新しながら」の関数では、呼び出しごとに最低1フレームかかります。内側の処理をブロック定義に移すか、<strong>「関数を開始する」</strong>で呼び出しを始めて<strong>「すべての結果を待つ」</strong>でまとめて受け取ってください。
             </p>
           </details>
           <details>
@@ -447,7 +538,9 @@ functions.release();</code></pre>
       </section>
     <section id="runnable-sample"><h2>Runnable sample / 実行できるサンプル</h2>
 <p><a href="https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&amp;project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fcall-greeting-function.sb3">Open in TurboWarp Plus Editor</a> · <a href="https://kubohiroya.github.io/turbowarp-named-functions/samples/call-greeting-function.sb3">Download call-greeting-function.sb3</a></p>
-<p>The named function returns Hello, TurboWarp!.</p><p>緑の旗を押します。</p></section>
+<p>The named function returns Hello, TurboWarp!.</p><p>緑の旗を押します。</p>
+<p><a href="https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=ja&amp;project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fmap-filter-reduce.sb3">filter・map・reduceのデモを開く</a> · <a href="https://kubohiroya.github.io/turbowarp-named-functions/samples/map-filter-reduce.sb3">map-filter-reduce.sb3をダウンロード</a></p>
+<p>緑の旗を押すと、<code>[4,5]</code>、<code>[8,10]</code>、<code>18</code>の順に結果が入ります。</p></section>
 </main>
 
     <footer class="site-footer">

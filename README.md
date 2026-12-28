@@ -19,6 +19,10 @@ A TurboWarp extension for defining named functions that take JSON arguments and 
 Click the green flag.
 The named function returns Hello, TurboWarp!.
 
+[**Open the filter, map, and reduce demo**](https://kubohiroya.github.io/turbowarp-plus-editor/editor.html?lang=en&project_url=https%3A%2F%2Fkubohiroya.github.io%2Fturbowarp-named-functions%2Fsamples%2Fmap-filter-reduce.sb3) · [Download the SB3](https://kubohiroya.github.io/turbowarp-named-functions/samples/map-filter-reduce.sb3)
+
+Click the green flag. Functions pick the numbers over 3, double them, and add them up: `[4,5]`, `[8,10]`, `18`.
+
 Editable sources and expected results: [`samples/README.md`](samples/README.md).
 Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:check` before committing.
 
@@ -27,6 +31,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 - Defines functions with a `define function` hat: a name, a scope (this sprite only, or all sprites), a description, and a JSON Schema for the arguments.
 - Calls a function by typing its name, or by choosing it from the functions the sprite can call.
 - Calls a function by name and waits for its result (`call function`), or starts it and awaits it later (`start function`, `await`, `await all`).
+- Applies a function to each item of a JSON array (`map`, `filter`, `reduce`).
 - Checks arguments against the schema before the function runs, without generating code.
 - Optionally checks returned values against the same JSON Schema subset.
 - On the TurboWarp Plus runtime, runs a call inside the calling block and lets functions call themselves. On stock TurboWarp, reports such recursion as an error instead of waiting forever.
