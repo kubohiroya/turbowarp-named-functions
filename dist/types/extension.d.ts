@@ -17,6 +17,11 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly scopeChecked;
     /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
     private readonly upgradeScopes;
+    /** The per-function call blocks the palette was last built with, to rebuild it only on a change. */
+    private paletteShapes;
+    private paletteTimer;
+    /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
+    private readonly schedulePaletteRefresh;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -51,6 +56,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      */
     callFunction(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     callFunctionFromMenu(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** One block per function, with an input for each argument. See `call-inputs.ts`. */
+    callFunctionWithInputs(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
     functionMenu(targetId?: string | null): Array<{
         text: string;
@@ -65,7 +72,15 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     /** Registers every data editor; the returned function removes them all. */
     private registerEditors;
     private callByName;
+    private settleCall;
     private guard;
+    /** The functions the edited sprite can call through a block with one input per argument. */
+    private callShapes;
+    /**
+     * The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
+     * Without that, a project whose functions are not callable from the edited sprite could not run.
+     */
+    private toCallBlocks;
     private toScratchBlock;
 }
 export {};

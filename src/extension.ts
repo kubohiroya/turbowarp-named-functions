@@ -1,3 +1,4 @@
+import {callBlockText, callShapeOf, collectArguments, readCallShape, type CallShape} from './call-inputs.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict} from './function-registry.js';
 import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
@@ -5,6 +6,7 @@ import {extensionConfig} from './config';
 import definitions from './block-definitions.json';
 import {
   createNamedFunctions,
+  type CallOutcome,
   parseJsonOrText,
   readArgumentPath,
   resolveSchemaReference,
@@ -30,6 +32,8 @@ interface BlockDefinition {
   blockType: BlockTypeName;
   text: string;
   arguments: Record<string, DefinitionArgument>;
+  /** The text and arguments are an example; the palette has one block for each function. */
+  dynamic?: boolean;
 }
 
 interface MenuDefinition {
@@ -43,6 +47,8 @@ const menuDefinitions = definitions.menus as Record<string, MenuDefinition>;
 
 export const DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 export const DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
+
+const PALETTE_REFRESH_DELAY_MS = 100;
 
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes = {
@@ -69,6 +75,18 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
   private readonly upgradeScopes = () => {
     upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
+  };
+  /** The per-function call blocks the palette was last built with, to rebuild it only on a change. */
+  private paletteShapes = '';
+  private paletteTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
+  private readonly schedulePaletteRefresh = () => {
+    if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
+    this.paletteTimer = setTimeout(() => {
+      this.paletteTimer = null;
+      if (JSON.stringify(this.callShapes()) === this.paletteShapes) return;
+      this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => undefined);
+    }, PALETTE_REFRESH_DELAY_MS);
   };
   private unregisterFixedInputEditors: () => void;
   /**
@@ -101,6 +119,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.upgradeScopes();
     this.runtime.on('PROJECT_LOADED', this.upgradeScopes);
     this.runtime.on('PROJECT_CHANGED', this.upgradeScopes);
+    this.runtime.on('PROJECT_LOADED', this.schedulePaletteRefresh);
+    this.runtime.on('PROJECT_CHANGED', this.schedulePaletteRefresh);
     this.runtime.on('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
     this.runtime.on('PROJECT_LOADED', this.restoreFixedInputEditors);
   }
@@ -108,6 +128,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   public dispose(): void {
     this.runtime.off?.('PROJECT_LOADED', this.upgradeScopes);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeScopes);
+    this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
+    this.runtime.off?.('PROJECT_CHANGED', this.schedulePaletteRefresh);
+    if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
     this.runtime.off?.('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
     this.runtime.off?.('PROJECT_LOADED', this.restoreFixedInputEditors);
     this.fixedInputEditorsReleased = false;
@@ -115,12 +138,16 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   public getInfo(): Record<string, unknown> {
+    const shapes = this.callShapes();
+    this.paletteShapes = JSON.stringify(shapes);
     return {
       id: extensionConfig.id,
       name: Scratch.translate(definitions.extensionName),
       docsURI: extensionConfig.docsURI,
       blockIconURI: extensionConfig.blockIconURI,
-      blocks: blockDefinitions.map((block) => this.toScratchBlock(block)),
+      blocks: blockDefinitions.flatMap((block) =>
+        block.dynamic ? this.toCallBlocks(block, shapes) : [this.toScratchBlock(block)]
+      ),
       menus: Object.fromEntries(
         Object.entries(menuDefinitions).map(([id, menu]) => [
           id,
@@ -222,6 +249,22 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return this.callByName(args.FUNCTION, args.ARGS, util);
   }
 
+  /** One block per function, with an input for each argument. See `call-inputs.ts`. */
+  public callFunctionWithInputs(
+    args: Args,
+    util?: Util
+  ): string | number | boolean | Promise<string | number | boolean> {
+    return this.settleCall(() => {
+      const shape = readCallShape(args, util);
+      if (!shape) throw new Error('This call block does not say which function it calls.');
+      return this.functions.callNow(
+        shape.name,
+        collectArguments(shape, args),
+        util?.thread ? {caller: util.thread} : {}
+      );
+    });
+  }
+
   /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
   public functionMenu(targetId?: string | null): Array<{text: string; value: string}> {
     const target = targetId ? this.runtime.getTargetById?.(targetId) : undefined;
@@ -320,6 +363,16 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     argsArg: unknown,
     util?: Util
   ): string | number | boolean | Promise<string | number | boolean> {
+    return this.settleCall(() =>
+      this.functions.callNow(
+        Scratch.Cast.toString(nameArg),
+        parseArguments(Scratch.Cast.toString(argsArg)),
+        util?.thread ? {caller: util.thread} : {}
+      )
+    );
+  }
+
+  private settleCall(call: () => CallOutcome): string | number | boolean | Promise<string | number | boolean> {
     const succeed = (result: unknown) => {
       this.lastErrorMessage = '';
       return toScratchValue(result);
@@ -329,11 +382,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       return '';
     };
     try {
-      const outcome = this.functions.callNow(
-        Scratch.Cast.toString(nameArg),
-        parseArguments(Scratch.Cast.toString(argsArg)),
-        util?.thread ? {caller: util.thread} : {}
-      );
+      const outcome = call();
       if (outcome.state === 'fulfilled') return succeed(outcome.value);
       if (outcome.state === 'rejected') return fail(outcome.error);
       return outcome.promise.then(succeed, fail);
@@ -351,6 +400,44 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       this.lastErrorMessage = messageOf(error);
       return fallback;
     }
+  }
+
+  /** The functions the edited sprite can call through a block with one input per argument. */
+  private callShapes(): CallShape[] {
+    try {
+      return this.functions
+        .visible(this.runtime.getEditingTarget?.() ?? undefined)
+        .flatMap((definition) => callShapeOf(definition) ?? []);
+    } catch {
+      // A broken definition must not break the block palette.
+      return [];
+    }
+  }
+
+  /**
+   * The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
+   * Without that, a project whose functions are not callable from the edited sprite could not run.
+   */
+  private toCallBlocks(block: BlockDefinition, shapes: readonly CallShape[]): Record<string, unknown>[] {
+    const toBlock = (shape: CallShape) => ({
+      opcode: block.opcode,
+      blockType: Scratch.BlockType[block.blockType],
+      isDynamic: true,
+      disableMonitor: true,
+      text: callBlockText(shape, Scratch.translate('call')),
+      arguments: Object.fromEntries(
+        shape.parameters.map(({input, type}) => [
+          input,
+          type === 'boolean'
+            ? {type: Scratch.ArgumentType.BOOLEAN}
+            : type === 'string'
+              ? {type: Scratch.ArgumentType.STRING, defaultValue: ''}
+              : {type: Scratch.ArgumentType.NUMBER, defaultValue: 0}
+        ])
+      ),
+      namedFunction: shape
+    });
+    return [{...toBlock({name: '', parameters: []}), hideFromPalette: true}, ...shapes.map(toBlock)];
   }
 
   private toScratchBlock(block: BlockDefinition): Record<string, unknown> {

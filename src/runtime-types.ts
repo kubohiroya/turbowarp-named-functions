@@ -19,6 +19,7 @@ export interface SerializedBlock {
   next?: string | null;
   inputs?: Record<string, SerializedInput>;
   fields?: Record<string, SerializedField>;
+  mutation?: unknown;
 }
 
 export interface RuntimeTarget {
@@ -35,6 +36,9 @@ export interface RuntimeThread {
   topBlock?: string;
   /** The sprite, clone, or stage the thread runs as. */
   target?: RuntimeTarget;
+  /** Where the running blocks are, when it is not the target: the palette has its own container. */
+  blockContainer?: {_blocks: Record<string, SerializedBlock>};
+  peekStack?(): string | null | undefined;
 }
 
 /**
@@ -53,6 +57,9 @@ export interface RuntimeLike {
   targets: RuntimeTarget[];
   getTargetById?(id: string): RuntimeTarget | undefined;
   threads: RuntimeThread[];
+  /** The sprite or stage shown in the editor. */
+  getEditingTarget?(): RuntimeTarget | null | undefined;
+  extensionManager?: {refreshBlocks?(extensionId: string): Promise<unknown>};
   startHats(opcode: string, matchFields?: Record<string, string>): RuntimeThread[] | undefined;
   getThreadExecutionPort?(): ThreadExecutionPort;
   on(event: string, listener: (...args: unknown[]) => void): void;
