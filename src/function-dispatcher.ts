@@ -10,6 +10,11 @@ import {validateAgainstSchema} from './schema-validator.js';
  * (for a promise or a timer) or when calls nest deeper than `MAX_SYNC_DEPTH`; the call then settles
  * later. Beyond that depth calls keep working, one frame at a time.
  *
+ * A call from a script that the interpreter runs also settles later. The interpreter keeps the inputs it
+ * has evaluated in one object per block, shared by every thread. A function that ran inside the call
+ * could reach the same block again, by recursion or through a shared custom block, and overwrite the
+ * inputs the caller still needs. While a script waits for a promise, the VM keeps them on its thread.
+ *
  * Without the port (stock TurboWarp), a call starts every `define function` hat; the hat predicate lets
  * only the script whose NAME matches the invocation being started continue, and binds that thread to
  * the invocation. Extension hats are not restarted while running, so calls to the same name are queued
@@ -110,7 +115,7 @@ export class FunctionDispatcher {
     runtime.on('PROJECT_STOP_ALL', this.onStopAll);
   }
 
-  /** True when calls run inside the calling block and may recurse. */
+  /** True when calls from compiled scripts run inside the calling block. Any function may then recurse. */
   public get runsSynchronously(): boolean {
     return this.port !== null;
   }
@@ -125,7 +130,8 @@ export class FunctionDispatcher {
 
   /**
    * Starts a named function and reports right away whether it already settled. With the port and a
-   * `script`, a function that does not wait settles before this returns.
+   * `script`, a function that does not wait settles before this returns, unless the interpreter runs
+   * the caller.
    */
   public invokeNow(request: InvokeRequest): CallOutcome {
     const {name, caller} = request;
@@ -211,7 +217,8 @@ export class FunctionDispatcher {
       invocation.thread = thread;
       this.byThread.set(thread, invocation);
       this.direct.add(invocation);
-      if (chain.length <= MAX_SYNC_DEPTH && port.runNow(thread) === 'done') {
+      const runsInsideCall = chain.length <= MAX_SYNC_DEPTH && request.caller?.isCompiled !== false;
+      if (runsInsideCall && port.runNow(thread) === 'done') {
         // The script ended without `return`.
         this.settleWithValue(invocation, null);
       }

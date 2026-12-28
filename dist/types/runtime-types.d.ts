@@ -38,6 +38,8 @@ export interface RuntimeThread {
         _blocks: Record<string, SerializedBlock>;
     };
     peekStack?(): string | null | undefined;
+    /** Whether the compiler runs the thread. The VM sets it on every thread; false means the interpreter. */
+    isCompiled?: boolean;
 }
 /**
  * Version 1 of the thread execution port of the TurboWarp Plus VM (`kubohiroya/scratch-vm`).

@@ -244,6 +244,26 @@ describe('FunctionDispatcher with the thread execution port', () => {
     expect(depths).toEqual([3, 2, 1, 0]);
   });
 
+  it('does not run a function inside a caller that the interpreter runs', async () => {
+    const {runtime, dispatcher, ran} = setupWithPort({
+      fHat: (thread) => {
+        dispatcher.returnFrom(thread, 1);
+        return 'done';
+      }
+    });
+    const caller = {...runtime.spawnThread('caller'), isCompiled: false};
+    const outcome = dispatcher.invokeNow({name: 'f', args: {}, caller, script: script('fHat')});
+    expect(outcome.state).toBe('pending');
+    expect(ran).toEqual([]);
+    // The sequencer runs the script it was given.
+    dispatcher.returnFrom(runtime.threads.at(-1), 1);
+    await expect((outcome as {promise: Promise<unknown>}).promise).resolves.toBe(1);
+
+    const compiled = {...caller, isCompiled: true};
+    expect(dispatcher.invokeNow({name: 'f', args: {}, caller: compiled, script: script('fHat')}))
+      .toEqual({state: 'fulfilled', value: 1});
+  });
+
   it('hands a waiting script to the sequencer and settles when it returns', async () => {
     let waiting: RuntimeThread | undefined;
     const {dispatcher, timers} = setupWithPort({
