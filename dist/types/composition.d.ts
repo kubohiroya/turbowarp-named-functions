@@ -9,8 +9,8 @@ import { type CallOutcome } from './function-dispatcher.js';
 import { type FunctionDefinition, type FunctionScan, type FunctionTool } from './function-registry.js';
 import { type SchemaBlockOpcodes, type SchemaScan } from './schema-builder.js';
 import type { RuntimeLike, RuntimeTarget, RuntimeThread } from './runtime-types.js';
-export type { FunctionDefinition, FunctionScan, FunctionScanOptions, FunctionScope, FunctionTool, ResolvedFunction } from './function-registry.js';
-export { FUNCTION_NAME_PATTERN, resolveFunction, sameSprite, scanFunctionDefinitions, toFunctionTools, upgradeLegacyScopes, visibleFunctions } from './function-registry.js';
+export type { FunctionDefinition, FunctionScan, FunctionScanOptions, FunctionRunMode, FunctionScope, FunctionTool, ResolvedFunction } from './function-registry.js';
+export { FUNCTION_NAME_PATTERN, resolveFunction, sameSprite, scanFunctionDefinitions, toFunctionTools, upgradeLegacyRunModes, upgradeLegacyScopes, visibleFunctions } from './function-registry.js';
 export type { SchemaBlockOpcodes, SchemaDefinition, SchemaReference, SchemaScan } from './schema-builder.js';
 export { MAX_SCHEMA_REFERENCE_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, parseSchemaReference, resolveSchemaReference, scanSchemaDefinitions } from './schema-builder.js';
 export type { RuntimeLike, RuntimeThread, BlockUtilityLike, ThreadExecutionPort } from './runtime-types.js';
@@ -42,6 +42,11 @@ export interface NamedFunctionsOptions {
      * RETURNS accept JSON text only, exactly as before.
      */
     schemaBlockOpcodes?: SchemaBlockOpcodes;
+    /**
+     * Compiles a function the VM left to the interpreter, because the compiler is off, so that it can run
+     * inside the calling block. Default true. Applies to functions that run `instant`.
+     */
+    compileFunctions?: boolean;
     timeoutMs?: number;
     /** Maximum concurrently running `start`ed calls; further starts wait for a slot. Default 8. */
     maxInFlight?: number;
@@ -65,10 +70,11 @@ export interface NamedFunctions {
     /**
      * Calls a function and reports at once whether it already settled. On the TurboWarp Plus VM, a
      * function that does not wait settles before this returns, so a block can report its result in
-     * the same step. A call whose caller runs in the interpreter, without the compiler, settles later.
+     * the same step. A function that runs `frames`, or that cannot be compiled and is called from the
+     * interpreter, settles later.
      */
     callNow(name: string, args: unknown, options?: CallOptions): CallOutcome;
-    /** True when functions may recurse and calls from compiled scripts run inside the calling block (TurboWarp Plus VM). */
+    /** True when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). */
     readonly runsSynchronously: boolean;
     /** Starts a function and returns a reference to await later. */
     start(name: string, args: unknown, options?: CallOptions): PromiseRef;

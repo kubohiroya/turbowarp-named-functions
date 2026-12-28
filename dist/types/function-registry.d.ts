@@ -13,6 +13,12 @@ export declare const MAX_DESCRIPTION_LENGTH = 1024;
  * `global`: callable from every sprite and the stage, and from outside the project (tools).
  */
 export type FunctionScope = 'sprite' | 'global';
+/**
+ * How the script runs where the VM can run it inside the calling block (TurboWarp Plus).
+ * `instant`: to completion inside that block. `frames`: as a script of its own, so the stage is redrawn
+ * along the way, and the caller waits.
+ */
+export type FunctionRunMode = 'instant' | 'frames';
 export interface FunctionDefinition {
     name: string;
     /** Hats saved before scopes existed have no SCOPE field and stay `global`. */
@@ -22,6 +28,8 @@ export interface FunctionDefinition {
     /** Omitted on older projects and when RETURNS is left blank. */
     returns?: Record<string, unknown>;
     exportAs: 'tool' | 'none';
+    /** Hats saved before run modes existed have no RUN field and are `instant`. */
+    runMode: FunctionRunMode;
     targetName: string;
     /** The sprite (never a clone) or the stage that defines the function. */
     target: RuntimeTarget;
@@ -50,6 +58,8 @@ export declare function scanFunctionDefinitions(targets: readonly RuntimeTarget[
  * pass the same `checked` set every time.
  */
 export declare function upgradeLegacyScopes(targets: readonly RuntimeTarget[], hatOpcode: string, checked: WeakSet<RuntimeTarget>): number;
+/** Writes `RUN = instant` into hats saved before RUN existed, as `upgradeLegacyScopes` does for SCOPE. */
+export declare function upgradeLegacyRunModes(targets: readonly RuntimeTarget[], hatOpcode: string, checked: WeakSet<RuntimeTarget>): number;
 /**
  * Whether naming the hat `blockId` of `target` as `name` with `scope` would clash with another
  * `define function` hat, under the same rules as `scanFunctionDefinitions`: a global name is unique

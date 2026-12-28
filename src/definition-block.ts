@@ -7,7 +7,7 @@
  * arguments of a custom block, gives the script its value blocks.
  */
 import {inputName, label, savedBlockInfo} from './call-inputs.js';
-import type {FunctionScope} from './function-registry.js';
+import type {FunctionRunMode, FunctionScope} from './function-registry.js';
 import type {BlockUtilityLike} from './runtime-types.js';
 
 /** The values of a definition, as text: the same ones the inputs of `define function` hold. */
@@ -20,6 +20,8 @@ export interface DefinitionValues {
   /** As `schema`; empty when the function does not declare what it returns. */
   returns: string;
   exportAs: 'tool' | 'none';
+  /** Left out by blocks and editors from before run modes: `instant`. */
+  runMode?: FunctionRunMode;
 }
 
 export interface ShownArgument {
@@ -54,7 +56,8 @@ export function readDefinitionValues(mutation: unknown): DefinitionValues | null
     description: text('description'),
     schema: text('schema'),
     returns: text('returns'),
-    exportAs: saved.exportAs === 'tool' ? 'tool' : 'none'
+    exportAs: saved.exportAs === 'tool' ? 'tool' : 'none',
+    runMode: saved.runMode === 'frames' ? 'frames' : 'instant'
   };
 }
 

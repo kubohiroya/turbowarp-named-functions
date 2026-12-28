@@ -70,9 +70,9 @@ say (call function [add] with [{"a":1,"b":2}])
 
 <!-- BEGIN GENERATED BLOCKS -->
 
-### `define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT]`
+### `define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]`
 
-名前を持つ関数を定義します。NAME、DESCRIPTION、SCHEMAには文字列を直接書く必要があります。SCOPEを`this sprite only`（新しく置いたハットの既定値）にすると、定義したスプライトまたは背景と、そのクローンのスクリプトからだけ呼べます。`all sprites`にすると、ほかのスプライトや背景、ツールからも呼べます。SCOPEができる前に保存したハットは`all sprites`として扱います。SCHEMAとRETURNSには、JSON Schema文字列、または`define schema`ハットの名前（Name@1.0.0の形でバージョン固定も可）を書けます。RETURNSは任意で、空欄なら戻り値を検証しません。
+名前を持つ関数を定義します。NAME、DESCRIPTION、SCHEMAには文字列を直接書く必要があります。SCOPEを`this sprite only`（新しく置いたハットの既定値）にすると、定義したスプライトまたは背景と、そのクローンのスクリプトからだけ呼べます。`all sprites`にすると、ほかのスプライトや背景、ツールからも呼べます。SCOPEができる前に保存したハットは`all sprites`として扱います。SCHEMAとRETURNSには、JSON Schema文字列、または`define schema`ハットの名前（Name@1.0.0の形でバージョン固定も可）を書けます。RETURNSは任意で、空欄なら戻り値を検証しません。RUNは、TurboWarp Plusのランタイムでのスクリプトの動かし方です。`all at once`は、呼び出したブロックの中で最後まで一気に実行します。コンパイラを使わない設定でもその関数はコンパイルするので、計算や再帰に向きます。`frame by frame`は独立したスクリプトとして動かすので、動きなどの途中の変化が画面に描かれ、呼び出し側は終わるまで待ちます。RUNができる前に保存したハットは`all at once`として扱います。
 
 | 項目 | 値 |
 |---|---|
@@ -84,10 +84,11 @@ say (call function [add] with [{"a":1,"b":2}])
 | `SCHEMA` | 文字列, 既定値: `{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"]}` |
 | `RETURNS` | 文字列, 既定値: `` |
 | `EXPORT` | 文字列, 既定値: `none`, 選択肢: `none`, `tool` |
+| `RUN` | 文字列, 既定値: `instant`, 選択肢: `instant` (all at once), `frames` (frame by frame) |
 
 ### `define my_function [ARG1] [ARG2]`
 
-関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。
+関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。
 
 | 項目 | 値 |
 |---|---|
@@ -333,7 +334,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 
 | 英語の表示 | 日本語の表示 |
 |---|---|
-| `define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT]` | `関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT]` |
+| `define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]` | `関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT] 実行 [RUN]` |
 | `define schema [NAME] version [VERSION]` | `Schema [NAME] 版 [VERSION] を定義する` |
 | `property [NAME] type [TYPE] [PRESENCE]` | `プロパティ [NAME] 型 [TYPE] [PRESENCE]` |
 | `property [NAME] schema [SCHEMA] [PRESENCE]` | `プロパティ [NAME] Schema [SCHEMA] [PRESENCE]` |
@@ -367,10 +368,11 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | 別のスプライトの関数を呼んだ | `Function f belongs to Cat; make it for all sprites to call it from here.`というエラーで失敗する |
 | 呼び出しの開始（TurboWarp Plusのランタイム） | 関数のスクリプトを直接起動し、呼び出したブロックの中で実行する |
 | 呼び出しの開始（素のTurboWarp） | すべての`define function`ハットが起動され、NAMEが一致したものだけが実行を続ける |
-| かかる時間（TurboWarp Plusのランタイム） | 待ちのない関数は、画面を再描画せずに実行する独自ブロックと同じく、呼び出しの中で終わる。待ちのある関数や、128段より深い入れ子の呼び出しは、後のフレームで結果が出る |
+| かかる時間（TurboWarp Plusのランタイム） | 待ちのない関数は、画面を再描画せずに実行する独自ブロックと同じく、呼び出しの中で終わる。待ちのある関数、画面を更新しながら実行する関数、128段より深い入れ子の呼び出しは、後のフレームで結果が出る |
 | かかる時間（素のTurboWarp） | 関数は独立したスクリプトとして動くため、1回の呼び出しに少なくとも1フレームかかる。細かいループには独自ブロックを使う |
+| 実行のしかた（TurboWarp Plusのランタイム） | 「一気に」（既定。この項目ができる前に保存したハットも同じ）は、呼び出したブロックの中で実行する。コンパイラを使わない設定でも、その関数だけはコンパイルする。「画面を更新しながら」は独立したスクリプトとして動かすので、動きなどの途中の変化が描かれる。呼び出し側は、1回の呼び出しごとに1フレーム以上待つ。素のTurboWarpでは、この設定は働かない |
 | 同じ関数を続けて呼んだ | TurboWarp Plusのランタイムでは、呼び出しごとに独立して実行する。素のTurboWarpでは、1つずつ順番に実行し、異なる関数は並行して実行する |
-| 関数が直接または別の関数を経由して自分自身を呼んだ | TurboWarp Plusのランタイムでは動く。コンパイラを使わないときは、一回の呼び出しに1フレーム以上かかるので、深い再帰や多数の呼び出しには時間がかかる。素のTurboWarpでは`Reentrant call: a -> b -> a`というエラーで失敗するので、再帰には独自ブロックを使う |
+| 関数が直接または別の関数を経由して自分自身を呼んだ | TurboWarp Plusのランタイムでは動く。コンパイルできない関数は、1回の呼び出しに1フレーム以上かかるので、深い再帰や多数の呼び出しには時間がかかる。素のTurboWarpでは`Reentrant call: a -> b -> a`というエラーで失敗するので、再帰には独自ブロックを使う |
 | 引数がスキーマに合わない | スクリプトを起動する前に失敗する。どの項目が合わないかは`last function error`でわかる |
 | スクリプトが`return`なしで終わった | 結果は空（`null`）になる |
 | 戻り値がreturns schemaに合わない | 呼び出しが失敗し、`last function error`に期待型とJSON pathが表示される。`return`なしの終了も`null`として検証される |
@@ -442,9 +444,11 @@ Composition APIをimportしても、単独のTurboWarp機能拡張は登録さ�
 
 英語版READMEの表に載っていない、Composition APIの公開名です。
 
+- `createNamedFunctions` のオプション `compileFunctions`（既定は `true`）。コンパイラを使わない設定でも、「一気に」実行する関数をコンパイルし、呼び出したブロックの中で動かします。単独の拡張では、ページのURLに `named_functions_nocompile` を付けると無効になります。不具合の原因がコンパイラか作品かを切り分けるためのものです。
 - `createNamedFunctions` のオプション `timeoutMs`（1回の呼び出しの時間切れ。既定は30000ミリ秒）、`maxInFlight`（同時に動く `start` の数。既定8）、`maxRetainedPromises`（`await` 用に残す完了済み結果の数。既定256）、`setTimer` / `clearTimer`（タイマー関数の差し替え。テスト用）。
 - `callNow(name, args, options)` は関数を呼び、すぐ `CallOutcome` を返します。`{state: 'fulfilled', value}`・`{state: 'rejected', error}`・`{state: 'pending', promise}` のいずれかです。TurboWarp Plus のVMでは、待たない関数は返った時点で完了しています。
-- `runsSynchronously` は、関数が再帰でき、コンパイルされたスクリプトからの呼び出しがそのブロックの中で動くとき（TurboWarp Plus のVM）に `true` です。コンパイラを使わないスクリプトからの呼び出しは、このときも後のフレームで結果が返ります。
+- `runsSynchronously` は、関数が再帰でき、呼び出しがそのブロックの中で動けるとき（TurboWarp Plus のVM）に `true` です。画面を更新しながら実行する関数と、コンパイルできない関数をコンパイルされていないスクリプトから呼んだときは、このときも後のフレームで結果が返ります。
+- ハットの `RUN` フィールドが `frames` なら画面を更新しながら、`instant` か、フィールドがなければ一気に実行します。`upgradeLegacyRunModes` は、フィールドのないハットに `instant` を書き込みます。
 - `visible(caller)` は、`caller` のスクリプトから呼べる関数を、そのスプライト自身のもの、全スプライト用の順に返します。
 - `validateSchemaDefinition(schema, label)` は不正なスキーマで例外を投げ、`validateAgainstSchema` は値を検査します。どちらも公開しています。
 - 補助として `FUNCTION_NAME_PATTERN`・`SCHEMA_NAME_PATTERN`・`SCHEMA_VERSION_PATTERN`・`parseSchemaReference`・`MAX_SCHEMA_REFERENCE_DEPTH`・`MAX_SYNC_DEPTH`・`resolveFunction`・`visibleFunctions`・`sameSprite`・`toFunctionTools`・`parseJsonOrText`（ブロックの文字列をJSONに、JSONでなければ文字列のまま）・`readArgumentPath`（`items.0.name` のようなドット区切りのパス）・`toScratchValue`（オブジェクトはJSON文字列に、`null` は空文字列に）も公開しています。
@@ -507,7 +511,7 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 
 ## 固定引数の編集フォーム（S3-4）
 
-共通エディターの起動時フラグ `blockEditorFixedInputs` とDialogsがONのGUIでは、`defineFunction` の全引数（`NAME`、`SCOPE`、`DESCRIPTION`、`SCHEMA`、`RETURNS`、`EXPORT`）を1つの固定フォームとして登録します。旧GUI・フラグOFFでは追加登録を行いません。Schemaの正本は `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties`、codecと登録は `src/fixed-input-editors.ts` です。既存raw値・未変更alias・未知enumは無操作保存で書き換えず、reporterを評価しません。明示変更だけを検査し、他の引数やブロック宣言、保存形式を変更しません。
+共通エディターの起動時フラグ `blockEditorFixedInputs` とDialogsがONのGUIでは、`defineFunction` の全引数（`NAME`、`SCOPE`、`DESCRIPTION`、`SCHEMA`、`RETURNS`、`EXPORT`、`RUN`）を1つの固定フォームとして登録します。旧GUI・フラグOFFでは追加登録を行いません。Schemaの正本は `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties`、codecと登録は `src/fixed-input-editors.ts` です。既存raw値・未変更alias・未知enumは無操作保存で書き換えず、reporterを評価しません。明示変更だけを検査し、他の引数やブロック宣言、保存形式を変更しません。
 
 HATの直付けEXPORT dropdownはnone/toolを保存値として使用します。`NAME` は、選んだ範囲（`SCOPE`）にあるほかの `define function` の名前と重ならないかを検査します。フォームの検査は、関数の実行・HAT開始・tool公開を行いません。
 

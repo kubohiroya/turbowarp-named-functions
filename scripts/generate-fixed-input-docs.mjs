@@ -5,7 +5,7 @@ import {readFile, writeFile, mkdir} from 'node:fs/promises';
 // Owner documentation source; regenerating the README cannot erase this block help.
 const opcode = "defineFunction";
 const pages = ["site/index.html"];
-const help = "In the fixed-input editor, NAME is typed, SCOPE is chosen from all sprites or this sprite only, and EXPORT from none or tool. Pressing Save checks NAME against the other define function hats in the chosen scope and refuses a name already in use, including when only SCOPE changed. The editor changes only these stored values; it does not run the function or the hat, and it leaves DESCRIPTION, SCHEMA, and RETURNS unchanged.";
+const help = "In the fixed-input editor, NAME is typed, SCOPE is chosen from all sprites or this sprite only, EXPORT from none or tool, and RUN from all at once or frame by frame. Pressing Save checks NAME against the other define function hats in the chosen scope and refuses a name already in use, including when only SCOPE changed. The editor changes only these stored values; it does not run the function or the hat, and it leaves DESCRIPTION, SCHEMA, and RETURNS unchanged.";
 const root = new URL('../', import.meta.url);
 const check = process.argv.includes('--check');
 const start = '<!-- BEGIN FIXED INPUT HELP -->';

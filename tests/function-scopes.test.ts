@@ -4,6 +4,7 @@ import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.
 import {
   resolveFunction,
   scanFunctionDefinitions,
+  upgradeLegacyRunModes,
   upgradeLegacyScopes,
   visibleFunctions
 } from '../src/function-registry.js';
@@ -89,6 +90,27 @@ describe('upgrading hats saved before SCOPE', () => {
   it('skips clones, which share their sprite blocks', () => {
     const target = targetWithFunctions(OPCODE, [{name: 'old'}]);
     expect(upgradeLegacyScopes([cloneOf(target)], OPCODE, new WeakSet())).toBe(0);
+  });
+});
+
+describe('run modes in definitions', () => {
+  it('reads the mode, runs hats saved without one all at once, and rejects unknown ones', () => {
+    const target = targetWithFunctions(OPCODE, [global('old'), global('slow'), global('bad')]);
+    target.blocks._blocks.hat1!.fields!.RUN = {value: 'frames'};
+    target.blocks._blocks.hat2!.fields!.RUN = {value: 'sideways'};
+    const scan = scanFunctionDefinitions([target], OPCODE);
+    expect(scan.functions.map(({name, runMode}) => [name, runMode])).toEqual([['old', 'instant'], ['slow', 'frames']]);
+    expect(scan.errors).toEqual(['Sprite1 (block hat2): unknown run mode "sideways"']);
+  });
+
+  it('writes RUN = instant into hats saved without it, once per sprite', () => {
+    const target = targetWithFunctions(OPCODE, [global('old'), global('slow')]);
+    target.blocks._blocks.hat1!.fields!.RUN = {value: 'frames'};
+    const checked = new WeakSet<RuntimeTarget>();
+    expect(upgradeLegacyRunModes([target], OPCODE, checked)).toBe(1);
+    expect(target.blocks._blocks.hat0?.fields?.RUN).toEqual({name: 'RUN', value: 'instant'});
+    expect(target.blocks._blocks.hat1?.fields?.RUN).toEqual({value: 'frames'});
+    expect(upgradeLegacyRunModes([target], OPCODE, checked)).toBe(0);
   });
 });
 

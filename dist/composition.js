@@ -133,6 +133,7 @@ var FunctionDispatcher = class {
 		this.running = /* @__PURE__ */ new Map();
 		this.direct = /* @__PURE__ */ new Set();
 		this.byThread = /* @__PURE__ */ new Map();
+		this.interpretedCallers = 0;
 		this.starting = null;
 		this.step = 0;
 		this.onAfterExecute = () => this.afterStep();
@@ -145,7 +146,7 @@ var FunctionDispatcher = class {
 		runtime.on("AFTER_EXECUTE", this.onAfterExecute);
 		runtime.on("PROJECT_STOP_ALL", this.onStopAll);
 	}
-	/** True when calls from compiled scripts run inside the calling block. Any function may then recurse. */
+	/** True when calls can run inside the calling block. Any function may then recurse. */
 	get runsSynchronously() {
 		return this.port !== null;
 	}
@@ -163,8 +164,8 @@ var FunctionDispatcher = class {
 	}
 	/**
 	* Starts a named function and reports right away whether it already settled. With the port and a
-	* `script`, a function that does not wait settles before this returns, unless the interpreter runs
-	* the caller.
+	* `script`, a function that does not wait settles before this returns, unless it runs `frames` or
+	* neither it nor its caller is compiled.
 	*/
 	invokeNow(request) {
 		const { name, caller } = request;
@@ -237,7 +238,7 @@ var FunctionDispatcher = class {
 			invocation.thread = thread;
 			this.byThread.set(thread, invocation);
 			this.direct.add(invocation);
-			if (chain.length <= 128 && request.caller?.isCompiled !== false && port.runNow(thread) === "done") this.settleWithValue(invocation, null);
+			if (request.runMode !== "frames" && chain.length <= 128 && this.runInsideCall(port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
 		} catch (error) {
 			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
 		}
@@ -247,6 +248,18 @@ var FunctionDispatcher = class {
 			state: "pending",
 			promise: invocation.promise
 		};
+	}
+	/** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
+	runInsideCall(port, thread, caller) {
+		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) thread.tryCompile?.();
+		const interpretedCaller = caller?.isCompiled === false;
+		if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
+		if (interpretedCaller) this.interpretedCallers += 1;
+		try {
+			return port.runNow(thread);
+		} finally {
+			if (interpretedCaller) this.interpretedCallers -= 1;
+		}
 	}
 	createInvocation(request, chain) {
 		let resolve = () => void 0;
@@ -408,7 +421,8 @@ function readDefinitionValues(mutation) {
 		description: text("description"),
 		schema: text("schema"),
 		returns: text("returns"),
-		exportAs: saved.exportAs === "tool" ? "tool" : "none"
+		exportAs: saved.exportAs === "tool" ? "tool" : "none",
+		runMode: saved.runMode === "frames" ? "frames" : "instant"
 	};
 }
 function asRecord(value) {
@@ -485,17 +499,24 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 * pass the same `checked` set every time.
 */
 function upgradeLegacyScopes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "SCOPE", "global");
+}
+/** Writes `RUN = instant` into hats saved before RUN existed, as `upgradeLegacyScopes` does for SCOPE. */
+function upgradeLegacyRunModes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "RUN", "instant");
+}
+function fillMissingField(targets, hatOpcode, checked, name, value) {
 	let upgraded = 0;
 	for (const target of targets) {
 		if (target.isOriginal === false || checked.has(target)) continue;
 		checked.add(target);
 		for (const block of Object.values(target.blocks._blocks)) {
-			if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.SCOPE) continue;
+			if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.[name]) continue;
 			block.fields = {
 				...block.fields,
-				SCOPE: {
-					name: "SCOPE",
-					value: "global"
+				[name]: {
+					name,
+					value
 				}
 			};
 			upgraded += 1;
@@ -559,6 +580,7 @@ function readDefinition(block, blocks, targetName, target, options) {
 		parameters,
 		...returns ? { returns } : {},
 		exportAs,
+		runMode: stored?.runMode ?? readRunMode(block),
 		targetName,
 		target,
 		blockId: block.id
@@ -576,6 +598,13 @@ function readHat(block, blocks) {
 		name: readHatText(block, blocks, "NAME", "name"),
 		scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
 	};
+}
+/** RUN is a menu field, absent from hats saved before it existed. */
+function readRunMode(block) {
+	const value = block.fields?.RUN?.value;
+	if (value === void 0 || value === null || value === "instant") return "instant";
+	if (value === "frames") return "frames";
+	throw new Error(`unknown run mode "${String(value)}"`);
 }
 /** SCOPE is a menu field. Hats saved before it existed have none and keep their global meaning. */
 function readScope(block) {
@@ -932,6 +961,7 @@ var NamedFunctionsImpl = class {
 		const dispatcherOptions = {
 			hatOpcodes: this.hatOpcodes,
 			knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
+			...options.compileFunctions === void 0 ? {} : { compileFunctions: options.compileFunctions },
 			...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs },
 			...options.setTimer ? { setTimer: options.setTimer } : {},
 			...options.clearTimer ? { clearTimer: options.clearTimer } : {}
@@ -988,7 +1018,8 @@ var NamedFunctionsImpl = class {
 			script: {
 				target: runAs,
 				blockId: definition.blockId
-			}
+			},
+			runMode: definition.runMode
 		});
 	}
 	start(name, args, options = {}) {
@@ -1072,4 +1103,4 @@ function messageOf(error) {
 	return error instanceof Error ? error.message : String(error);
 }
 //#endregion
-export { FUNCTION_NAME_PATTERN, MAX_SCHEMA_REFERENCE_DEPTH, MAX_SYNC_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, createNamedFunctions, parseJsonOrText, parseSchemaReference, readArgumentPath, resolveFunction, resolveSchemaReference, sameSprite, scanFunctionDefinitions, scanSchemaDefinitions, toFunctionTools, toScratchValue, upgradeLegacyScopes, validateAgainstSchema, validateSchemaDefinition, visibleFunctions };
+export { FUNCTION_NAME_PATTERN, MAX_SCHEMA_REFERENCE_DEPTH, MAX_SYNC_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, createNamedFunctions, parseJsonOrText, parseSchemaReference, readArgumentPath, resolveFunction, resolveSchemaReference, sameSprite, scanFunctionDefinitions, scanSchemaDefinitions, toFunctionTools, toScratchValue, upgradeLegacyRunModes, upgradeLegacyScopes, validateAgainstSchema, validateSchemaDefinition, visibleFunctions };

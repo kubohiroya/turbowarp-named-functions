@@ -82,9 +82,9 @@ generated section manually.
 
 <!-- BEGIN GENERATED BLOCKS -->
 
-### `define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT]`
+### `define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]`
 
-Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE `this sprite only` (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; `all sprites` makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a `define schema` hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation.
+Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE `this sprite only` (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; `all sprites` makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a `define schema` hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation. RUN decides how the script runs on the TurboWarp Plus runtime: `all at once` finishes inside the calling block, compiled even when the compiler is off, and suits calculation and recursion; `frame by frame` runs it as its own script, so motion and other changes on the stage are drawn along the way, and the caller waits. Hats saved before RUN existed run all at once.
 
 | Property | Value |
 |---|---|
@@ -96,10 +96,11 @@ Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SC
 | `SCHEMA` | String, default: `{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"]}` |
 | `RETURNS` | String, default: `` |
 | `EXPORT` | String, default: `none`, choices: `none`, `tool` |
+| `RUN` | String, default: `instant`, choices: `instant` (all at once), `frames` (frame by frame) |
 
 ### `define my_function [ARG1] [ARG2]`
 
-Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.
+Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.
 
 | Property | Value |
 |---|---|
@@ -349,10 +350,11 @@ Reports the most recent function error, or an empty string.
 | A sprite calls another sprite's function | The call fails with `Function f belongs to Cat; make it for all sprites to call it from here.` |
 | A call starts (TurboWarp Plus runtime) | The function's script starts directly and runs inside the calling block. |
 | A call starts (stock TurboWarp) | Every `define function` hat is started; only the one whose NAME matches continues. |
-| Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits, or a call nested deeper than 128 levels, settles on a later frame. |
+| Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits or runs frame by frame, or a call nested deeper than 128 levels, settles on a later frame. |
 | Timing (stock TurboWarp) | Each call takes at least one frame, because the function runs as its own script. Use custom blocks for tight loops. |
+| Run mode (TurboWarp Plus runtime) | `all at once` (the default, also for hats saved before run modes existed) runs the function inside the calling block. If the compiler is off, the function is compiled for this. `frame by frame` runs it as its own script: motion and other changes are drawn along the way, and the caller waits at least one frame for each call. On stock TurboWarp the setting has no effect. |
 | Several calls to the same function | On the TurboWarp Plus runtime, each call runs on its own. On stock TurboWarp, they run one at a time in order; different functions run concurrently. |
-| A function calls itself, directly or through other functions | Works on the TurboWarp Plus runtime. Without the compiler, each call takes at least one frame, so deep recursion or many calls take longer. On stock TurboWarp, the call fails with `Reentrant call: a -> b -> a`; use a custom block for recursion there. |
+| A function calls itself, directly or through other functions | Works on the TurboWarp Plus runtime. A function that cannot be compiled takes at least one frame for each call, so deep recursion or many calls take longer. On stock TurboWarp, the call fails with `Reentrant call: a -> b -> a`; use a custom block for recursion there. |
 | Arguments do not match the schema | The call fails before the script starts; `last function error` explains which field. |
 | A return value does not match RETURNS | The call fails; `last function error` reports the expected type and JSON path. Ending without `return` is checked as `null`. |
 | The script ends without `return` | The result is empty (`null`). |
@@ -477,9 +479,11 @@ functions.release();
 
 Beyond the table, the composition object and options expose:
 
+- `createNamedFunctions` option `compileFunctions` (default `true`): with the compiler off, compile a function that runs all at once so that it can run inside the calling block. The standalone extension turns it off when the page URL has the `named_functions_nocompile` parameter, for telling a compiler problem apart from a problem in the project.
 - `createNamedFunctions` options `timeoutMs` (per-call timeout, default 30000), `maxInFlight` (concurrent `start`ed calls, default 8), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
 - `callNow(name, args, options)` calls a function and returns a `CallOutcome` at once: `{state: 'fulfilled', value}`, `{state: 'rejected', error}` or `{state: 'pending', promise}`. On the TurboWarp Plus VM a function that does not wait is already settled when it returns.
-- `runsSynchronously` is `true` when functions may recurse and calls from compiled scripts run inside the calling block (TurboWarp Plus VM). A call from a script that runs without the compiler still settles on a later frame.
+- `runsSynchronously` is `true` when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). A function that runs frame by frame, or that cannot be compiled and is called from an interpreted script, still settles on a later frame.
+- A hat with a `RUN` field of `frames` runs frame by frame; without the field, or with `instant`, all at once. `upgradeLegacyRunModes` writes `instant` into hats saved without it.
 - `visible(caller)` lists the functions a script of `caller` can call, its sprite's own functions first, then the all-sprites ones.
 - `validateSchemaDefinition(schema, label)` throws when a schema is malformed; `validateAgainstSchema` checks a value. Both are exported.
 - Smaller helpers are exported too: `FUNCTION_NAME_PATTERN`, `SCHEMA_NAME_PATTERN`, `SCHEMA_VERSION_PATTERN`, `parseSchemaReference`, `MAX_SCHEMA_REFERENCE_DEPTH`, `MAX_SYNC_DEPTH`, `resolveFunction`, `visibleFunctions`, `sameSprite`, `toFunctionTools`, `parseJsonOrText` (block text to JSON, else the string), `readArgumentPath` (dotted path such as `items.0.name`) and `toScratchValue` (objects become JSON text, `null` becomes an empty string).
@@ -556,7 +560,7 @@ This needs a GUI that includes `@kubohiroya/turbowarp-extension-data-editor` 0.1
 The palette's `define my_function a b` is a definition hat with its arguments in it as blocks. Dragging an argument out of the hat makes a copy to use as a value inside the definition, and the hat keeps its own. The palette has the argument blocks too. `define function` and `function argument` work as before.
 
 - The arguments are the `properties` of the args schema, in order. A Boolean argument is a hexagonal block; every other type is a round one, including optional arguments, arrays, and objects. An argument that was left out is an empty string, and an array or object is its JSON text. For a value inside one, use `function argument [PATH]`.
-- The name, scope, description, schemas, and export are edited in the form that the block's icon opens, with the same fields and checks as `define function`. Saving makes the hat again; the script under it, its comment, and its place stay. The form needs `@kubohiroya/turbowarp-extension-data-editor` 0.13.0 or later, which can edit blocks that keep their values in their mutation.
+- The name, scope, description, schemas, export, and run mode are edited in the form that the block's icon opens, with the same fields and checks as `define function`. Saving makes the hat again; the script under it, its comment, and its place stay. The form needs `@kubohiroya/turbowarp-extension-data-editor` 0.13.0 or later, which can edit blocks that keep their values in their mutation.
 - Removing or renaming an argument does not remove the argument blocks already placed in the script. One that the function no longer has is an empty string.
 - The palette shows the arguments of the functions the edited sprite defines as blocks with their names, such as `a` and `b`. That includes functions defined with `define function`, so its script can be `return ((a) + (b))`. Arguments with the same name and shape share one block. It is the same block as the one from the hat, and a name such as `a.b` is one name, not a path.
 - An argument block outside a definition is an empty string.
@@ -576,7 +580,7 @@ The palette shows a `call` block for each function the edited sprite can call, w
 
 ## Fixed-input editing form
 
-When the shared editor's `blockEditorFixedInputs` startup flag and Dialogs are both ON in the GUI, every input of `defineFunction` (`NAME`, `SCOPE`, `DESCRIPTION`, `SCHEMA`, `RETURNS`, and `EXPORT`) is registered as one fixed-input form. An older GUI, or a GUI with the flag OFF, registers nothing extra. The canonical Schema is `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties`; the codec and registration live in `src/fixed-input-editors.ts`. Existing raw values, unchanged aliases, and unknown enum values are not rewritten by a save without edits, and reporters are not evaluated. Only explicit changes are validated, and other arguments, block declarations, and the saved format are left unchanged.
+When the shared editor's `blockEditorFixedInputs` startup flag and Dialogs are both ON in the GUI, every input of `defineFunction` (`NAME`, `SCOPE`, `DESCRIPTION`, `SCHEMA`, `RETURNS`, `EXPORT`, and `RUN`) is registered as one fixed-input form. An older GUI, or a GUI with the flag OFF, registers nothing extra. The canonical Schema is `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties`; the codec and registration live in `src/fixed-input-editors.ts`. Existing raw values, unchanged aliases, and unknown enum values are not rewritten by a save without edits, and reporters are not evaluated. Only explicit changes are validated, and other arguments, block declarations, and the saved format are left unchanged.
 
 The hat's inline EXPORT dropdown stores `none` or `tool`. `NAME` is checked against the other `define function` hats in the chosen `SCOPE`. The form's validation never runs functions, starts hats, or publishes tools.
 

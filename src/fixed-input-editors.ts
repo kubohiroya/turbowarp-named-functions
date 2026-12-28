@@ -7,6 +7,7 @@ import {FIXED_INPUT_CONTRACT_REVISION, fixedInputSchemaBundle} from './fixed-inp
 
 const exportChoices: readonly string[] = ['none', 'tool'];
 const scopeChoices: readonly string[] = ['global', 'sprite'];
+const runChoices: readonly string[] = ['instant', 'frames'];
 
 /** The `define schema` hats a SCHEMA or RETURNS input can name. */
 export interface SchemaNames {
@@ -24,7 +25,7 @@ const literalString = (value: unknown): string => {
   return value;
 };
 
-const choiceBinding = (argument: 'SCOPE' | 'EXPORT', choices: readonly string[],
+const choiceBinding = (argument: 'SCOPE' | 'EXPORT' | 'RUN', choices: readonly string[],
   labels: Readonly<Record<string, string>>): FixedInputBinding => ({
   argument, schemaBundle: fixedInputSchemaBundle(argument),
   control: {kind: 'enum', label: argument, choices: choices.map((value) => ({value, label: labels[value] ?? value}))},
@@ -147,7 +148,8 @@ export function createFixedInputEditorDefinitions(
       descriptionBinding(),
       schemaBinding('SCHEMA', schemas),
       schemaBinding('RETURNS', schemas),
-      exportBinding()
+      exportBinding(),
+      choiceBinding('RUN', runChoices, {instant: 'all at once', frames: 'frame by frame'})
     ],
     dependencies: [{selector: 'SCOPE', dependents: ['NAME']}],
     branchPolicies: [{
@@ -165,13 +167,13 @@ export function createFixedInputEditorDefinitions(
       read: (blockInfo) => {
         const values = readDefinitionValues({blockInfo});
         return values && {NAME: values.name, SCOPE: values.scope, DESCRIPTION: values.description,
-          SCHEMA: values.schema, RETURNS: values.returns, EXPORT: values.exportAs};
+          SCHEMA: values.schema, RETURNS: values.returns, EXPORT: values.exportAs, RUN: values.runMode ?? 'instant'};
       },
       write: (_blockInfo, values) => {
         const {info, arguments: parameters} = definitionBlock({
           name: String(values.NAME), scope: values.SCOPE === 'sprite' ? 'sprite' : 'global',
           description: String(values.DESCRIPTION), schema: String(values.SCHEMA), returns: String(values.RETURNS),
-          exportAs: values.EXPORT === 'tool' ? 'tool' : 'none'
+          exportAs: values.EXPORT === 'tool' ? 'tool' : 'none', runMode: values.RUN === 'frames' ? 'frames' : 'instant'
         });
         const opcode = `${extensionConfig.id}_namedArgument`;
         return {

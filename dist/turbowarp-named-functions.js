@@ -168,7 +168,8 @@ function readDefinitionValues(mutation) {
 		description: text("description"),
 		schema: text("schema"),
 		returns: text("returns"),
-		exportAs: saved.exportAs === "tool" ? "tool" : "none"
+		exportAs: saved.exportAs === "tool" ? "tool" : "none",
+		runMode: saved.runMode === "frames" ? "frames" : "instant"
 	};
 }
 /** The function the running hat defines. */
@@ -439,17 +440,24 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 * pass the same `checked` set every time.
 */
 function upgradeLegacyScopes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "SCOPE", "global");
+}
+/** Writes `RUN = instant` into hats saved before RUN existed, as `upgradeLegacyScopes` does for SCOPE. */
+function upgradeLegacyRunModes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "RUN", "instant");
+}
+function fillMissingField(targets, hatOpcode, checked, name, value) {
 	let upgraded = 0;
 	for (const target of targets) {
 		if (target.isOriginal === false || checked.has(target)) continue;
 		checked.add(target);
 		for (const block of Object.values(target.blocks._blocks)) {
-			if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.SCOPE) continue;
+			if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.[name]) continue;
 			block.fields = {
 				...block.fields,
-				SCOPE: {
-					name: "SCOPE",
-					value: "global"
+				[name]: {
+					name,
+					value
 				}
 			};
 			upgraded += 1;
@@ -540,6 +548,7 @@ function readDefinition(block, blocks, targetName, target, options) {
 		parameters,
 		...returns ? { returns } : {},
 		exportAs,
+		runMode: stored?.runMode ?? readRunMode(block),
 		targetName,
 		target,
 		blockId: block.id
@@ -557,6 +566,13 @@ function readHat(block, blocks) {
 		name: readHatText(block, blocks, "NAME", "name"),
 		scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
 	};
+}
+/** RUN is a menu field, absent from hats saved before it existed. */
+function readRunMode(block) {
+	const value = block.fields?.RUN?.value;
+	if (value === void 0 || value === null || value === "instant") return "instant";
+	if (value === "frames") return "frames";
+	throw new Error(`unknown run mode "${String(value)}"`);
 }
 /** SCOPE is a menu field. Hats saved before it existed have none and keep their global meaning. */
 function readScope(block) {
@@ -608,6 +624,10 @@ var block_editor_fixed_inputs_schema_default = {
 				"type": "string",
 				"enum": ["none", "tool"]
 			},
+			"RUN": {
+				"type": "string",
+				"enum": ["instant", "frames"]
+			},
 			"DESCRIPTION": {
 				"type": "string",
 				"maxLength": 1024
@@ -624,7 +644,7 @@ var block_editor_fixed_inputs_schema_default = {
 };
 //#endregion
 //#region src/fixed-input-schema.ts
-var FIXED_INPUT_CONTRACT_REVISION = "fixed-inputs-v3";
+var FIXED_INPUT_CONTRACT_REVISION = "fixed-inputs-v4";
 /** The on-disk owner Schema is canonical; each bundle is its single-field projection. */
 function fixedInputSchemaBundle(argument) {
 	const source = {
@@ -671,6 +691,7 @@ function fixedInputSchemaBundle(argument) {
 //#region src/fixed-input-editors.ts
 var exportChoices = ["none", "tool"];
 var scopeChoices = ["global", "sprite"];
+var runChoices = ["instant", "frames"];
 var literalString = (value) => {
 	if (typeof value !== "string") throw new TypeError("Expected literal text.");
 	return value;
@@ -833,7 +854,11 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock) 
 			descriptionBinding(),
 			schemaBinding("SCHEMA", schemas),
 			schemaBinding("RETURNS", schemas),
-			exportBinding()
+			exportBinding(),
+			choiceBinding("RUN", runChoices, {
+				instant: "all at once",
+				frames: "frame by frame"
+			})
 		],
 		dependencies: [{
 			selector: "SCOPE",
@@ -868,7 +893,8 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock) 
 					DESCRIPTION: values.description,
 					SCHEMA: values.schema,
 					RETURNS: values.returns,
-					EXPORT: values.exportAs
+					EXPORT: values.exportAs,
+					RUN: values.runMode ?? "instant"
 				};
 			},
 			write: (_blockInfo, values) => {
@@ -878,7 +904,8 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock) 
 					description: String(values.DESCRIPTION),
 					schema: String(values.SCHEMA),
 					returns: String(values.RETURNS),
-					exportAs: values.EXPORT === "tool" ? "tool" : "none"
+					exportAs: values.EXPORT === "tool" ? "tool" : "none",
+					runMode: values.RUN === "frames" ? "frames" : "instant"
 				});
 				const opcode = `${extensionConfig.id}_namedArgument`;
 				return {
@@ -929,7 +956,7 @@ function registerFixedInputEditors(scratch, definitions, runtimeOverride) {
 * share that function, and would erase each other's labels.
 */
 var japaneseLabels = {
-	defineFunction: "関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT]",
+	defineFunction: "関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT] 実行 [RUN]",
 	defineSchema: "Schema [NAME] 版 [VERSION] を定義する",
 	schemaProperty: "プロパティ [NAME] 型 [TYPE] [PRESENCE]",
 	schemaPropertySchema: "プロパティ [NAME] Schema [SCHEMA] [PRESENCE]",
@@ -955,6 +982,8 @@ var japaneseLabels = {
 var japaneseMenuTexts = {
 	"all sprites": "すべてのスプライト",
 	"this sprite only": "このスプライトのみ",
+	"all at once": "一気に",
+	"frame by frame": "画面を更新しながら",
 	"(no functions)": "（関数がありません）"
 };
 /** Whether the editor shows Japanese. Read on every call, because the language can change. */
@@ -1144,9 +1173,9 @@ var block_definitions_default = {
 		{
 			"opcode": "defineFunction",
 			"blockType": "HAT",
-			"text": "define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT]",
-			"description": "Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE `this sprite only` (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; `all sprites` makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a `define schema` hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation.",
-			"descriptionJa": "名前を持つ関数を定義します。NAME、DESCRIPTION、SCHEMAには文字列を直接書く必要があります。SCOPEを`this sprite only`（新しく置いたハットの既定値）にすると、定義したスプライトまたは背景と、そのクローンのスクリプトからだけ呼べます。`all sprites`にすると、ほかのスプライトや背景、ツールからも呼べます。SCOPEができる前に保存したハットは`all sprites`として扱います。SCHEMAとRETURNSには、JSON Schema文字列、または`define schema`ハットの名前（Name@1.0.0の形でバージョン固定も可）を書けます。RETURNSは任意で、空欄なら戻り値を検証しません。",
+			"text": "define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]",
+			"description": "Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE `this sprite only` (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; `all sprites` makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a `define schema` hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation. RUN decides how the script runs on the TurboWarp Plus runtime: `all at once` finishes inside the calling block, compiled even when the compiler is off, and suits calculation and recursion; `frame by frame` runs it as its own script, so motion and other changes on the stage are drawn along the way, and the caller waits. Hats saved before RUN existed run all at once.",
+			"descriptionJa": "名前を持つ関数を定義します。NAME、DESCRIPTION、SCHEMAには文字列を直接書く必要があります。SCOPEを`this sprite only`（新しく置いたハットの既定値）にすると、定義したスプライトまたは背景と、そのクローンのスクリプトからだけ呼べます。`all sprites`にすると、ほかのスプライトや背景、ツールからも呼べます。SCOPEができる前に保存したハットは`all sprites`として扱います。SCHEMAとRETURNSには、JSON Schema文字列、または`define schema`ハットの名前（Name@1.0.0の形でバージョン固定も可）を書けます。RETURNSは任意で、空欄なら戻り値を検証しません。RUNは、TurboWarp Plusのランタイムでのスクリプトの動かし方です。`all at once`は、呼び出したブロックの中で最後まで一気に実行します。コンパイラを使わない設定でもその関数はコンパイルするので、計算や再帰に向きます。`frame by frame`は独立したスクリプトとして動かすので、動きなどの途中の変化が画面に描かれ、呼び出し側は終わるまで待ちます。RUNができる前に保存したハットは`all at once`として扱います。",
 			"arguments": {
 				"NAME": {
 					"type": "STRING",
@@ -1173,6 +1202,11 @@ var block_definitions_default = {
 					"type": "STRING",
 					"defaultValue": "none",
 					"menu": "exportModes"
+				},
+				"RUN": {
+					"type": "STRING",
+					"defaultValue": "instant",
+					"menu": "runModes"
 				}
 			}
 		},
@@ -1181,8 +1215,8 @@ var block_definitions_default = {
 			"blockType": "HAT",
 			"dynamic": true,
 			"text": "define my_function [ARG1] [ARG2]",
-			"description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
-			"descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
+			"description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
+			"descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
 			"arguments": {
 				"ARG1": {
 					"type": "STRING",
@@ -1518,6 +1552,16 @@ var block_definitions_default = {
 				"value": "sprite"
 			}]
 		},
+		"runModes": {
+			"acceptReporters": false,
+			"items": [{
+				"text": "all at once",
+				"value": "instant"
+			}, {
+				"text": "frame by frame",
+				"value": "frames"
+			}]
+		},
 		"functionNames": {
 			"acceptReporters": false,
 			"items": "functionMenu"
@@ -1573,6 +1617,7 @@ var FunctionDispatcher = class {
 		this.running = /* @__PURE__ */ new Map();
 		this.direct = /* @__PURE__ */ new Set();
 		this.byThread = /* @__PURE__ */ new Map();
+		this.interpretedCallers = 0;
 		this.starting = null;
 		this.step = 0;
 		this.onAfterExecute = () => this.afterStep();
@@ -1585,7 +1630,7 @@ var FunctionDispatcher = class {
 		runtime.on("AFTER_EXECUTE", this.onAfterExecute);
 		runtime.on("PROJECT_STOP_ALL", this.onStopAll);
 	}
-	/** True when calls from compiled scripts run inside the calling block. Any function may then recurse. */
+	/** True when calls can run inside the calling block. Any function may then recurse. */
 	get runsSynchronously() {
 		return this.port !== null;
 	}
@@ -1603,8 +1648,8 @@ var FunctionDispatcher = class {
 	}
 	/**
 	* Starts a named function and reports right away whether it already settled. With the port and a
-	* `script`, a function that does not wait settles before this returns, unless the interpreter runs
-	* the caller.
+	* `script`, a function that does not wait settles before this returns, unless it runs `frames` or
+	* neither it nor its caller is compiled.
 	*/
 	invokeNow(request) {
 		const { name, caller } = request;
@@ -1677,7 +1722,7 @@ var FunctionDispatcher = class {
 			invocation.thread = thread;
 			this.byThread.set(thread, invocation);
 			this.direct.add(invocation);
-			if (chain.length <= 128 && request.caller?.isCompiled !== false && port.runNow(thread) === "done") this.settleWithValue(invocation, null);
+			if (request.runMode !== "frames" && chain.length <= 128 && this.runInsideCall(port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
 		} catch (error) {
 			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
 		}
@@ -1687,6 +1732,18 @@ var FunctionDispatcher = class {
 			state: "pending",
 			promise: invocation.promise
 		};
+	}
+	/** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
+	runInsideCall(port, thread, caller) {
+		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) thread.tryCompile?.();
+		const interpretedCaller = caller?.isCompiled === false;
+		if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
+		if (interpretedCaller) this.interpretedCallers += 1;
+		try {
+			return port.runNow(thread);
+		} finally {
+			if (interpretedCaller) this.interpretedCallers -= 1;
+		}
 	}
 	createInvocation(request, chain) {
 		let resolve = () => void 0;
@@ -2116,6 +2173,7 @@ var NamedFunctionsImpl = class {
 		const dispatcherOptions = {
 			hatOpcodes: this.hatOpcodes,
 			knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
+			...options.compileFunctions === void 0 ? {} : { compileFunctions: options.compileFunctions },
 			...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs },
 			...options.setTimer ? { setTimer: options.setTimer } : {},
 			...options.clearTimer ? { clearTimer: options.clearTimer } : {}
@@ -2172,7 +2230,8 @@ var NamedFunctionsImpl = class {
 			script: {
 				target: runAs,
 				blockId: definition.blockId
-			}
+			},
+			runMode: definition.runMode
 		});
 	}
 	start(name, args, options = {}) {
@@ -2285,7 +2344,8 @@ var NEW_DEFINITION = {
 		additionalProperties: false
 	}),
 	returns: "",
-	exportAs: "none"
+	exportAs: "none",
+	runMode: "instant"
 };
 var PALETTE_REFRESH_DELAY_MS = 100;
 /** Opcodes of the blocks that make up a `define schema` stack. */
@@ -2303,8 +2363,10 @@ var NamedFunctionsExtension = class {
 	constructor(deps) {
 		this.lastErrorMessage = "";
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
-		this.upgradeScopes = () => {
+		this.runModeChecked = /* @__PURE__ */ new WeakSet();
+		this.upgradeHats = () => {
 			upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
+			upgradeLegacyRunModes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.runModeChecked);
 		};
 		this.paletteShapes = "";
 		this.paletteTimer = null;
@@ -2350,9 +2412,9 @@ var NamedFunctionsExtension = class {
 			argumentOpcode: NAMED_ARGUMENT_OPCODE,
 			definitionBlock: (values) => this.definitionBlock(values)
 		});
-		this.upgradeScopes();
-		this.runtime.on("PROJECT_LOADED", this.upgradeScopes);
-		this.runtime.on("PROJECT_CHANGED", this.upgradeScopes);
+		this.upgradeHats();
+		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
+		this.runtime.on("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.on("PROJECT_LOADED", this.schedulePaletteRefresh);
 		this.runtime.on("PROJECT_CHANGED", this.schedulePaletteRefresh);
 		this.runtime.on("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
@@ -2361,8 +2423,8 @@ var NamedFunctionsExtension = class {
 	dispose() {
 		this.withdrawCallBlocks();
 		this.withdrawDefinitionBlocks();
-		this.runtime.off?.("PROJECT_LOADED", this.upgradeScopes);
-		this.runtime.off?.("PROJECT_CHANGED", this.upgradeScopes);
+		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
+		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
 		this.runtime.off?.("PROJECT_CHANGED", this.schedulePaletteRefresh);
 		if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
@@ -2751,7 +2813,11 @@ function messageOf(error) {
 if (extensionConfig.unsandboxed && !Scratch.extensions.unsandboxed) throw new Error(`${extensionConfig.name} must run unsandboxed.`);
 var runtime = Scratch.vm?.runtime;
 if (!runtime) throw new Error(`${extensionConfig.name} requires access to the TurboWarp VM runtime.`);
-Scratch.extensions.register(new NamedFunctionsExtension({ runtime }));
+var compileFunctions = !new URLSearchParams(globalThis.location?.search ?? "").has("named_functions_nocompile");
+Scratch.extensions.register(new NamedFunctionsExtension({
+	runtime,
+	compileFunctions
+}));
 //#endregion
 
 })(Scratch);

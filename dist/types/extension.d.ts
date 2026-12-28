@@ -23,8 +23,9 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly functions;
     private readonly runtime;
     private readonly scopeChecked;
+    private readonly runModeChecked;
     /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
-    private readonly upgradeScopes;
+    private readonly upgradeHats;
     /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
     private paletteShapes;
     private paletteTimer;

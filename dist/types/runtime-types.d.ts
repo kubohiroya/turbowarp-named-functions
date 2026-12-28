@@ -40,6 +40,10 @@ export interface RuntimeThread {
     peekStack?(): string | null | undefined;
     /** Whether the compiler runs the thread. The VM sets it on every thread; false means the interpreter. */
     isCompiled?: boolean;
+    /** Whether the VM already tried to compile the thread, successfully or not. */
+    triedToCompile?: boolean;
+    /** Compiles the thread, whatever the project's compiler setting, or leaves it to the interpreter. */
+    tryCompile?(): void;
 }
 /**
  * Version 1 of the thread execution port of the TurboWarp Plus VM (`kubohiroya/scratch-vm`).

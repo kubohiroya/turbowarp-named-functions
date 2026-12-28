@@ -46,12 +46,14 @@ function fixture(raw = opening, reporter = false, name = 'sample', scope = 'spri
     targetId: 'sprite', blockId: 'owner-block', opcode: options.opcodes[0]!, revision: '1',
     arguments: {[argument]: reporter ? {kind: 'reporter'} : {kind: 'literal', value: raw},
       NAME: {kind: 'literal', value: name}, SCOPE: {kind: 'literal', value: scope},
+      RUN: {kind: 'literal', value: 'instant'},
       UNBOUND: {kind: 'literal', value: '  untouched source  '},
       ...Object.fromEntries(Object.entries(retainedArguments).map(([name, value]) => [name, {kind: 'literal' as const, value}]))},
     fixedContext: {contractId: options.contractId, contractRevision: options.contractRevision,
       generation: 'generation-1', dependencies: [{selector: 'SCOPE', dependents: ['NAME']}], readOnlyArguments: [], inputs: {
         NAME: {role: 'editable', source: 'shadow', identity: 'name-1', field: {blockId: 'name-shadow', name: 'TEXT', type: 'text'}},
         SCOPE: {role: 'editable', source: 'field', identity: 'scope-1', field: {blockId: 'owner-block', name: 'SCOPE', type: 'field_dropdown'}},
+        RUN: {role: 'editable', source: 'field', identity: 'run-1', field: {blockId: 'owner-block', name: 'RUN', type: 'field_dropdown'}},
         ...Object.fromEntries(Object.keys(retainedArguments).map((name) => [name,
           {role: 'editable', source: 'shadow', identity: `${name}-1`, field: {blockId: `${name}-shadow`, name: 'TEXT', type: 'text'}}])),
         [argument]: reporter ? {role: 'editable', source: 'reporter', identity: 'reporter-1'}
@@ -73,13 +75,13 @@ function fixture(raw = opening, reporter = false, name = 'sample', scope = 'spri
 
 describe('fixed input owner contract', () => {
   it('compiles the on-disk canonical field and registers exactly the planned argument', () => {
-    for (const input of ['NAME', 'SCOPE', 'EXPORT', 'DESCRIPTION', 'SCHEMA', 'RETURNS'] as const) {
+    for (const input of ['NAME', 'SCOPE', 'EXPORT', 'RUN', 'DESCRIPTION', 'SCHEMA', 'RETURNS'] as const) {
       const bundle = fixedInputSchemaBundle(input);
       expect(compileSchemaBundle(bundle).kind).toBe('compiled');
       expect(bundle.root.artifact.role).toBe('canonical-schema');
       expect(bundle.provenance.canonicalSources[0]!.symbol).toContain(`/properties/${input}`);
     }
-    expect([...definition().editableArguments].sort()).toEqual(['DESCRIPTION', 'EXPORT', 'NAME', 'RETURNS', 'SCHEMA', 'SCOPE']);
+    expect([...definition().editableArguments].sort()).toEqual(['DESCRIPTION', 'EXPORT', 'NAME', 'RETURNS', 'RUN', 'SCHEMA', 'SCOPE']);
     expect(definition().readOnlyArguments).toEqual([]);
     expect(definition().opcodes).toEqual(options.opcodes);
   });
@@ -89,7 +91,7 @@ describe('fixed input owner contract', () => {
     expect(stored!.editableArguments).toEqual(plain!.editableArguments);
     expect(plain!.store).toBeUndefined();
     const {read, write} = stored!.store!;
-    const values = {NAME: 'add', SCOPE: 'sprite', DESCRIPTION: 'd', SCHEMA: '{}', RETURNS: 'Point', EXPORT: 'none'};
+    const values = {NAME: 'add', SCOPE: 'sprite', DESCRIPTION: 'd', SCHEMA: '{}', RETURNS: 'Point', EXPORT: 'none', RUN: 'frames'};
     const made = write({}, values);
     expect(read(made.blockInfo)).toEqual(values);
     expect(made.shadows).toEqual([{input: 'ARG1', opcode: 'kubohiroyanamedfunctions_namedArgument', blockInfo: {argumentName: 'a'}}]);
@@ -99,6 +101,13 @@ describe('fixed input owner contract', () => {
     // An argument that is gone leaves its blocks as they are.
     expect(made.follow!(argumentOpcode, {argumentName: 'gone'})).toBeNull();
     expect(made.follow!('kubohiroyanamedfunctions_callFunctionWithInputs', {argumentName: 'a'})).toBeNull();
+  });
+  it('saves how the function runs, and nothing else', async () => {
+    const f = fixture();
+    f.edit('frames', undefined, 'RUN');
+    expect(await f.session.save()).toEqual({status: 'saved', changed: true});
+    expect(f.commits).toEqual([[{argument: 'RUN', value: 'frames'}]]);
+    f.remove();
   });
   it('keeps no-op raw and unrelated arguments without a patch', async () => {
     const f = fixture();
@@ -289,7 +298,7 @@ it('keeps the docsURI landing-page block anchor linked to generated fixed-form h
   expect(html).toContain('href="#block-defineFunction"');
   const article = html.match(/<article id="block-defineFunction"[^>]*>[\s\S]*?<\/article>/)![0];
   expect(article).toContain('id="fixed-input-defineFunction"');expect(article).toContain('FixedInputs');
-  for (const input of ['NAME', 'SCOPE', 'EXPORT']) expect(article).toContain(input);
+  for (const input of ['NAME', 'SCOPE', 'EXPORT', 'RUN']) expect(article).toContain(input);
   expect(readFileSync(new URL('../site/schemas/block-editor-fixed-inputs.schema.json', import.meta.url), 'utf8'))
     .toBe(readFileSync(new URL('../schemas/block-editor-fixed-inputs.schema.json', import.meta.url), 'utf8'));
 });

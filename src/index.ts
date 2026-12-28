@@ -11,4 +11,7 @@ if (!runtime) {
   throw new Error(`${extensionConfig.name} requires access to the TurboWarp VM runtime.`);
 }
 
-Scratch.extensions.register(new NamedFunctionsExtension({runtime}));
+// For telling a compiler problem apart from a problem in the project.
+const compileFunctions = !new URLSearchParams(globalThis.location?.search ?? '').has('named_functions_nocompile');
+
+Scratch.extensions.register(new NamedFunctionsExtension({runtime, compileFunctions}));

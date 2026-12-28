@@ -20,6 +20,13 @@ export const MAX_DESCRIPTION_LENGTH = 1024;
  */
 export type FunctionScope = 'sprite' | 'global';
 
+/**
+ * How the script runs where the VM can run it inside the calling block (TurboWarp Plus).
+ * `instant`: to completion inside that block. `frames`: as a script of its own, so the stage is redrawn
+ * along the way, and the caller waits.
+ */
+export type FunctionRunMode = 'instant' | 'frames';
+
 export interface FunctionDefinition {
   name: string;
   /** Hats saved before scopes existed have no SCOPE field and stay `global`. */
@@ -29,6 +36,8 @@ export interface FunctionDefinition {
   /** Omitted on older projects and when RETURNS is left blank. */
   returns?: Record<string, unknown>;
   exportAs: 'tool' | 'none';
+  /** Hats saved before run modes existed have no RUN field and are `instant`. */
+  runMode: FunctionRunMode;
   targetName: string;
   /** The sprite (never a clone) or the stage that defines the function. */
   target: RuntimeTarget;
@@ -122,13 +131,32 @@ export function upgradeLegacyScopes(
   hatOpcode: string,
   checked: WeakSet<RuntimeTarget>
 ): number {
+  return fillMissingField(targets, hatOpcode, checked, 'SCOPE', 'global');
+}
+
+/** Writes `RUN = instant` into hats saved before RUN existed, as `upgradeLegacyScopes` does for SCOPE. */
+export function upgradeLegacyRunModes(
+  targets: readonly RuntimeTarget[],
+  hatOpcode: string,
+  checked: WeakSet<RuntimeTarget>
+): number {
+  return fillMissingField(targets, hatOpcode, checked, 'RUN', 'instant');
+}
+
+function fillMissingField(
+  targets: readonly RuntimeTarget[],
+  hatOpcode: string,
+  checked: WeakSet<RuntimeTarget>,
+  name: string,
+  value: string
+): number {
   let upgraded = 0;
   for (const target of targets) {
     if (target.isOriginal === false || checked.has(target)) continue;
     checked.add(target);
     for (const block of Object.values(target.blocks._blocks)) {
-      if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.SCOPE) continue;
-      block.fields = {...block.fields, SCOPE: {name: 'SCOPE', value: 'global'}};
+      if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.[name]) continue;
+      block.fields = {...block.fields, [name]: {name, value}};
       upgraded += 1;
     }
   }
@@ -257,6 +285,7 @@ function readDefinition(
     parameters,
     ...(returns ? {returns} : {}),
     exportAs,
+    runMode: stored?.runMode ?? readRunMode(block),
     targetName,
     target,
     blockId: block.id
@@ -283,6 +312,14 @@ function readHat(block: SerializedBlock, blocks: Record<string, SerializedBlock>
     name: readHatText(block, blocks, 'NAME', 'name'),
     scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
   };
+}
+
+/** RUN is a menu field, absent from hats saved before it existed. */
+function readRunMode(block: SerializedBlock): FunctionRunMode {
+  const value = block.fields?.RUN?.value;
+  if (value === undefined || value === null || value === 'instant') return 'instant';
+  if (value === 'frames') return 'frames';
+  throw new Error(`unknown run mode "${String(value)}"`);
 }
 
 /** SCOPE is a menu field. Hats saved before it existed have none and keep their global meaning. */

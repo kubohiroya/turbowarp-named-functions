@@ -23,6 +23,13 @@
             "tool"
           ]
         },
+        "RUN": {
+          "type": "string",
+          "enum": [
+            "instant",
+            "frames"
+          ]
+        },
         "DESCRIPTION": {
           "type": "string",
           "maxLength": 1024
