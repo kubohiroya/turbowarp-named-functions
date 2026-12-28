@@ -55,7 +55,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.10.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.11.0
 ```
 
 Standalone bundle:
@@ -99,7 +99,7 @@ Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SC
 
 ### `define my_function [ARG1] [ARG2]`
 
-Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; use `function argument` there.
+Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.
 
 | Property | Value |
 |---|---|
@@ -218,7 +218,7 @@ Inside a function, reports the argument at a dotted path such as a or items.0.na
 
 ### `a`
 
-The value of one argument, by its name. These blocks come from the hat that shows its arguments, not from the palette. Outside a running function, or when the definition no longer has the argument, it is empty.
+The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.
 
 | Property | Value |
 |---|---|
@@ -553,14 +553,15 @@ This needs a GUI that includes `@kubohiroya/turbowarp-extension-data-editor` 0.1
 
 ## A definition that shows its arguments as blocks
 
-The palette's `define my_function a b` is a definition hat with its arguments in it as blocks. Dragging an argument out of the hat makes a copy to use as a value inside the definition, and the hat keeps its own. `define function` and `function argument` work as before.
+The palette's `define my_function a b` is a definition hat with its arguments in it as blocks. Dragging an argument out of the hat makes a copy to use as a value inside the definition, and the hat keeps its own. The palette has the argument blocks too. `define function` and `function argument` work as before.
 
 - The arguments are the `properties` of the args schema, in order. A Boolean argument is a hexagonal block; every other type is a round one, including optional arguments, arrays, and objects. An argument that was left out is an empty string, and an array or object is its JSON text. For a value inside one, use `function argument [PATH]`.
 - The name, scope, description, schemas, and export are edited in the form that the block's icon opens, with the same fields and checks as `define function`. Saving makes the hat again; the script under it, its comment, and its place stay. The form needs `@kubohiroya/turbowarp-extension-data-editor` 0.13.0 or later, which can edit blocks that keep their values in their mutation.
 - Removing or renaming an argument does not remove the argument blocks already placed in the script. One that the function no longer has is an empty string.
+- The palette shows the arguments of the functions the edited sprite defines as blocks with their names, such as `a` and `b`. That includes functions defined with `define function`, so its script can be `return ((a) + (b))`. Arguments with the same name and shape share one block. It is the same block as the one from the hat, and a name such as `a.b` is one name, not a path.
 - An argument block outside a definition is an empty string.
 - The values are saved in the block (`mutation.blockInfo.namedDefinition`, and `argumentName` in an argument block). Callers see no difference from `define function`.
-- On stock TurboWarp a saved script runs the same, but dragging an argument moves the whole hat instead of copying the argument, and the form does not open. To build a function there, use `define function` and `function argument`.
+- On stock TurboWarp a saved script runs the same, but dragging an argument moves the whole hat instead of copying the argument, and the form does not open. To build a function there, use `define function` and take the argument blocks from the palette.
 - An editor reads `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/definition-blocks/v1')]` for the saved `hatOpcode` and `argumentOpcode`, and `definitionBlock(values)`, which makes the block for a set of values.
 
 ## Call blocks with one input per argument

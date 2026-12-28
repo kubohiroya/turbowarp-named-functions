@@ -65,7 +65,7 @@ describe('the hat that shows its arguments', () => {
     expect(port()).toBeUndefined();
   });
 
-  it('is in the palette with its argument blocks inside, and declared hidden for the VM', () => {
+  it('is in the palette with its argument blocks inside, and declared hidden for the VM when no sprite is edited', () => {
     const {extension} = setup();
     const blocks = extension.getInfo().blocks as Json[];
     const [xml] = blocks.filter((block) => block.blockType === 'xml').map((block) => String(block.xml));

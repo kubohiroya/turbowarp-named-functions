@@ -25,7 +25,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly scopeChecked;
     /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
     private readonly upgradeScopes;
-    /** The per-function call blocks the palette was last built with, to rebuild it only on a change. */
+    /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
     private paletteShapes;
     private paletteTimer;
     /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
@@ -98,7 +98,15 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private toCallBlock;
     /** The hat for these values, with its argument blocks. A schema that cannot be read shows no arguments. */
     private definitionBlock;
-    /** Both opcodes are declared hidden, for the VM; the palette has one hat, with its argument blocks in it. */
+    /** The `mutation.blockInfo` of an argument block: the same in a hat, in the palette, and in a script. */
+    private argumentInfo;
+    /** The arguments of the functions the edited sprite defines, each name and shape once: only its scripts can use them. */
+    private editedArguments;
+    private paletteKey;
+    /**
+     * Both opcodes are declared hidden, for the VM. The palette has one hat, with its argument blocks in it,
+     * and one argument block for each argument of the edited sprite's functions.
+     */
     private toDefinitionBlocks;
     private toScratchBlock;
 }

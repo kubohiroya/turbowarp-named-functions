@@ -1181,8 +1181,8 @@ var block_definitions_default = {
 			"blockType": "HAT",
 			"dynamic": true,
 			"text": "define my_function [ARG1] [ARG2]",
-			"description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; use `function argument` there.",
-			"descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では`function argument`を使ってください。",
+			"description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
+			"descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
 			"arguments": {
 				"ARG1": {
 					"type": "STRING",
@@ -1357,8 +1357,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"dynamic": true,
 			"text": "a",
-			"description": "The value of one argument, by its name. These blocks come from the hat that shows its arguments, not from the palette. Outside a running function, or when the definition no longer has the argument, it is empty.",
-			"descriptionJa": "名前の付いた引数1つの値です。パレットにはなく、引数を並べたハットから取り出します。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
+			"description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
+			"descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。TurboWarp Plus Editorでは、引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
 			"arguments": {}
 		},
 		{
@@ -2312,7 +2312,7 @@ var NamedFunctionsExtension = class {
 			if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
 			this.paletteTimer = setTimeout(() => {
 				this.paletteTimer = null;
-				if (JSON.stringify(this.callShapes()) === this.paletteShapes) return;
+				if (this.paletteKey() === this.paletteShapes) return;
 				this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => void 0);
 			}, PALETTE_REFRESH_DELAY_MS);
 		};
@@ -2373,13 +2373,14 @@ var NamedFunctionsExtension = class {
 	}
 	getInfo() {
 		const shapes = this.callShapes();
-		this.paletteShapes = JSON.stringify(shapes);
+		const editedArguments = this.editedArguments();
+		this.paletteShapes = this.paletteKey(shapes, editedArguments);
 		return {
 			id: extensionConfig.id,
 			name: Scratch.translate(block_definitions_default.extensionName),
 			docsURI: extensionConfig.docsURI,
 			blockIconURI: extensionConfig.blockIconURI,
-			blocks: blockDefinitions.flatMap((block) => !block.dynamic ? [this.toScratchBlock(block)] : block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block)),
+			blocks: blockDefinitions.flatMap((block) => !block.dynamic ? [this.toScratchBlock(block)] : block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments)),
 			menus: Object.fromEntries(Object.entries(menuDefinitions).map(([id, menu]) => [id, {
 				acceptReporters: menu.acceptReporters,
 				items: typeof menu.items === "string" ? menu.items : menu.items.map((item) => typeof item === "string" ? item : {
@@ -2643,25 +2644,56 @@ var NamedFunctionsExtension = class {
 			arguments: parameters.map(({ input, name, boolean }) => ({
 				input,
 				name,
-				info: {
-					opcode: "namedArgument",
-					blockType: boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
-					isDynamic: true,
-					disableMonitor: true,
-					text: label(name),
-					arguments: {},
-					argumentName: name
-				}
+				info: this.argumentInfo({
+					name,
+					boolean
+				})
 			}))
 		};
 	}
-	/** Both opcodes are declared hidden, for the VM; the palette has one hat, with its argument blocks in it. */
-	toDefinitionBlocks(block) {
+	/** The `mutation.blockInfo` of an argument block: the same in a hat, in the palette, and in a script. */
+	argumentInfo({ name, boolean }) {
+		return {
+			opcode: "namedArgument",
+			blockType: boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
+			isDynamic: true,
+			disableMonitor: true,
+			text: label(name),
+			arguments: {},
+			argumentName: name
+		};
+	}
+	/** The arguments of the functions the edited sprite defines, each name and shape once: only its scripts can use them. */
+	editedArguments() {
+		const target = this.runtime.getEditingTarget?.() ?? void 0;
+		if (!target) return [];
+		try {
+			const shown = /* @__PURE__ */ new Map();
+			for (const definition of this.functions.visible(target)) {
+				if (!sameSprite(definition.target, target)) continue;
+				for (const { name, boolean } of definitionArguments(definition.parameters)) if (name.trim() !== "") shown.set(JSON.stringify([name, boolean]), {
+					name,
+					boolean
+				});
+			}
+			return [...shown.values()];
+		} catch {
+			return [];
+		}
+	}
+	paletteKey(calls = this.callShapes(), named = this.editedArguments()) {
+		return JSON.stringify([calls, named]);
+	}
+	/**
+	* Both opcodes are declared hidden, for the VM. The palette has one hat, with its argument blocks in it,
+	* and one argument block for each argument of the edited sprite's functions.
+	*/
+	toDefinitionBlocks(block, editedArguments) {
 		const { info, arguments: parameters } = this.definitionBlock(NEW_DEFINITION);
 		if (block.opcode === "namedArgument") return [{
 			...parameters[0].info,
 			hideFromPalette: true
-		}];
+		}, ...editedArguments.map((argument) => this.argumentInfo(argument))];
 		return [{
 			...info,
 			hideFromPalette: true
