@@ -6,6 +6,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createFixedInputEditor, EditorRegistry} from '@kubohiroya/turbowarp-extension-data-editor';
 import type {BlockEditorHost, FixedBlockSnapshot, FixedInputDraft, JsonObject, JsonValue, LiteralArgumentChange} from '@kubohiroya/turbowarp-extension-data-editor';
 import {compileSchemaBundle} from '@kubohiroya/turbowarp-extension-data-editor/schema';
+import {ArgumentRenames} from '../src/definition-block.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from '../src/fixed-input-editors.js';
 import {fixedInputSchemaBundle} from '../src/fixed-input-schema.js';
 import type {FunctionScope} from '../src/function-registry.js';
@@ -101,6 +102,37 @@ describe('fixed input owner contract', () => {
     // An argument that is gone leaves its blocks as they are.
     expect(made.follow!(argumentOpcode, {argumentName: 'gone'})).toBeNull();
     expect(made.follow!('kubohiroyanamedfunctions_callFunctionWithInputs', {argumentName: 'a'})).toBeNull();
+  });
+  it('gives the blocks in the script the new name of their argument', () => {
+    const block = ({schema}: {schema: string}) => ({info: {namedDefinition: {name: 'add', schema}},
+      arguments: Object.keys(JSON.parse(schema).properties).map((name, index) => ({input: `ARG${index + 1}`, name, info: {argumentName: name}}))});
+    const {write} = createFixedInputEditorDefinitions(() => false, {list: () => [], resolve: () => ({})}, block as never)[1]!.store!;
+    const schema = (...names: string[]) => JSON.stringify({type: 'object', properties: Object.fromEntries(names.map((name) => [name, {type: 'number'}]))});
+    const names = (before: string[], after: string[], renames?: [string, string][]) => {
+      const {follow} = (write as (...args: unknown[]) => ReturnType<typeof write>)({namedDefinition: {name: 'add', schema: schema(...before)}},
+        {NAME: 'add', SCOPE: 'global', DESCRIPTION: '', SCHEMA: schema(...after), RETURNS: '', EXPORT: 'none', RUN: 'instant'},
+        renames && {SCHEMA: renames});
+      return before.map((argumentName) => follow!('kubohiroyanamedfunctions_namedArgument', {argumentName})?.argumentName ?? null);
+    };
+    // As the table reports it.
+    expect(names(['a', 'b'], ['b', 'a'], [['a', 'b'], ['b', 'a']])).toEqual(['b', 'a']);
+    expect(names(['a', 'b'], ['x', 'a'], [['a', 'x']])).toEqual(['x', null]);
+    expect(names(['a', 'b'], ['a', 'c'], [])).toEqual(['a', null]);
+    // Without a report, only what can be told from the places.
+    expect(names(['a', 'b'], ['x', 'b'])).toEqual(['x', 'b']);
+    expect(names(['a', 'b'], ['b', 'a'])).toEqual(['a', 'b']);
+    expect(names(['a', 'b'], ['b', 'c'])).toEqual([null, 'b']);
+    expect(names(['a', 'b'], ['x'])).toEqual([null, null]);
+  });
+  it('remembers renames for the calls, and tells the rest from the places', () => {
+    const renames = new ArgumentRenames();
+    expect(renames.find('add', ['a', 'b'], ['x', 'b'])).toEqual([['a', 'x']]);
+    expect(renames.find('add', ['a', 'b'], ['b', 'a'])).toEqual([]);
+    renames.note('add', ['a', 'b'], ['x', 'b', 'c'], [['a', 'x']]);
+    expect(renames.find('add', ['b', 'a'], ['b', 'x', 'c'])).toEqual([['a', 'x']]);
+    expect(renames.find('other', ['a', 'b'], ['x', 'b', 'c'])).toEqual([]);
+    renames.note('add', ['a'], ['b'], []);
+    expect(renames.find('add', ['a'], ['b'])).toEqual([]);
   });
   it('saves how the function runs, and nothing else', async () => {
     const f = fixture();

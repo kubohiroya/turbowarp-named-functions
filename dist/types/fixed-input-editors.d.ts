@@ -1,6 +1,6 @@
 import type { FixedInputEditorOptions } from '@kubohiroya/turbowarp-extension-data-editor';
 import { type FunctionScope } from './function-registry.js';
-import { type DefinitionValues } from './definition-block.js';
+import { ArgumentRenames, type DefinitionValues } from './definition-block.js';
 import type { DefinitionBlock } from './definition-block-port.js';
 /** The `define schema` hats a SCHEMA or RETURNS input can name. */
 export interface SchemaNames {
@@ -20,7 +20,7 @@ export type NameConflictCheck = (where: {
  * edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
  * its mutation, and `definitionBlock` makes that block from them.
  */
-export declare function createFixedInputEditorDefinitions(conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock, japanese?: boolean, inProject?: (opcode: string) => string): readonly FixedInputEditorOptions[];
+export declare function createFixedInputEditorDefinitions(conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock, japanese?: boolean, inProject?: (opcode: string) => string, argumentRenames?: ArgumentRenames): readonly FixedInputEditorOptions[];
 interface RuntimeLifetime {
     on?: (event: string, listener: () => void) => void;
     off?: (event: string, listener: () => void) => void;

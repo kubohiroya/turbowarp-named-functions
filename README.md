@@ -55,7 +55,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.15.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.16.0
 ```
 
 Standalone bundle:
@@ -639,7 +639,8 @@ The palette's `define my_function a b` is a definition hat with its arguments in
 
 - The arguments are the `properties` of the args schema, in order. A Boolean argument is a hexagonal block; every other type is a round one, including optional arguments, arrays, and objects. An argument that was left out is an empty string, and an array or object is its JSON text. For a value inside one, use `function argument [PATH]`.
 - The name, scope, description, schemas, export, and run mode are edited in the form that the block's icon opens, with the same fields and checks as `define function`. Saving makes the hat again; the script under it, its comment, and its place stay. The form needs `@kubohiroya/turbowarp-extension-data-editor` 0.13.0 or later, which can edit blocks that keep their values in their mutation.
-- Removing or renaming an argument does not remove the argument blocks already placed in the script. One that the function no longer has is an empty string.
+- Renaming an argument in the form also renames its argument blocks in the script below, and one undo takes back both. The form's table (data-editor 0.13.6 or newer) follows names that are exchanged, or renamed together with a change of type or a new row. Its Basic and Expert modes follow a name only when the number and order of the arguments stay the same. The text in `function argument [PATH]` and the scripts of `define function` are not changed.
+- Removing an argument does not remove the argument blocks already placed in the script. One that the function no longer has is an empty string.
 - The palette shows the arguments of the functions the edited sprite defines as blocks with their names, such as `a` and `b`. That includes functions defined with `define function`, so its script can be `return ((a) + (b))`. Arguments with the same name and shape share one block. It is the same block as the one from the hat, and a name such as `a.b` is one name, not a path.
 - An argument block outside a definition is an empty string.
 - The values are saved in the block (`mutation.blockInfo.namedDefinition`, and `argumentName` in an argument block). Callers see no difference from `define function`.
@@ -653,7 +654,7 @@ The palette shows a `call` block for each function the edited sprite can call, w
 - A function gets a block when every argument is required and has one of the types number, integer, string, or boolean. For any other function, use `call function`.
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). When the arguments change in the definition, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. On stock TurboWarp, and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
-- An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call.
+- An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 
 ## Fixed-input editing form

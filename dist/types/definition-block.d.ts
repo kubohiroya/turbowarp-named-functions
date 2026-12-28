@@ -20,6 +20,20 @@ export interface ShownArgument {
 }
 /** The arguments a hat shows: every property of the schema, whatever its type. */
 export declare function definitionArguments(schema: Record<string, unknown> | undefined): ShownArgument[];
+/**
+ * The new name of each renamed argument, for an edit that did not follow the names. Only a name that gave way
+ * to a new one in the same place, with every other argument staying where it was, counts as renamed.
+ */
+export declare function renamedArguments(before: readonly string[], after: readonly string[]): [string, string][];
+/** What the form knows about renamed arguments, kept for the blocks that call the function. */
+export declare class ArgumentRenames {
+    private readonly known;
+    note(name: string, before: readonly string[], after: readonly string[], renames: readonly (readonly [string, string])[]): void;
+    /** From the last edit in the form between these arguments, or else from their places. */
+    find(name: string, before: readonly string[], after: readonly string[]): readonly (readonly [string, string])[];
+    /** A call may list the arguments in another order than the definition. */
+    private key;
+}
 /** Block text such as `define add [ARG1] [ARG2]`. `after` is for languages with words after the name. */
 export declare function definitionBlockText(name: string, parameters: readonly ShownArgument[], before: string, after?: string): string;
 /** The definition values in a block's mutation, or null when it has none, such as a `define function` hat. */

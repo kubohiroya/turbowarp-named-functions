@@ -14,6 +14,11 @@ export interface CallBlocksPort {
      * at the moment, is left out.
      */
     callBlocks(targetId: string): Record<string, unknown>[];
+    /**
+     * The old and new name of each argument that was renamed when the arguments of a function changed from
+     * `before` to `after`, so what a placed block holds for it can stay. Missing in versions before 0.16.0.
+     */
+    renamedArguments?(functionName: string, before: readonly string[], after: readonly string[]): readonly (readonly [string, string])[];
 }
 /** Offers the port on the runtime; the returned function withdraws it. */
 export declare function offerCallBlocks(runtime: RuntimeLike, port: CallBlocksPort): () => void;

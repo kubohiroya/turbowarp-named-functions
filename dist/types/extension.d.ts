@@ -49,6 +49,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      */
     private fixedInputEditorsReleased;
     /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
+    private readonly argumentRenames;
     private formsInJapanese;
     private readonly releaseFixedInputEditors;
     private readonly restoreFixedInputEditors;
