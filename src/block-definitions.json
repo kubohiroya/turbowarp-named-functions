@@ -46,8 +46,8 @@
       "blockType": "HAT",
       "dynamic": true,
       "text": "define my_function [ARG1] [ARG2]",
-      "description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; use `function argument` there.",
-      "descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では`function argument`を使ってください。",
+      "description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
+      "descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
       "arguments": {
         "ARG1": {
           "type": "STRING",
@@ -232,8 +232,8 @@
       "blockType": "REPORTER",
       "dynamic": true,
       "text": "a",
-      "description": "The value of one argument, by its name. These blocks come from the hat that shows its arguments, not from the palette. Outside a running function, or when the definition no longer has the argument, it is empty.",
-      "descriptionJa": "名前の付いた引数1つの値です。パレットにはなく、引数を並べたハットから取り出します。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
+      "description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
+      "descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。TurboWarp Plus Editorでは、引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
       "arguments": {}
     },
     {

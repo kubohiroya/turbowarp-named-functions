@@ -11,7 +11,7 @@ import {
 } from './definition-block.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
-import {hasNameConflict, parseSchema} from './function-registry.js';
+import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
 import {extensionConfig} from './config';
@@ -119,7 +119,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
     upgradeLegacyRunModes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.runModeChecked);
   };
-  /** The per-function call blocks the palette was last built with, to rebuild it only on a change. */
+  /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
   private paletteShapes = '';
   private paletteTimer: ReturnType<typeof setTimeout> | null = null;
   /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
@@ -127,7 +127,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
     this.paletteTimer = setTimeout(() => {
       this.paletteTimer = null;
-      if (JSON.stringify(this.callShapes()) === this.paletteShapes) return;
+      if (this.paletteKey() === this.paletteShapes) return;
       this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => undefined);
     }, PALETTE_REFRESH_DELAY_MS);
   };
@@ -199,7 +199,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public getInfo(): Record<string, unknown> {
     const shapes = this.callShapes();
-    this.paletteShapes = JSON.stringify(shapes);
+    const editedArguments = this.editedArguments();
+    this.paletteShapes = this.paletteKey(shapes, editedArguments);
     return {
       id: extensionConfig.id,
       name: Scratch.translate(definitions.extensionName),
@@ -210,7 +211,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
           ? [this.toScratchBlock(block)]
           : block === callBlockDefinition
             ? this.toCallBlocks(block, shapes)
-            : this.toDefinitionBlocks(block)
+            : this.toDefinitionBlocks(block, editedArguments)
       ),
       menus: Object.fromEntries(
         Object.entries(menuDefinitions).map(([id, menu]) => [
@@ -571,23 +572,63 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       arguments: parameters.map(({input, name, boolean}) => ({
         input,
         name,
-        info: {
-          opcode: 'namedArgument',
-          blockType: boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
-          isDynamic: true,
-          disableMonitor: true,
-          text: label(name),
-          arguments: {},
-          argumentName: name
-        }
+        info: this.argumentInfo({name, boolean})
       }))
     };
   }
 
-  /** Both opcodes are declared hidden, for the VM; the palette has one hat, with its argument blocks in it. */
-  private toDefinitionBlocks(block: BlockDefinition): Record<string, unknown>[] {
+  /** The `mutation.blockInfo` of an argument block: the same in a hat, in the palette, and in a script. */
+  private argumentInfo({name, boolean}: Pick<ShownArgument, 'name' | 'boolean'>): Record<string, unknown> {
+    return {
+      opcode: 'namedArgument',
+      blockType: boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
+      isDynamic: true,
+      disableMonitor: true,
+      text: label(name),
+      arguments: {},
+      argumentName: name
+    };
+  }
+
+  /** The arguments of the functions the edited sprite defines, each name and shape once: only its scripts can use them. */
+  private editedArguments(): Pick<ShownArgument, 'name' | 'boolean'>[] {
+    const target = this.runtime.getEditingTarget?.() ?? undefined;
+    if (!target) return [];
+    try {
+      const shown = new Map<string, Pick<ShownArgument, 'name' | 'boolean'>>();
+      for (const definition of this.functions.visible(target)) {
+        if (!sameSprite(definition.target, target)) continue;
+        for (const {name, boolean} of definitionArguments(definition.parameters)) {
+          // A block without any text could not be picked out in the palette.
+          if (name.trim() !== '') shown.set(JSON.stringify([name, boolean]), {name, boolean});
+        }
+      }
+      return [...shown.values()];
+    } catch {
+      // A broken definition must not break the block palette.
+      return [];
+    }
+  }
+
+  private paletteKey(calls = this.callShapes(), named = this.editedArguments()): string {
+    return JSON.stringify([calls, named]);
+  }
+
+  /**
+   * Both opcodes are declared hidden, for the VM. The palette has one hat, with its argument blocks in it,
+   * and one argument block for each argument of the edited sprite's functions.
+   */
+  private toDefinitionBlocks(
+    block: BlockDefinition,
+    editedArguments: readonly Pick<ShownArgument, 'name' | 'boolean'>[]
+  ): Record<string, unknown>[] {
     const {info, arguments: parameters} = this.definitionBlock(NEW_DEFINITION);
-    if (block.opcode === 'namedArgument') return [{...parameters[0]!.info, hideFromPalette: true}];
+    if (block.opcode === 'namedArgument') {
+      return [
+        {...parameters[0]!.info, hideFromPalette: true},
+        ...editedArguments.map((argument) => this.argumentInfo(argument))
+      ];
+    }
     return [
       {...info, hideFromPalette: true},
       {

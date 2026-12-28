@@ -51,7 +51,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.10.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.11.0
 ```
 
 ## クイックスタート
@@ -88,7 +88,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `define my_function [ARG1] [ARG2]`
 
-関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では`function argument`を使ってください。
+関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。
 
 | 項目 | 値 |
 |---|---|
@@ -207,7 +207,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `a`
 
-名前の付いた引数1つの値です。パレットにはなく、引数を並べたハットから取り出します。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。
+名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。TurboWarp Plus Editorでは、引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。
 
 | 項目 | 値 |
 |---|---|
@@ -488,14 +488,15 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 
 ## 引数をブロックで示す定義ブロック
 
-パレットの `define my_function a b` は、引数をブロックとして見せる定義ブロックです。ハットに入った引数をドラッグすると複製ができ、定義の中で値として差し込めます。ハットの引数はそのまま残ります。これまでの `define function` と `function argument` も、変わらず使えます。
+パレットの `define my_function a b` は、引数をブロックとして見せる定義ブロックです。ハットに入った引数をドラッグすると複製ができ、定義の中で値として差し込めます。ハットの引数はそのまま残ります。引数ブロックは、パレットからも取り出せます。これまでの `define function` と `function argument` も、変わらず使えます。
 
 - 引数は、args schemaの`properties`の順に並びます。真偽値の引数は六角形、ほかの型は丸い値ブロックです。任意の引数、配列、オブジェクトも並びます。省略された引数は空文字列になり、配列とオブジェクトはJSON文字列になります。入れ子の値には `function argument [PATH]` を使ってください。
 - 関数名、範囲、説明、Schema、戻り値、公開は、ブロックのアイコンから開くフォームで変えます。項目と検査は `define function` と同じです。保存するとハットを作り直しますが、下の台本、コメント、位置は残ります。フォームには、値をmutationに持つブロックを扱える `@kubohiroya/turbowarp-extension-data-editor`（0.13.0以降）が必要です。
 - 引数を消したり名前を変えたりしても、台本に置いた引数ブロックは消しません。その関数にない引数は空文字列になります。
+- パレットには、編集中のスプライトが定義している関数の引数が、`a` や `b` のような名前のブロックとして並びます。`define function` で定義した関数の引数も並び、`return ((a) + (b))` のように使えます。名前と形が同じ引数は、1つにまとめます。ハットから取り出したブロックと同じもので、`a.b` のような名前もパスではなく1つの名前として扱います。
 - 引数ブロックを定義の外で使うと、空文字列になります。
 - 値はブロックに保存します（`mutation.blockInfo.namedDefinition`、引数ブロックは`argumentName`）。呼び出し側から見た働きは `define function` と同じで、`call function` でも引数ごとのブロックでも呼べます。
-- 本家のTurboWarpでも、保存した台本はそのまま動きます。ただし、ハットの引数をドラッグするとハットごと動き、複製はできません。フォームも開けません。本家で作るときは `define function` と `function argument` を使ってください。
+- 本家のTurboWarpでも、保存した台本はそのまま動きます。ただし、ハットの引数をドラッグするとハットごと動き、複製はできません。フォームも開けません。本家で作るときは `define function` で定義し、引数ブロックをパレットから取り出してください。
 - エディターは、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/definition-blocks/v1')]` から、保存時の`hatOpcode`と`argumentOpcode`、値からブロックを作る`definitionBlock(values)`を読めます。
 
 ## 引数ごとの差し込み口を持つ呼び出しブロック
