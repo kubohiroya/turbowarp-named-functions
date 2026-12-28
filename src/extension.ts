@@ -2,6 +2,7 @@ import {applyToList, type ArrayOperation} from './array-functions.js';
 import {callBlockText, callShapeOf, collectArguments, label, readCallShape, type CallShape} from './call-inputs.js';
 import {offerCallBlocks} from './call-block-port.js';
 import {
+  ArgumentRenames,
   definitionArguments,
   definitionBlockText,
   definitionBlockXml,
@@ -153,6 +154,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
    */
   private fixedInputEditorsReleased = false;
   /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
+  private readonly argumentRenames = new ArgumentRenames();
   private formsInJapanese = false;
   private readonly releaseFixedInputEditors = () => {
     this.fixedInputEditorsReleased = true;
@@ -185,7 +187,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       callBlocks: (targetId) => {
         const target = this.runtime.getTargetById?.(targetId);
         return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
-      }
+      },
+      renamedArguments: (name, before, after) => this.argumentRenames.find(name, before, after)
     });
     this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
       hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
@@ -467,7 +470,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         }, {
           list: () => schemaNames(this.functions.schemas().schemas),
           resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-        }, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject),
+        }, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames),
         this.runtime
       ));
       // Called only while a dialog is open, after the constructor has created the functions.

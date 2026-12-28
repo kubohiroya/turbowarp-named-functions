@@ -1,7 +1,7 @@
 import type {FixedInputBinding, FixedInputEditorOptions, JsonObject} from '@kubohiroya/turbowarp-extension-data-editor';
 import {extensionConfig} from './config.js';
 import {FUNCTION_NAME_PATTERN, MAX_DESCRIPTION_LENGTH, parseSchema, type FunctionScope} from './function-registry.js';
-import {readDefinitionValues, type DefinitionValues} from './definition-block.js';
+import {ArgumentRenames, readDefinitionValues, renamedArguments, type DefinitionValues} from './definition-block.js';
 import type {DefinitionBlock} from './definition-block-port.js';
 import {FIXED_INPUT_CONTRACT_REVISION, fixedInputSchemaBundle} from './fixed-input-schema.js';
 import {japaneseExportLabels, japaneseInputLabels, japaneseMenuTexts} from './japanese-labels.js';
@@ -155,7 +155,7 @@ const inJapanese = (binding: FixedInputBinding): FixedInputBinding => {
  */
 export function createFixedInputEditorDefinitions(
   conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock,
-  japanese = false, inProject: (opcode: string) => string = (opcode) => opcode
+  japanese = false, inProject: (opcode: string) => string = (opcode) => opcode, argumentRenames = new ArgumentRenames()
 ): readonly FixedInputEditorOptions[] {
   const localize = japanese ? inJapanese : (binding: FixedInputBinding): FixedInputBinding => binding;
   const dialog = (hat: 'defineFunction' | 'defineFunctionWithArguments'): FixedInputEditorOptions => ({
@@ -192,19 +192,27 @@ export function createFixedInputEditorDefinitions(
         return values && {NAME: values.name, SCOPE: values.scope, DESCRIPTION: values.description,
           SCHEMA: values.schema, RETURNS: values.returns, EXPORT: values.exportAs, RUN: values.runMode ?? 'instant'};
       },
-      write: (_blockInfo, values) => {
+      write: (blockInfo, values, renames?: Readonly<Record<string, readonly (readonly [string, string])[]>>) => {
         const {info, arguments: parameters} = definitionBlock({
           name: String(values.NAME), scope: values.SCOPE === 'sprite' ? 'sprite' : 'global',
           description: String(values.DESCRIPTION), schema: String(values.SCHEMA), returns: String(values.RETURNS),
           exportAs: values.EXPORT === 'tool' ? 'tool' : 'none', runMode: values.RUN === 'frames' ? 'frames' : 'instant'
         });
         const opcode = inProject(`${extensionConfig.id}_namedArgument`);
+        const old = readDefinitionValues({blockInfo});
+        const before = old ? definitionBlock(old).arguments.map(({name}) => name) : [];
+        const after = parameters.map(({name}) => name);
+        // The form's table knows which argument took which name; its other modes do not.
+        const renamedNow = renames?.SCHEMA ?? renamedArguments(before, after);
+        argumentRenames.note(String(values.NAME), before, after, renamedNow);
+        const renamed = new Map<unknown, string>(renamedNow);
         return {
           blockInfo: info as JsonObject,
           shadows: parameters.map((parameter) => ({input: parameter.input, opcode, blockInfo: parameter.info as JsonObject})),
-          // An argument that became a Boolean, or stopped being one, has another shape in the script too.
-          follow: (type, blockInfo) => type === opcode
-            ? (parameters.find(({name}) => name === blockInfo.argumentName)?.info as JsonObject | undefined) ?? null : null
+          // The blocks in the script take on the new name, and the other shape of an argument that became a
+          // Boolean or stopped being one.
+          follow: (type, own) => type === opcode
+            ? (parameters.find(({name}) => name === (renamed.get(own.argumentName) ?? own.argumentName))?.info as JsonObject | undefined) ?? null : null
         };
       }
     }

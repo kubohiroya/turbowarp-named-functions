@@ -224,6 +224,36 @@ function definitionArguments(schema) {
 		boolean: asRecord$1(rule)?.type === "boolean"
 	}));
 }
+/**
+* The new name of each renamed argument, for an edit that did not follow the names. Only a name that gave way
+* to a new one in the same place, with every other argument staying where it was, counts as renamed.
+*/
+function renamedArguments(before, after) {
+	if (before.length !== after.length) return [];
+	const changed = before.flatMap((from, index) => from === after[index] ? [] : [[from, after[index]]]);
+	return changed.some(([from, to]) => after.includes(from) || before.includes(to)) ? [] : changed;
+}
+/** What the form knows about renamed arguments, kept for the blocks that call the function. */
+var ArgumentRenames = class {
+	constructor() {
+		this.known = /* @__PURE__ */ new Map();
+	}
+	note(name, before, after, renames) {
+		this.known.set(this.key(name, before, after), renames);
+	}
+	/** From the last edit in the form between these arguments, or else from their places. */
+	find(name, before, after) {
+		return this.known.get(this.key(name, before, after)) ?? renamedArguments(before, after);
+	}
+	/** A call may list the arguments in another order than the definition. */
+	key(name, before, after) {
+		return JSON.stringify([
+			name,
+			[...before].sort(),
+			[...after].sort()
+		]);
+	}
+};
 /** Block text such as `define add [ARG1] [ARG2]`. `after` is for languages with words after the name. */
 function definitionBlockText(name, parameters, before, after = "") {
 	return [
@@ -995,7 +1025,7 @@ var inJapanese = (binding) => {
 * edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
 * its mutation, and `definitionBlock` makes that block from them.
 */
-function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false, inProject = (opcode) => opcode) {
+function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false, inProject = (opcode) => opcode, argumentRenames = new ArgumentRenames()) {
 	const localize = japanese ? inJapanese : (binding) => binding;
 	const dialog = (hat) => ({
 		apiVersion: 1,
@@ -1059,7 +1089,7 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 					RUN: values.runMode ?? "instant"
 				};
 			},
-			write: (_blockInfo, values) => {
+			write: (blockInfo, values, renames) => {
 				const { info, arguments: parameters } = definitionBlock({
 					name: String(values.NAME),
 					scope: values.SCOPE === "sprite" ? "sprite" : "global",
@@ -1070,6 +1100,12 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 					runMode: values.RUN === "frames" ? "frames" : "instant"
 				});
 				const opcode = inProject(`${extensionConfig.id}_namedArgument`);
+				const old = readDefinitionValues({ blockInfo });
+				const before = old ? definitionBlock(old).arguments.map(({ name }) => name) : [];
+				const after = parameters.map(({ name }) => name);
+				const renamedNow = renames?.SCHEMA ?? renamedArguments(before, after);
+				argumentRenames.note(String(values.NAME), before, after, renamedNow);
+				const renamed = new Map(renamedNow);
 				return {
 					blockInfo: info,
 					shadows: parameters.map((parameter) => ({
@@ -1077,7 +1113,7 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 						opcode,
 						blockInfo: parameter.info
 					})),
-					follow: (type, blockInfo) => type === opcode ? parameters.find(({ name }) => name === blockInfo.argumentName)?.info ?? null : null
+					follow: (type, own) => type === opcode ? parameters.find(({ name }) => name === (renamed.get(own.argumentName) ?? own.argumentName))?.info ?? null : null
 				};
 			}
 		}
@@ -2576,6 +2612,7 @@ var NamedFunctionsExtension = class {
 		};
 		this.disposed = false;
 		this.fixedInputEditorsReleased = false;
+		this.argumentRenames = new ArgumentRenames();
 		this.formsInJapanese = false;
 		this.releaseFixedInputEditors = () => {
 			this.fixedInputEditorsReleased = true;
@@ -2604,7 +2641,8 @@ var NamedFunctionsExtension = class {
 			callBlocks: (targetId) => {
 				const target = this.runtime.getTargetById?.(targetId);
 				return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
-			}
+			},
+			renamedArguments: (name, before, after) => this.argumentRenames.find(name, before, after)
 		});
 		this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
 			hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
@@ -2821,7 +2859,7 @@ var NamedFunctionsExtension = class {
 			}, {
 				list: () => schemaNames(this.functions.schemas().schemas),
 				resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-			}, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject), this.runtime));
+			}, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames), this.runtime));
 			removers.push(registerJsonInputEditors(this.scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime));
 		} catch (error) {
 			unregister();

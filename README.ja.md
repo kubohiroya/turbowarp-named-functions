@@ -51,7 +51,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.15.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.16.0
 ```
 
 ## クイックスタート
@@ -574,7 +574,8 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 
 - 引数は、args schemaの`properties`の順に並びます。真偽値の引数は六角形、ほかの型は丸い値ブロックです。任意の引数、配列、オブジェクトも並びます。省略された引数は空文字列になり、配列とオブジェクトはJSON文字列になります。入れ子の値には `function argument [PATH]` を使ってください。
 - 関数名、範囲、説明、Schema、戻り値、公開は、ブロックのアイコンから開くフォームで変えます。項目と検査は `define function` と同じです。保存するとハットを作り直しますが、下の台本、コメント、位置は残ります。フォームには、値をmutationに持つブロックを扱える `@kubohiroya/turbowarp-extension-data-editor`（0.13.0以降）が必要です。
-- 引数を消したり名前を変えたりしても、台本に置いた引数ブロックは消しません。その関数にない引数は空文字列になります。
+- フォームで引数の名前を変えると、下の台本に置いた引数ブロックも新しい名前になります。1回のundoで両方が戻ります。「表」（data-editor 0.13.6以降）では、名前の入れ替えや、型の変更・行の追加と同時の変更でも対応をたどります。「基本」や「詳細」では、引数の数と並びが変わらず、名前だけが新しくなったときに限ります。`function argument [PATH]` の文字と、`define function` の台本は変えません。
+- 引数を消しても、台本に置いた引数ブロックは消しません。その関数にない引数は空文字列になります。
 - パレットには、編集中のスプライトが定義している関数の引数が、`a` や `b` のような名前のブロックとして並びます。`define function` で定義した関数の引数も並び、`return ((a) + (b))` のように使えます。名前と形が同じ引数は、1つにまとめます。ハットから取り出したブロックと同じもので、`a.b` のような名前もパスではなく1つの名前として扱います。
 - 引数ブロックを定義の外で使うと、空文字列になります。
 - 値はブロックに保存します（`mutation.blockInfo.namedDefinition`、引数ブロックは`argumentName`）。呼び出し側から見た働きは `define function` と同じで、`call function` でも引数ごとのブロックでも呼べます。
@@ -588,7 +589,7 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 - 並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。それ以外の関数には `call function` を使ってください。
 - 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。
 - 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。定義の側で引数を変えると、TurboWarp Plus Editor（code-viewsの`./named-call-alignment`）が、全スプライトの置いたブロックを作り直します。同じ名前の引数の中身は引き継ぎ、消えた引数に差し込んでいたブロックは呼び出しの横に残します。本家のTurboWarpで変えたときと、関数名を変えたときは、置いたブロックは変わりません。合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
-- エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。
+- エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。`renamedArguments(functionName, before, after)` は、引数の名前の一覧が`before`から`after`に変わったときに、改名された引数の古い名前と新しい名前の組を返します。
 - VMの動的ブロックを使うため、本家のTurboWarpでも動きます。どちらのエディターでも、このブロックには拡張のアイコンが付きません。
 
 ## 固定引数の編集フォーム（S3-4）

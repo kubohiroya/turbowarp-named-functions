@@ -40,6 +40,35 @@ export function definitionArguments(schema: Record<string, unknown> | undefined)
   }));
 }
 
+/**
+ * The new name of each renamed argument, for an edit that did not follow the names. Only a name that gave way
+ * to a new one in the same place, with every other argument staying where it was, counts as renamed.
+ */
+export function renamedArguments(before: readonly string[], after: readonly string[]): [string, string][] {
+  if (before.length !== after.length) return [];
+  const changed = before.flatMap((from, index): [string, string][] => from === after[index] ? [] : [[from, after[index]!]]);
+  return changed.some(([from, to]) => after.includes(from) || before.includes(to)) ? [] : changed;
+}
+
+/** What the form knows about renamed arguments, kept for the blocks that call the function. */
+export class ArgumentRenames {
+  private readonly known = new Map<string, readonly (readonly [string, string])[]>();
+
+  public note(name: string, before: readonly string[], after: readonly string[], renames: readonly (readonly [string, string])[]): void {
+    this.known.set(this.key(name, before, after), renames);
+  }
+
+  /** From the last edit in the form between these arguments, or else from their places. */
+  public find(name: string, before: readonly string[], after: readonly string[]): readonly (readonly [string, string])[] {
+    return this.known.get(this.key(name, before, after)) ?? renamedArguments(before, after);
+  }
+
+  /** A call may list the arguments in another order than the definition. */
+  private key(name: string, before: readonly string[], after: readonly string[]): string {
+    return JSON.stringify([name, [...before].sort(), [...after].sort()]);
+  }
+}
+
 /** Block text such as `define add [ARG1] [ARG2]`. `after` is for languages with words after the name. */
 export function definitionBlockText(name: string, parameters: readonly ShownArgument[], before: string, after = ''): string {
   return [before, label(name), ...parameters.map(({input}) => `[${input}]`), ...(after ? [after] : [])].join(' ');
