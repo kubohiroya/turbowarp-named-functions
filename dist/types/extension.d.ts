@@ -4,6 +4,8 @@ export declare const DEFINE_FUNCTION_OPCODE: string;
 export declare const DEFINE_SCHEMA_OPCODE: string;
 /** Opcode of the call blocks with one input per argument. */
 export declare const CALL_WITH_INPUTS_OPCODE: string;
+/** Opcode of the blocks that report one argument and show its name. */
+export declare const NAMED_ARGUMENT_OPCODE: string;
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export declare const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes;
 export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode'>;
@@ -19,7 +21,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly scopeChecked;
     /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
     private readonly upgradeScopes;
-    /** The per-function call blocks the palette was last built with, to rebuild it only on a change. */
+    /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
     private paletteShapes;
     private paletteTimer;
     /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
@@ -51,6 +53,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     schemaJson(args: Args): string;
     isSchemaDefined(args: Args): boolean;
     functionArgument(args: Args, util?: Util): string | number | boolean;
+    /** One block per argument of the edited sprite's functions. See `argument-blocks.ts`. */
+    namedArgument(args: Args, util?: Util): string | number | boolean;
     functionArgumentsJson(_args: Args, util?: Util): string;
     returnValue(args: Args, util?: Util): void;
     /**
@@ -79,6 +83,11 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private guard;
     /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
     private callShapes;
+    /** The arguments of the functions that the edited sprite defines: only their scripts can use them. */
+    private argumentShapes;
+    private shapesKey;
+    private toArgumentBlocks;
+    private toArgumentBlock;
     /**
      * The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
      * Without that, a project whose functions are not callable from the edited sprite could not run.

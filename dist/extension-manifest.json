@@ -162,6 +162,11 @@
       "arguments": []
     },
     {
+      "opcode": "namedArgument",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
       "opcode": "returnValue",
       "blockType": "COMMAND",
       "arguments": [

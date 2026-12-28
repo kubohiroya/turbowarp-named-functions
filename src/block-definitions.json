@@ -205,6 +205,15 @@
       }
     },
     {
+      "opcode": "namedArgument",
+      "blockType": "REPORTER",
+      "dynamic": true,
+      "text": "a",
+      "description": "Inside a function, reports one argument by its name. The palette shows one such block for each argument of the functions that the edited sprite defines; `a` is an example. An argument of type boolean is a hexagonal block, so it fits the condition of an `if`. An object or an array is reported as JSON text, and an argument that the caller left out as empty text or false. The block keeps the name it was made with: after renaming an argument, replace it with a new one from the palette. For a value inside an argument, use `function argument`.",
+      "descriptionJa": "関数の中で、引数を1つ、名前で返します。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。型が真偽値の引数は六角形のブロックになり、「もし」の条件にそのまま入ります。オブジェクトと配列はJSON文字列で返し、呼び出し側が省いた引数は空文字または偽を返します。引数の名前は、ブロックに保存されます。定義の側で名前を変えたときは、パレットから新しいブロックを出して置き換えてください。引数の内側の値を取り出すときは、`function argument`を使います。",
+      "arguments": {}
+    },
+    {
       "opcode": "functionArgumentsJson",
       "blockType": "REPORTER",
       "text": "function arguments JSON",

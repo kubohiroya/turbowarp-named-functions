@@ -1,7 +1,8 @@
+import {argumentBlockText, argumentShapesOf, argumentValue, readArgumentShape, type ArgumentShape} from './argument-blocks.js';
 import {callBlockText, callShapeOf, collectArguments, readCallShape, type CallShape} from './call-inputs.js';
 import {offerCallBlocks} from './call-block-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
-import {hasNameConflict} from './function-registry.js';
+import {hasNameConflict, sameSprite} from './function-registry.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
 import {extensionConfig} from './config';
@@ -34,7 +35,7 @@ interface BlockDefinition {
   blockType: BlockTypeName;
   text: string;
   arguments: Record<string, DefinitionArgument>;
-  /** The text and arguments are an example; the palette has one block for each function. */
+  /** The text and arguments are an example; the palette has one block for each function or argument. */
   dynamic?: boolean;
 }
 
@@ -51,7 +52,9 @@ export const DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 export const DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
 /** Opcode of the call blocks with one input per argument. */
 export const CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
-const callBlockDefinition = blockDefinitions.find(({dynamic}) => dynamic)!;
+/** Opcode of the blocks that report one argument and show its name. */
+export const NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
+const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
 
 const PALETTE_REFRESH_DELAY_MS = 100;
 
@@ -81,7 +84,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly upgradeScopes = () => {
     upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
   };
-  /** The per-function call blocks the palette was last built with, to rebuild it only on a change. */
+  /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
   private paletteShapes = '';
   private paletteTimer: ReturnType<typeof setTimeout> | null = null;
   /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
@@ -89,7 +92,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
     this.paletteTimer = setTimeout(() => {
       this.paletteTimer = null;
-      if (JSON.stringify(this.callShapes()) === this.paletteShapes) return;
+      if (this.shapesKey() === this.paletteShapes) return;
       this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => undefined);
     }, PALETTE_REFRESH_DELAY_MS);
   };
@@ -153,14 +156,20 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public getInfo(): Record<string, unknown> {
     const shapes = this.callShapes();
-    this.paletteShapes = JSON.stringify(shapes);
+    const argumentShapes = this.argumentShapes();
+    this.paletteShapes = this.shapesKey(shapes, argumentShapes);
     return {
       id: extensionConfig.id,
       name: Scratch.translate(definitions.extensionName),
       docsURI: extensionConfig.docsURI,
       blockIconURI: extensionConfig.blockIconURI,
       blocks: blockDefinitions.flatMap((block) =>
-        block.dynamic ? this.toCallBlocks(block, shapes) : [this.toScratchBlock(block)]
+        {
+        if (!block.dynamic) return [this.toScratchBlock(block)];
+        return block === callBlockDefinition
+          ? this.toCallBlocks(block, shapes)
+          : this.toArgumentBlocks(block, argumentShapes);
+      }
       ),
       menus: Object.fromEntries(
         Object.entries(menuDefinitions).map(([id, menu]) => [
@@ -233,6 +242,15 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return this.guard('', () =>
       toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), Scratch.Cast.toString(args.PATH)))
     );
+  }
+
+  /** One block per argument of the edited sprite's functions. See `argument-blocks.ts`. */
+  public namedArgument(args: Args, util?: Util): string | number | boolean {
+    const shape = readArgumentShape(args, util);
+    return this.guard<string | number | boolean>(shape?.boolean ? false : '', () => {
+      if (!shape) throw new Error('This block does not say which argument it reports.');
+      return argumentValue(shape, this.functions.argumentsFor(util?.thread));
+    });
   }
 
   public functionArgumentsJson(_args: Args, util?: Util): string {
@@ -426,6 +444,43 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       // A broken definition must not break the block palette.
       return [];
     }
+  }
+
+  /** The arguments of the functions that the edited sprite defines: only their scripts can use them. */
+  private argumentShapes(): ArgumentShape[] {
+    const target = this.runtime.getEditingTarget?.() ?? undefined;
+    if (!target) return [];
+    try {
+      return argumentShapesOf(
+        this.functions.visible(target).filter((definition) => sameSprite(definition.target, target))
+      );
+    } catch {
+      // A broken definition must not break the block palette.
+      return [];
+    }
+  }
+
+  private shapesKey(calls = this.callShapes(), args = this.argumentShapes()): string {
+    return JSON.stringify([calls, args]);
+  }
+
+  private toArgumentBlocks(block: BlockDefinition, shapes: readonly ArgumentShape[]): Record<string, unknown>[] {
+    return [
+      {...this.toArgumentBlock(block, {name: '', boolean: false}), hideFromPalette: true},
+      ...shapes.map((shape) => this.toArgumentBlock(block, shape))
+    ];
+  }
+
+  private toArgumentBlock(block: BlockDefinition, shape: ArgumentShape): Record<string, unknown> {
+    return {
+      opcode: block.opcode,
+      blockType: shape.boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
+      isDynamic: true,
+      disableMonitor: true,
+      text: argumentBlockText(shape),
+      arguments: {},
+      namedArgument: shape
+    };
   }
 
   /**

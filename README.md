@@ -205,6 +205,15 @@ Inside a function, reports the argument at a dotted path such as a or items.0.na
 | Opcode | `functionArgument` |
 | `PATH` | String, default: `a` |
 
+### `a`
+
+Inside a function, reports one argument by its name. The palette shows one such block for each argument of the functions that the edited sprite defines; `a` is an example. An argument of type boolean is a hexagonal block, so it fits the condition of an `if`. An object or an array is reported as JSON text, and an argument that the caller left out as empty text or false. The block keeps the name it was made with: after renaming an argument, replace it with a new one from the palette. For a value inside an argument, use `function argument`.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `namedArgument` |
+
 ### `function arguments JSON`
 
 Inside a function, reports all arguments as JSON text.
@@ -530,6 +539,16 @@ The icon of `call function`, `call [FUNCTION]`, and `start function` opens a for
 - The stored value is still the JSON text in `ARGS`.
 
 This needs a GUI that includes `@kubohiroya/turbowarp-extension-data-editor` 0.12.0 or later.
+
+## Argument name blocks
+
+The arguments of the functions that the edited sprite defines are blocks in the palette with the name of the argument, such as `a` and `b`. `return ((a) + (b))` does the same as using `function argument [a]` and `function argument [b]`.
+
+- Optional arguments, arrays, and objects have a block too. Arguments with the same name share one block if they have the same shape.
+- A boolean argument is a hexagonal block, and is false when the caller leaves it out.
+- The block stores the name (`mutation.blockInfo.namedArgument`). A name such as `a.b` is one name, not a path.
+- Placed blocks do not change when a name or type changes in the definition. A block whose name no longer fits reports empty text, or false if it is boolean; replace it with a new one from the palette.
+- `function argument` works as before. Use it for a value inside an argument, such as `items.0.name`.
 
 ## Call blocks with one input per argument
 

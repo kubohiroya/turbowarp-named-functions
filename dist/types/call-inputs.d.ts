@@ -29,6 +29,10 @@ export declare function callShapeOf(definition: Pick<FunctionDefinition, 'name' 
 export declare function callBlockText(shape: CallShape, before: string, after?: string): string;
 /** Reads the shape of the running block, or null when the block carries none. */
 export declare function readCallShape(args: Record<string, unknown>, util: BlockUtilityLike | undefined): CallShape | null;
+/** The `mutation.blockInfo` of the running dynamic block, or null when it has none. */
+export declare function readBlockInfo(args: Record<string, unknown>, util: BlockUtilityLike | undefined): Record<string, unknown> | null;
 /** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
 export declare function collectArguments(shape: CallShape, args: Record<string, unknown>): Record<string, unknown>;
+/** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
+export declare function blockLabel(text: string): string;
 export {};
