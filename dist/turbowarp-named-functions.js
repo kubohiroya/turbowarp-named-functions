@@ -26,7 +26,7 @@ var MAX_LIST_ITEMS = 1e3;
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 function applyToList(request) {
 	const { operation, call, isCallerRunning } = request;
-	const items = parseList(request.list);
+	const items = parseList(request.list, request.previousError);
 	const [first, second] = argumentNames(request);
 	const results = [];
 	let accumulated = request.initial;
@@ -83,7 +83,9 @@ function applyToList(request) {
 	};
 	return run();
 }
-function parseList(text) {
+var EMPTY_LIST = "The list is empty text. The function error before this was: ";
+function parseList(text, previousError = "") {
+	if (text === "" && previousError !== "") throw new Error(previousError.startsWith(EMPTY_LIST) ? previousError : EMPTY_LIST + previousError);
 	let list;
 	try {
 		list = JSON.parse(text);
@@ -2849,6 +2851,7 @@ var NamedFunctionsExtension = class {
 			return applyToList({
 				operation,
 				list: this.scratch.Cast.toString(args.LIST),
+				previousError: this.lastErrorMessage,
 				...operation === "reduce" ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
 				definition,
 				call: (callArguments) => this.functions.callNow(name, callArguments, options),
