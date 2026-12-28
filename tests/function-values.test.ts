@@ -1,5 +1,7 @@
 import {describe, expect, it, vi} from 'vitest';
 import {createNamedFunctions, readFunctionRef} from '../src/composition.js';
+import {DEFINE_FUNCTION_OPCODE, FUNCTION_REFERENCE_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
+import {FUNCTION_VALUES_PORT, type FunctionValuesPort} from '../src/function-value-port.js';
 import {FakeRuntime, targetWithFunctions, targetWithSchemas, testSchemaOpcodes, type FunctionHatSpec} from './helpers/fake-runtime.js';
 
 const HAT = 'test_defineFunction';
@@ -183,4 +185,17 @@ it('does not start a script for a refused function', () => {
   const start = vi.spyOn(runtime, 'startHats');
   tryCall('use', {f: {$function: 'gone'}});
   expect(start).not.toHaveBeenCalled();
+});
+
+it('is offered to extensions that read the project without running it', () => {
+  const runtime = new FakeRuntime();
+  runtime.targets = [targetWithFunctions(DEFINE_FUNCTION_OPCODE, [{name: 'own', scope: 'sprite', exportAs: 'none'}], 'Cat')];
+  const port = () => (runtime as unknown as Record<symbol, FunctionValuesPort | undefined>)[FUNCTION_VALUES_PORT];
+  const extension = new NamedFunctionsExtension({runtime});
+  expect(port()?.opcode).toBe(FUNCTION_REFERENCE_OPCODE);
+  expect(port()?.functionValue('Cat', 'own')).toBe('{"$function":"own","sprite":"Cat"}');
+  expect(port()?.functionValue('Cat', 'gone')).toBeUndefined();
+  expect(port()?.functionValue('Dog', 'own')).toBeUndefined();
+  extension.dispose();
+  expect(port()).toBeUndefined();
 });

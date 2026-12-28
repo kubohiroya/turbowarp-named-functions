@@ -587,6 +587,7 @@ call function (compare) with [[1,2]]
 
 - Because the value names the sprite, passing it to another sprite never calls a different function of the same name. The call fails instead, and the error says to change the scope. Make the value again after renaming the sprite or the function.
 - Arguments can be `{"a":1,"b":2}` or a list in the order of the definition, `[1,2]`. A script can therefore call a function it was given without knowing its argument names. Extra arguments are dropped, as in JavaScript.
+- A constant can hold one too: plug this block into `define constant [NAME] as [VALUE]` of [Named Values](https://github.com/kubohiroya/turbowarp-named-values).
 - Only named functions are values. There are no closures that capture variables.
 
 ### The type of a function

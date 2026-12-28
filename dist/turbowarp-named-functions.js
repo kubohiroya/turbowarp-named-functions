@@ -1341,6 +1341,21 @@ function offerDefinitionBlocks(runtime, port) {
 		if (holder[DEFINITION_BLOCKS_PORT] === port) delete holder[DEFINITION_BLOCKS_PORT];
 	};
 }
+//#endregion
+//#region src/function-value-port.ts
+/**
+* Where another extension finds, on the VM's runtime, the value of the function that a `function` block
+* names, without running the block. Named Values reads its constants this way.
+*/
+var FUNCTION_VALUES_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-values/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerFunctionValues(runtime, port) {
+	const holder = runtime;
+	holder[FUNCTION_VALUES_PORT] = port;
+	return () => {
+		if (holder[FUNCTION_VALUES_PORT] === port) delete holder[FUNCTION_VALUES_PORT];
+	};
+}
 var block_editor_fixed_inputs_schema_default = {
 	$schema: "https://json-schema.org/draft/2020-12/schema",
 	$id: "https://kubohiroya.github.io/turbowarp-named-functions/schemas/block-editor-fixed-inputs.schema.json",
@@ -3314,6 +3329,8 @@ var CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
 var DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
 var NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
+/** Opcode of the block that reports a function as a value. */
+var FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
 /** Every hat that defines a function. */
 var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
@@ -3411,6 +3428,17 @@ var NamedFunctionsExtension = class {
 			argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
 			definitionBlock: (values) => this.definitionBlock(values)
 		});
+		this.withdrawFunctionValues = offerFunctionValues(this.runtime, {
+			opcode: this.inProject(FUNCTION_REFERENCE_OPCODE),
+			functionValue: (targetId, name) => {
+				const target = this.runtime.getTargetById?.(targetId);
+				try {
+					return target && JSON.stringify(this.functions.reference(name, target));
+				} catch {
+					return;
+				}
+			}
+		});
 		this.upgradeHats();
 		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.on("PROJECT_CHANGED", this.upgradeHats);
@@ -3423,6 +3451,7 @@ var NamedFunctionsExtension = class {
 		this.disposed = true;
 		this.withdrawCallBlocks();
 		this.withdrawDefinitionBlocks();
+		this.withdrawFunctionValues();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);

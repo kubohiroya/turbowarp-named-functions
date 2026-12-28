@@ -13,6 +13,7 @@ import {
   type DefinitionValues
 } from './definition-block.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
+import {offerFunctionValues} from './function-value-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {projectOpcode} from './project-opcode.js';
@@ -71,6 +72,8 @@ export const CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithIn
 export const DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
 export const NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
+/** Opcode of the block that reports a function as a value. */
+export const FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
 /** Every hat that defines a function. */
 export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
@@ -149,6 +152,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private disposed = false;
   private readonly withdrawCallBlocks: () => void;
   private readonly withdrawDefinitionBlocks: () => void;
+  private readonly withdrawFunctionValues: () => void;
   private unregisterFixedInputEditors: () => void;
   /**
    * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -197,6 +201,17 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
       definitionBlock: (values) => this.definitionBlock(values)
     });
+    this.withdrawFunctionValues = offerFunctionValues(this.runtime, {
+      opcode: this.inProject(FUNCTION_REFERENCE_OPCODE),
+      functionValue: (targetId, name) => {
+        const target = this.runtime.getTargetById?.(targetId);
+        try {
+          return target && JSON.stringify(this.functions.reference(name, target));
+        } catch {
+          return undefined;
+        }
+      }
+    });
     this.upgradeHats();
     this.runtime.on('PROJECT_LOADED', this.upgradeHats);
     this.runtime.on('PROJECT_CHANGED', this.upgradeHats);
@@ -210,6 +225,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.disposed = true;
     this.withdrawCallBlocks();
     this.withdrawDefinitionBlocks();
+    this.withdrawFunctionValues();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);

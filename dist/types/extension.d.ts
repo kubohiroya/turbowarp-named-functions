@@ -9,6 +9,8 @@ export declare const CALL_WITH_INPUTS_OPCODE: string;
 export declare const DEFINE_WITH_ARGUMENTS_OPCODE: string;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
 export declare const NAMED_ARGUMENT_OPCODE: string;
+/** Opcode of the block that reports a function as a value. */
+export declare const FUNCTION_REFERENCE_OPCODE: string;
 /** Every hat that defines a function. */
 export declare const FUNCTION_HAT_OPCODES: readonly string[];
 /** Opcodes of the blocks that make up a `define schema` stack. */
@@ -42,6 +44,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private disposed;
     private readonly withdrawCallBlocks;
     private readonly withdrawDefinitionBlocks;
+    private readonly withdrawFunctionValues;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
