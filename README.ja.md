@@ -266,6 +266,40 @@ say (call function [add] with [{"a":1,"b":2}])
 | `ARG1` | 数値, 既定値: `0` |
 | `ARG2` | 数値, 既定値: `0` |
 
+### `map [LIST] with [FUNCTION]`
+
+JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。配列は1000件までです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `mapList` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+
+### `filter [LIST] with [FUNCTION]`
+
+JSON配列の項目ごとに関数を順に呼び出し、結果が真の項目だけを並べたJSON配列を返します。関数に渡す引数は`map`と同じです。関数は真か偽を返す必要があり、それ以外の結果はエラーになります。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `filterList` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+
+### `reduce [LIST] with [FUNCTION] from [INITIAL]`
+
+JSON配列の項目を1つの値にまとめます。関数の1番目の引数にそれまでの結果（最初はINITIAL）を、2番目の引数に項目を渡し、返した値を次の結果にします。空の配列では、INITIALを返します。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `reduceList` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+| `INITIAL` | 文字列, 既定値: `0` |
+
 ### `start function [NAME] with [ARGS]`
 
 関数を待たずに開始し、Promiseへの参照をJSONテキストで返します。
@@ -349,6 +383,9 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `return [VALUE]` | `[VALUE] を返す` |
 | `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
 | `call [FUNCTION] with [ARGS]` | `[FUNCTION] を引数 [ARGS] で呼び出す` |
+| `map [LIST] with [FUNCTION]` | `[LIST] の各項目を [FUNCTION] で変換する` |
+| `filter [LIST] with [FUNCTION]` | `[LIST] から [FUNCTION] が真になる項目を選ぶ` |
+| `reduce [LIST] with [FUNCTION] from [INITIAL]` | `[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]` |
 | `define my_function [ARG1] [ARG2]` | `関数 my_function [ARG1] [ARG2] を定義する` |
 | `call add a [ARG1] b [ARG2]` | `関数 add を呼び出す a [ARG1] b [ARG2]` |
 | `start function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で開始する` |
@@ -380,6 +417,30 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `start function`で同時に9個以上開始した | 空きが出るまで待つ（同時に実行するのは8個まで） |
 | プロジェクトの停止 | 実行中の呼び出しは失敗し、Promiseへの参照は消去される |
 | `define function`ハットが不正（文字列の直書きでない、スキーマが不正、名前の重複） | 関数は定義されない。`function [NAME] defined?`はfalseを返す |
+
+## 配列の各項目に関数を適用する
+
+`map`、`filter`、`reduce` は、JSON配列の項目ごとに名前付き関数を呼び出します。結果もJSONなので、入れ子にしてつなげられます。`big` が `x > 3` を、`double` が `x * 2` を返す関数なら、次の式は `[8,10]` になります。
+
+```text
+map (filter [[1,2,3,4,5]] with [big]) with [double]
+```
+
+同じ処理は、Structured Dataの `for each` でも書けます。結果をためるデータを用意し、1つずつ取り出して、選んで、足します。
+
+```text
+parse JSON [[1,2,3,4,5]] as [numbers]
+parse JSON [[]] as [result]
+for each in [numbers] at path [$] max [1000]
+  if <(current value JSON) > [3]> then
+    append JSON ((current value JSON) * (2)) to [result] at [$]
+```
+
+- 関数の引数は、定義の順に使います。`map` と `filter` は1番目に項目、2番目の引数があれば0から数えた番号を渡します。`reduce` は1番目にそれまでの結果、2番目に項目を渡します。必須の引数が3つ以上ある関数は使えません。
+- 項目は、1つずつ順に処理します。配列は1000件までです。
+- `filter` に使う関数は、真か偽を返す必要があります。
+- 失敗した項目があると、そこで止まって空文字を返します。`last function error` に、0から数えた番号と理由が入ります。
+- 「画面を更新しながら」の関数と、素のTurboWarpでは、1項目ごとに1フレーム以上かかります。
 
 ## ブロックでSchemaを組み立てる
 

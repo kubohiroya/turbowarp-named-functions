@@ -131,6 +131,21 @@
       ]
     },
     {
+      "opcode": "filterList",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionNames"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "functionArgument",
       "blockType": "REPORTER",
       "arguments": [
@@ -181,9 +196,43 @@
       "arguments": []
     },
     {
+      "opcode": "mapList",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionNames"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "namedArgument",
       "blockType": "REPORTER",
       "arguments": []
+    },
+    {
+      "opcode": "reduceList",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionNames"
+        },
+        {
+          "id": "INITIAL",
+          "type": "STRING"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        }
+      ]
     },
     {
       "opcode": "returnValue",
