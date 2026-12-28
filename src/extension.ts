@@ -1,4 +1,5 @@
-import {applyToList, type ArrayOperation} from './array-functions.js';
+import {applyToList, parseList, type ArrayOperation} from './array-functions.js';
+import {includes, plainMethod, slice, toSpliced, valueMethod, withItem} from './array-methods.js';
 import {callBlockText, callShapeOf, collectArguments, label, readCallShape, type CallShape} from './call-inputs.js';
 import {offerCallBlocks} from './call-block-port.js';
 import {
@@ -12,6 +13,7 @@ import {
   type DefinitionValues
 } from './definition-block.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
+import {offerFunctionValues} from './function-value-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {projectOpcode} from './project-opcode.js';
@@ -70,6 +72,8 @@ export const CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithIn
 export const DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
 export const NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
+/** Opcode of the block that reports a function as a value. */
+export const FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
 /** Every hat that defines a function. */
 export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
@@ -98,6 +102,7 @@ export const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes = {
   property: `${extensionConfig.id}_schemaProperty`,
   propertySchema: `${extensionConfig.id}_schemaPropertySchema`,
   propertyArraySchema: `${extensionConfig.id}_schemaPropertyArraySchema`,
+  propertyFunction: `${extensionConfig.id}_schemaPropertyFunction`,
   constraint: `${extensionConfig.id}_schemaConstraint`,
   allowedValues: `${extensionConfig.id}_schemaAllowedValues`,
   additionalProperties: `${extensionConfig.id}_schemaAdditionalProperties`
@@ -147,6 +152,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private disposed = false;
   private readonly withdrawCallBlocks: () => void;
   private readonly withdrawDefinitionBlocks: () => void;
+  private readonly withdrawFunctionValues: () => void;
   private unregisterFixedInputEditors: () => void;
   /**
    * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -195,6 +201,17 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
       definitionBlock: (values) => this.definitionBlock(values)
     });
+    this.withdrawFunctionValues = offerFunctionValues(this.runtime, {
+      opcode: this.inProject(FUNCTION_REFERENCE_OPCODE),
+      functionValue: (targetId, name) => {
+        const target = this.runtime.getTargetById?.(targetId);
+        try {
+          return target && JSON.stringify(this.functions.reference(name, target));
+        } catch {
+          return undefined;
+        }
+      }
+    });
     this.upgradeHats();
     this.runtime.on('PROJECT_LOADED', this.upgradeHats);
     this.runtime.on('PROJECT_CHANGED', this.upgradeHats);
@@ -208,6 +225,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.disposed = true;
     this.withdrawCallBlocks();
     this.withdrawDefinitionBlocks();
+    this.withdrawFunctionValues();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
@@ -293,6 +311,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public schemaPropertyArraySchema(): void {}
 
+  public schemaPropertyFunction(): void {}
+
   public schemaConstraint(): void {}
 
   public schemaAllowedValues(): void {}
@@ -367,7 +387,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       if (!shape) throw new Error('This call block does not say which function it calls.');
       return this.functions.callNow(
         shape.name,
-        collectArguments(shape, args, this.scratch.Cast),
+        collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
         util?.thread ? {caller: util.thread} : {}
       );
     });
@@ -384,6 +404,57 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public reduceList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean> {
     return this.applyFunction('reduce', args, util);
+  }
+
+  // ---- methods of a JavaScript array ---------------------------------------------------------
+
+  public arrayWithFunction(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean> {
+    return this.applyFunction(this.scratch.Cast.toString(args.METHOD) as ArrayOperation, args, util);
+  }
+
+  public arrayTest(args: Args, util?: Util): boolean | Promise<boolean> {
+    const result = this.applyFunction(this.scratch.Cast.toString(args.METHOD) as ArrayOperation, args, util);
+    return result instanceof Promise ? result.then((value) => value === true) : result === true;
+  }
+
+  public arrayReduce(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean> {
+    return this.applyFunction(this.scratch.Cast.toString(args.METHOD) as ArrayOperation, args, util);
+  }
+
+  public arrayForEach(args: Args, util?: Util): void | Promise<void> {
+    const result = this.applyFunction('forEach', args, util);
+    if (result instanceof Promise) return result.then(() => undefined);
+  }
+
+  public arrayPlain(args: Args): string | number | boolean {
+    return this.fromList(args, '', (items, text) => toScratchValue(plainMethod(items, text('METHOD'))));
+  }
+
+  public arrayWithValue(args: Args): string | number | boolean {
+    return this.fromList(args, '', (items, text) => toScratchValue(valueMethod(items, text('METHOD'), text('VALUE'))));
+  }
+
+  public arrayIncludes(args: Args): boolean {
+    return this.fromList(args, false, (items, text) => includes(items, text('VALUE')));
+  }
+
+  public arraySlice(args: Args): string {
+    return this.fromList(args, '', (items, text) => JSON.stringify(slice(items, text('START'), text('END'))));
+  }
+
+  public arraySplice(args: Args): string {
+    return this.fromList(args, '', (items, text) =>
+      JSON.stringify(toSpliced(items, text('START'), text('COUNT'), text('ITEMS'))));
+  }
+
+  public arrayReplace(args: Args): string {
+    return this.fromList(args, '', (items, text) => JSON.stringify(withItem(items, text('INDEX'), text('VALUE'))));
+  }
+
+  /** A function as a value: JSON text that a variable can hold and every block here can call. */
+  public functionReference(args: Args, util?: Util): string {
+    return this.guard('', () =>
+      JSON.stringify(this.functions.reference(this.scratch.Cast.toString(args.FUNCTION), util?.thread?.target)));
   }
 
   /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
@@ -509,19 +580,24 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       const name = this.scratch.Cast.toString(args.FUNCTION).trim();
       const caller = util?.thread;
       const options = caller ? {caller} : {};
-      const definition = this.functions.visible(caller?.target).find((candidate) => candidate.name === name);
+      const definition = this.functions.resolve(name, caller?.target)?.definition;
       // Not callable from here: the call itself fails, and says why.
       if (!definition) return this.functions.callNow(name, {}, options);
       return applyToList({
         operation,
         list: this.scratch.Cast.toString(args.LIST),
         previousError: this.lastErrorMessage,
-        ...(operation === 'reduce' ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
+        ...(operation === 'reduce' || operation === 'reduceRight' ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
         definition,
         call: (callArguments) => this.functions.callNow(name, callArguments, options),
         ...(caller ? {isCallerRunning: () => this.runtime.threads.includes(caller)} : {})
       });
     });
+  }
+
+  private fromList<T>(args: Args, fallback: T, read: (items: unknown[], text: (name: string) => string) => T): T {
+    const text = (name: string) => this.scratch.Cast.toString(args[name] ?? '');
+    return this.guard(fallback, () => read(parseList(text('LIST'), this.lastErrorMessage), text));
   }
 
   private settleCall(call: () => CallOutcome): string | number | boolean | Promise<string | number | boolean> {
@@ -591,7 +667,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
           input,
           type === 'boolean'
             ? {type: this.scratch.ArgumentType.BOOLEAN}
-            : type === 'string'
+            : type === 'string' || type === 'function'
               ? {type: this.scratch.ArgumentType.STRING, defaultValue: ''}
               : {type: this.scratch.ArgumentType.NUMBER, defaultValue: 0}
         ])

@@ -14,6 +14,8 @@ export interface SchemaBlockOpcodes {
     propertySchema: string;
     /** `property [NAME] array of schema [SCHEMA] [PRESENCE]` */
     propertyArraySchema: string;
+    /** `property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]`. Missing in older consumers. */
+    propertyFunction?: string;
     /** `limit [KEYWORD] to (VALUE)` */
     constraint: string;
     /** `allowed values [VALUES]` */
