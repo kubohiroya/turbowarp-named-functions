@@ -264,6 +264,16 @@ describe('FunctionDispatcher with the thread execution port', () => {
       .toEqual({state: 'fulfilled', value: 1});
   });
 
+  it('leaves a function that runs frame by frame to the sequencer, whoever calls it', async () => {
+    const {runtime, dispatcher, ran} = setupWithPort({fHat: () => 'done'});
+    const caller = {...runtime.spawnThread('caller'), isCompiled: true};
+    const outcome = dispatcher.invokeNow({name: 'f', args: {}, caller, script: script('fHat'), runMode: 'frames'});
+    expect(outcome.state).toBe('pending');
+    expect(ran).toEqual([]);
+    dispatcher.returnFrom(runtime.threads.at(-1), 1);
+    await expect((outcome as {promise: Promise<unknown>}).promise).resolves.toBe(1);
+  });
+
   it('hands a waiting script to the sequencer and settles when it returns', async () => {
     let waiting: RuntimeThread | undefined;
     const {dispatcher, timers} = setupWithPort({

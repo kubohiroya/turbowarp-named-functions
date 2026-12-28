@@ -160,6 +160,10 @@
             "EXPORT": [
               "none",
               null
+            ],
+            "RUN": [
+              "instant",
+              null
             ]
           },
           "shadow": false,

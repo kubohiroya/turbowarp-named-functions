@@ -26,6 +26,7 @@ import {
   type NamedFunctions,
   type NamedFunctionsOptions,
   type SchemaBlockOpcodes,
+  upgradeLegacyRunModes,
   upgradeLegacyScopes
 } from './composition.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget} from './runtime-types.js';
@@ -81,7 +82,8 @@ const NEW_DEFINITION: DefinitionValues = {
     additionalProperties: false
   }),
   returns: '',
-  exportAs: 'none'
+  exportAs: 'none',
+  runMode: 'instant'
 };
 
 const PALETTE_REFRESH_DELAY_MS = 100;
@@ -111,9 +113,11 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly functions: NamedFunctions;
   private readonly runtime: RuntimeLike;
   private readonly scopeChecked = new WeakSet<RuntimeTarget>();
+  private readonly runModeChecked = new WeakSet<RuntimeTarget>();
   /** Old hats can arrive with a project, an uploaded sprite, or this extension being added. */
-  private readonly upgradeScopes = () => {
+  private readonly upgradeHats = () => {
     upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
+    upgradeLegacyRunModes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.runModeChecked);
   };
   /** The per-function call blocks the palette was last built with, to rebuild it only on a change. */
   private paletteShapes = '';
@@ -170,9 +174,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       argumentOpcode: NAMED_ARGUMENT_OPCODE,
       definitionBlock: (values) => this.definitionBlock(values)
     });
-    this.upgradeScopes();
-    this.runtime.on('PROJECT_LOADED', this.upgradeScopes);
-    this.runtime.on('PROJECT_CHANGED', this.upgradeScopes);
+    this.upgradeHats();
+    this.runtime.on('PROJECT_LOADED', this.upgradeHats);
+    this.runtime.on('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.on('PROJECT_LOADED', this.schedulePaletteRefresh);
     this.runtime.on('PROJECT_CHANGED', this.schedulePaletteRefresh);
     this.runtime.on('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
@@ -182,8 +186,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   public dispose(): void {
     this.withdrawCallBlocks();
     this.withdrawDefinitionBlocks();
-    this.runtime.off?.('PROJECT_LOADED', this.upgradeScopes);
-    this.runtime.off?.('PROJECT_CHANGED', this.upgradeScopes);
+    this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
+    this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
     this.runtime.off?.('PROJECT_CHANGED', this.schedulePaletteRefresh);
     if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);

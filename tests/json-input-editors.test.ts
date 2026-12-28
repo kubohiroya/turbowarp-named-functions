@@ -20,6 +20,7 @@ const add: FunctionDefinition = {
   description: '',
   parameters: {type: 'object', properties: {a: {type: 'number'}, b: {type: 'number'}}, required: ['a', 'b']},
   exportAs: 'none',
+  runMode: 'instant',
   targetName: 'Sprite1',
   blockId: 'hat',
   target: {blocks: {_blocks: {}}}

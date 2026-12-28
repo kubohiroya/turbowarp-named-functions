@@ -4,9 +4,9 @@
     {
       "opcode": "defineFunction",
       "blockType": "HAT",
-      "text": "define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT]",
-      "description": "Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE `this sprite only` (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; `all sprites` makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a `define schema` hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation.",
-      "descriptionJa": "名前を持つ関数を定義します。NAME、DESCRIPTION、SCHEMAには文字列を直接書く必要があります。SCOPEを`this sprite only`（新しく置いたハットの既定値）にすると、定義したスプライトまたは背景と、そのクローンのスクリプトからだけ呼べます。`all sprites`にすると、ほかのスプライトや背景、ツールからも呼べます。SCOPEができる前に保存したハットは`all sprites`として扱います。SCHEMAとRETURNSには、JSON Schema文字列、または`define schema`ハットの名前（Name@1.0.0の形でバージョン固定も可）を書けます。RETURNSは任意で、空欄なら戻り値を検証しません。",
+      "text": "define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT] run [RUN]",
+      "description": "Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SCOPE `this sprite only` (the default for new hats) makes the function callable only from scripts of this sprite or the stage that defines it, and its clones; `all sprites` makes it callable from everywhere, including tools. Hats saved before SCOPE existed are for all sprites. SCHEMA and RETURNS each take JSON Schema text or the name of a `define schema` hat, optionally pinned as Name@1.0.0. RETURNS is optional; leave it blank to disable return validation. RUN decides how the script runs on the TurboWarp Plus runtime: `all at once` finishes inside the calling block, compiled even when the compiler is off, and suits calculation and recursion; `frame by frame` runs it as its own script, so motion and other changes on the stage are drawn along the way, and the caller waits. Hats saved before RUN existed run all at once.",
+      "descriptionJa": "名前を持つ関数を定義します。NAME、DESCRIPTION、SCHEMAには文字列を直接書く必要があります。SCOPEを`this sprite only`（新しく置いたハットの既定値）にすると、定義したスプライトまたは背景と、そのクローンのスクリプトからだけ呼べます。`all sprites`にすると、ほかのスプライトや背景、ツールからも呼べます。SCOPEができる前に保存したハットは`all sprites`として扱います。SCHEMAとRETURNSには、JSON Schema文字列、または`define schema`ハットの名前（Name@1.0.0の形でバージョン固定も可）を書けます。RETURNSは任意で、空欄なら戻り値を検証しません。RUNは、TurboWarp Plusのランタイムでのスクリプトの動かし方です。`all at once`は、呼び出したブロックの中で最後まで一気に実行します。コンパイラを使わない設定でもその関数はコンパイルするので、計算や再帰に向きます。`frame by frame`は独立したスクリプトとして動かすので、動きなどの途中の変化が画面に描かれ、呼び出し側は終わるまで待ちます。RUNができる前に保存したハットは`all at once`として扱います。",
       "arguments": {
         "NAME": {
           "type": "STRING",
@@ -33,6 +33,11 @@
           "type": "STRING",
           "defaultValue": "none",
           "menu": "exportModes"
+        },
+        "RUN": {
+          "type": "STRING",
+          "defaultValue": "instant",
+          "menu": "runModes"
         }
       }
     },
@@ -41,8 +46,8 @@
       "blockType": "HAT",
       "dynamic": true,
       "text": "define my_function [ARG1] [ARG2]",
-      "description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, and export of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; use `function argument` there.",
-      "descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では`function argument`を使ってください。",
+      "description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; use `function argument` there.",
+      "descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では`function argument`を使ってください。",
       "arguments": {
         "ARG1": {
           "type": "STRING",
@@ -401,6 +406,19 @@
         {
           "text": "this sprite only",
           "value": "sprite"
+        }
+      ]
+    },
+    "runModes": {
+      "acceptReporters": false,
+      "items": [
+        {
+          "text": "all at once",
+          "value": "instant"
+        },
+        {
+          "text": "frame by frame",
+          "value": "frames"
         }
       ]
     },

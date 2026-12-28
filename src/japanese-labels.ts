@@ -4,7 +4,7 @@
  * share that function, and would erase each other's labels.
  */
 export const japaneseLabels: Readonly<Record<string, string>> = {
-  defineFunction: '関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT]',
+  defineFunction: '関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT] 実行 [RUN]',
   defineSchema: 'Schema [NAME] 版 [VERSION] を定義する',
   schemaProperty: 'プロパティ [NAME] 型 [TYPE] [PRESENCE]',
   schemaPropertySchema: 'プロパティ [NAME] Schema [SCHEMA] [PRESENCE]',
@@ -31,6 +31,8 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
 export const japaneseMenuTexts: Readonly<Record<string, string>> = {
   'all sprites': 'すべてのスプライト',
   'this sprite only': 'このスプライトのみ',
+  'all at once': '一気に',
+  'frame by frame': '画面を更新しながら',
   '(no functions)': '（関数がありません）'
 };
 

@@ -1,4 +1,5 @@
 import type {RuntimeLike, RuntimeTarget, RuntimeThread, ThreadExecutionPort} from './runtime-types.js';
+import type {FunctionRunMode} from './function-registry.js';
 import {validateAgainstSchema} from './schema-validator.js';
 
 /**
@@ -10,10 +11,14 @@ import {validateAgainstSchema} from './schema-validator.js';
  * (for a promise or a timer) or when calls nest deeper than `MAX_SYNC_DEPTH`; the call then settles
  * later. Beyond that depth calls keep working, one frame at a time.
  *
- * A call from a script that the interpreter runs also settles later. The interpreter keeps the inputs it
- * has evaluated in one object per block, shared by every thread. A function that ran inside the call
- * could reach the same block again, by recursion or through a shared custom block, and overwrite the
- * inputs the caller still needs. While a script waits for a promise, the VM keeps them on its thread.
+ * The interpreter keeps the inputs it has evaluated in one object per block, shared by every thread. An
+ * interpreted function that ran inside a call from an interpreted script, direct or through other
+ * functions, could reach the same block again and overwrite the inputs the caller still needs. Compiled
+ * code keeps its values to itself, so the function is compiled when the project's compiler is off. When
+ * that fails, the call settles later: while a script waits for a promise, the VM keeps its inputs on its
+ * thread.
+ *
+ * A function that runs `frames` is always left to the sequencer, so the stage is redrawn as it goes.
  *
  * Without the port (stock TurboWarp), a call starts every `define function` hat; the hat predicate lets
  * only the script whose NAME matches the invocation being started continue, and binds that thread to
@@ -31,6 +36,8 @@ export interface FunctionDispatcherOptions {
   hatOpcodes: readonly string[];
   /** Names that have a `define function` hat. Used to fail fast on unknown names. */
   knownNames: () => ReadonlySet<string>;
+  /** Compile a function that the VM left to the interpreter. Default true. */
+  compileFunctions?: boolean;
   timeoutMs?: number;
   setTimer?: (callback: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -49,6 +56,8 @@ export interface InvokeRequest {
   caller?: RuntimeThread | undefined;
   returnSchema?: unknown;
   script?: FunctionScript | undefined;
+  /** Default `instant`. */
+  runMode?: FunctionRunMode | undefined;
 }
 
 /** A call that settled while it was made, or the promise of one that settles later. */
@@ -94,6 +103,8 @@ export class FunctionDispatcher {
   private readonly direct = new Set<Invocation>();
   private readonly byThread = new Map<RuntimeThread, Invocation>();
   private readonly port: ThreadExecutionPort | null;
+  /** Interpreted scripts whose calling block is on the JavaScript stack right now. */
+  private interpretedCallers = 0;
   private starting: Invocation | null = null;
   private step = 0;
   private readonly timeoutMs: number;
@@ -115,7 +126,7 @@ export class FunctionDispatcher {
     runtime.on('PROJECT_STOP_ALL', this.onStopAll);
   }
 
-  /** True when calls from compiled scripts run inside the calling block. Any function may then recurse. */
+  /** True when calls can run inside the calling block. Any function may then recurse. */
   public get runsSynchronously(): boolean {
     return this.port !== null;
   }
@@ -130,8 +141,8 @@ export class FunctionDispatcher {
 
   /**
    * Starts a named function and reports right away whether it already settled. With the port and a
-   * `script`, a function that does not wait settles before this returns, unless the interpreter runs
-   * the caller.
+   * `script`, a function that does not wait settles before this returns, unless it runs `frames` or
+   * neither it nor its caller is compiled.
    */
   public invokeNow(request: InvokeRequest): CallOutcome {
     const {name, caller} = request;
@@ -217,8 +228,8 @@ export class FunctionDispatcher {
       invocation.thread = thread;
       this.byThread.set(thread, invocation);
       this.direct.add(invocation);
-      const runsInsideCall = chain.length <= MAX_SYNC_DEPTH && request.caller?.isCompiled !== false;
-      if (runsInsideCall && port.runNow(thread) === 'done') {
+      const runsInsideCall = request.runMode !== 'frames' && chain.length <= MAX_SYNC_DEPTH;
+      if (runsInsideCall && this.runInsideCall(port, thread, request.caller) === 'done') {
         // The script ended without `return`.
         this.settleWithValue(invocation, null);
       }
@@ -228,6 +239,26 @@ export class FunctionDispatcher {
     if (invocation.outcome) return invocation.outcome;
     this.armTimer(invocation);
     return {state: 'pending', promise: invocation.promise};
+  }
+
+  /** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
+  private runInsideCall(
+    port: ThreadExecutionPort,
+    thread: RuntimeThread,
+    caller: RuntimeThread | undefined
+  ): ReturnType<ThreadExecutionPort['runNow']> | null {
+    if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) {
+      // The VM reports a script it cannot compile, and remembers it until the script changes.
+      thread.tryCompile?.();
+    }
+    const interpretedCaller = caller?.isCompiled === false;
+    if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
+    if (interpretedCaller) this.interpretedCallers += 1;
+    try {
+      return port.runNow(thread);
+    } finally {
+      if (interpretedCaller) this.interpretedCallers -= 1;
+    }
   }
 
   private createInvocation(request: InvokeRequest, chain: readonly string[]): Invocation {

@@ -1,11 +1,13 @@
 // Runs recursive functions on a real headless VM, called from a script, with and without the compiler.
+// Also covers how a function runs: all at once or frame by frame, and compiled on demand or not.
 // See vm-integration.test.ts for SCRATCH_VM_PATH. Needs the thread execution port of the Plus VM.
 import {createRequire} from 'node:module';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {CALL_BLOCKS_PORT, type CallBlocksPort} from '../src/call-block-port.js';
 import {DEFINITION_BLOCKS_PORT, type DefinitionBlock, type DefinitionBlocksPort} from '../src/definition-block-port.js';
 import {NamedFunctionsExtension} from '../src/extension.js';
-import type {RuntimeLike} from '../src/runtime-types.js';
+import {readDefinitionValues} from '../src/definition-block.js';
+import type {RuntimeLike, SerializedBlock} from '../src/runtime-types.js';
 
 const vmPath = process.env.SCRATCH_VM_PATH;
 const ID = 'kubohiroyanamedfunctions';
@@ -15,8 +17,10 @@ interface VM {
   runtime: RuntimeLike & {
     greenFlag(): void;
     _step(): void;
+    requestRedraw(): void;
     getSpriteTargetByName(name: string): {
       id: string;
+      setXY(x: number, y: number, force?: boolean): void;
       lookupVariableByNameAndType(name: string, type: string): {value: unknown};
     };
     getThreadExecutionPort?: unknown;
@@ -69,7 +73,11 @@ const functions: Record<string, Node[]> = {
   fib: [when('2', n()), giveBack(add(call('fib', minus('1')), call('fib', minus('2'))))],
   // Two functions that call each other, each with a value to keep during the call.
   ping: [when('1', '0'), giveBack(add(n(), call('pong', minus('1'))))],
-  pong: [when('1', '0'), giveBack(add(multiply(n(), '100'), call('ping', minus('1'))))]
+  pong: [when('1', '0'), giveBack(add(multiply(n(), '100'), call('ping', minus('1'))))],
+  walk: [
+    node('control_repeat', {TIMES: n()}, {branches: {SUBSTACK: [node('motion_movesteps', {STEPS: '10'})]}}),
+    giveBack(node('motion_xposition'))
+  ]
 };
 
 const schema = '{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}';
@@ -93,9 +101,18 @@ function shownBlocks(vm: VM): ShownBlocks {
 
 const mutation = (blockInfo: unknown) => ({mutation: {tagName: 'mutation', children: [], blockInfo}});
 
-function buildProject(expression: Node, shown?: ShownBlocks) {
+interface RunOptions {
+  /** Functions that run frame by frame. */
+  frames?: string[];
+  /** Functions the VM fails to compile. */
+  uncompilable?: string[];
+  compileFunctions?: boolean;
+}
+
+function buildProject(expression: Node, slow: string[], shown?: ShownBlocks) {
+  const runMode = (name: string) => (slow.includes(name) ? 'frames' : 'instant');
   const define = (name: string): DefinitionBlock => shown!.definitions.definitionBlock({
-    name, scope: 'global', description: name, schema, returns: '', exportAs: 'none'
+    name, scope: 'global', description: name, schema, returns: '', exportAs: 'none', runMode: runMode(name)
   });
   /** The same expression with an argument block, or a call block with an input for `n`. */
   const show = (item: Node): Node => {
@@ -147,7 +164,7 @@ function buildProject(expression: Node, shown?: ShownBlocks) {
       blocks[hat]!.next = placeStack(body, hat);
       continue;
     }
-    script(node(`${ID}_defineFunction`, {NAME: name, DESCRIPTION: name, SCHEMA: schema}, {fields: {EXPORT: ['none', null]}}), body);
+    script(node(`${ID}_defineFunction`, {NAME: name, DESCRIPTION: name, SCHEMA: schema}, {fields: {EXPORT: ['none', null], RUN: [runMode(name), null]}}), body);
   }
   script(node('event_whenflagclicked'), [
     setVariable('result', expression),
@@ -170,6 +187,30 @@ function buildProject(expression: Node, shown?: ShownBlocks) {
   };
 }
 
+/** Makes the VM fail to compile the scripts of these functions, as it does for blocks it cannot compile. */
+function failToCompile(names: string[]): () => void {
+  if (names.length === 0) return () => undefined;
+  interface CompilingThread {
+    topBlock: string;
+    triedToCompile: boolean;
+    target: {blocks: {_blocks: Record<string, SerializedBlock>}};
+    tryCompile(): void;
+  }
+  const threads = createRequire(vmPath as string)('./engine/thread') as {prototype: CompilingThread};
+  const compile = threads.prototype.tryCompile;
+  threads.prototype.tryCompile = function (this: CompilingThread) {
+    const blocks = this.target.blocks._blocks;
+    const hat = blocks[this.topBlock];
+    const text = blocks[hat?.inputs?.NAME?.block ?? '']?.fields?.TEXT?.value;
+    const name = readDefinitionValues(hat?.mutation)?.name ?? text;
+    if (names.includes(String(name))) this.triedToCompile = true;
+    else compile.call(this);
+  };
+  return () => {
+    threads.prototype.tryCompile = compile;
+  };
+}
+
 describe.skipIf(!hasPort()).each([
   {compiler: true, arguments: 'as text'},
   {compiler: false, arguments: 'as text'},
@@ -183,7 +224,7 @@ describe.skipIf(!hasPort()).each([
     });
 
     /** Clicks the green flag and counts the frames until the script has finished. */
-    async function run(expression: Node) {
+    async function run(expression: Node, {frames: slow = [], uncompilable = [], compileFunctions}: RunOptions = {}) {
       vi.stubGlobal('Scratch', {
         BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
         ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
@@ -192,13 +233,22 @@ describe.skipIf(!hasPort()).each([
       });
       const vm = createVM();
       vm.setCompilerOptions({enabled: compiler});
-      const extension = new NamedFunctionsExtension({runtime: vm.runtime});
+      const extension = new NamedFunctionsExtension({
+        runtime: vm.runtime, ...(compileFunctions === undefined ? {} : {compileFunctions})
+      });
+      const restoreCompiler = failToCompile(uncompilable);
       vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
       try {
-        await vm.loadProject(buildProject(expression));
+        await vm.loadProject(buildProject(expression, slow));
         // The call blocks are made from the functions of the project just loaded.
-        if (style === 'as blocks') await vm.loadProject(buildProject(expression, shownBlocks(vm)));
+        if (style === 'as blocks') await vm.loadProject(buildProject(expression, slow, shownBlocks(vm)));
         const sprite = vm.runtime.getSpriteTargetByName('S');
+        // Without a renderer, moving does not ask for the redraw that ends a frame.
+        const move = sprite.setXY.bind(sprite);
+        sprite.setXY = (...position) => {
+          move(...position);
+          vm.runtime.requestRedraw();
+        };
         const read = (name: string) => sprite.lookupVariableByNameAndType(name, '').value;
         vm.runtime.greenFlag();
         let frames = 0;
@@ -209,6 +259,7 @@ describe.skipIf(!hasPort()).each([
         }
         return {result: read('result'), error: read('error'), frames};
       } finally {
+        restoreCompiler();
         extension.dispose();
         vm.quit();
       }
@@ -224,8 +275,36 @@ describe.skipIf(!hasPort()).each([
     ])('keeps the values of the outer call: %s', async (_name, expression, expected) => {
       const {result, error, frames} = await run(expression);
       expect({result: Number(result), error}).toEqual({result: expected, error: ''});
-      // The compiler keeps values in local variables, so the result still arrives in the same frame.
+      // Compiled code keeps values in local variables, so the result arrives in the same frame.
+      expect(frames).toBe(1);
+    });
+
+    it.each([
+      ['one of two that call each other', ['ping'], call('ping', '6'), 912],
+      ['one that calls itself', ['fact'], add(call('fact', '5'), call('fact', '3')), 126],
+      ['every function', ['ping', 'pong', 'fact', 'fib'], call('fib', '6'), 8]
+    ])('keeps the values when some cannot be compiled: %s', async (_name, uncompilable, expression, expected) => {
+      const {result, error} = await run(expression, {uncompilable});
+      expect({result: Number(result), error}).toEqual({result: expected, error: ''});
+    });
+
+    it('does not compile when told not to', async () => {
+      const {result, frames} = await run(call('fact', '5'), {compileFunctions: false});
+      expect(Number(result)).toBe(120);
       if (compiler) expect(frames).toBe(1);
+      else expect(frames).toBeGreaterThan(1);
+    });
+
+    it('draws the way only when the function runs frame by frame', async () => {
+      expect(await run(call('walk', '5'))).toEqual({result: 50, error: '', frames: 1});
+      const slow = await run(call('walk', '5'), {frames: ['walk']});
+      expect(slow).toMatchObject({result: 50, error: ''});
+      expect(slow.frames).toBeGreaterThanOrEqual(5);
+    });
+
+    it('lets functions of both modes call each other', async () => {
+      const {result, error} = await run(call('ping', '6'), {frames: ['pong']});
+      expect({result: Number(result), error}).toEqual({result: 912, error: ''});
     });
   }
 );

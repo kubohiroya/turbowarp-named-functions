@@ -67,7 +67,11 @@ describe('Japanese labels', () => {
     expect(info.menus.functionScopes?.items).toEqual([
       {text: 'すべてのスプライト', value: 'global'}, {text: 'このスプライトのみ', value: 'sprite'}
     ]);
-    expect({...info.menus, functionScopes: null}).toEqual({...english.menus, functionScopes: null});
+    expect(info.menus.runModes?.items).toEqual([
+      {text: '一気に', value: 'instant'}, {text: '画面を更新しながら', value: 'frames'}
+    ]);
+    const separate = {functionScopes: null, runModes: null};
+    expect({...info.menus, ...separate}).toEqual({...english.menus, ...separate});
     expect(english.blocks.map((block) => block.text)).toContain('return [VALUE]');
     vi.stubGlobal('Scratch', {...Scratch, translate: Object.assign((text: string) => text, {language: 'ja'})});
     expect(extension.functionMenu()).toEqual([{text: '（関数がありません）', value: ''}]);

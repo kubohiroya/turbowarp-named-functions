@@ -93,9 +93,11 @@ describe('the hat that shows its arguments', () => {
     const put = (...hats: SerializedBlock[]) => {
       for (const block of hats) target.blocks._blocks[block.id] = block;
     };
-    put(hat('new', {name: ' add ', scope: 'sprite', description: 'Adds.', returns: '{"type":"number"}'}), hat('tool', {name: 'tool', exportAs: 'tool', description: 'T'}));
+    put(hat('new', {name: ' add ', scope: 'sprite', description: 'Adds.', returns: '{"type":"number"}'}), hat('tool', {name: 'tool', exportAs: 'tool', description: 'T', runMode: 'frames'}));
     const scan = () => scanFunctionDefinitions([target], FUNCTION_HAT_OPCODES);
     expect(scan().errors).toEqual([]);
+    // Values saved before run modes existed have none.
+    expect(scan().functions.map(({runMode}) => runMode)).toEqual(['instant', 'instant', 'frames']);
     expect(scan().functions).toMatchObject([
       {name: 'add', scope: 'sprite', description: 'Adds.', returns: {type: 'number'}, exportAs: 'none', blockId: 'new'},
       {name: 'old'},

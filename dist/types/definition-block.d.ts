@@ -1,4 +1,4 @@
-import type { FunctionScope } from './function-registry.js';
+import type { FunctionRunMode, FunctionScope } from './function-registry.js';
 import type { BlockUtilityLike } from './runtime-types.js';
 /** The values of a definition, as text: the same ones the inputs of `define function` hold. */
 export interface DefinitionValues {
@@ -10,6 +10,8 @@ export interface DefinitionValues {
     /** As `schema`; empty when the function does not declare what it returns. */
     returns: string;
     exportAs: 'tool' | 'none';
+    /** Left out by blocks and editors from before run modes: `instant`. */
+    runMode?: FunctionRunMode;
 }
 export interface ShownArgument {
     input: string;

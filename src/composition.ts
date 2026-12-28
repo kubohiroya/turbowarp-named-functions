@@ -28,6 +28,7 @@ export type {
   FunctionDefinition,
   FunctionScan,
   FunctionScanOptions,
+  FunctionRunMode,
   FunctionScope,
   FunctionTool,
   ResolvedFunction
@@ -38,6 +39,7 @@ export {
   sameSprite,
   scanFunctionDefinitions,
   toFunctionTools,
+  upgradeLegacyRunModes,
   upgradeLegacyScopes,
   visibleFunctions
 } from './function-registry.js';
@@ -82,6 +84,11 @@ export interface NamedFunctionsOptions {
    * RETURNS accept JSON text only, exactly as before.
    */
   schemaBlockOpcodes?: SchemaBlockOpcodes;
+  /**
+   * Compiles a function the VM left to the interpreter, because the compiler is off, so that it can run
+   * inside the calling block. Default true. Applies to functions that run `instant`.
+   */
+  compileFunctions?: boolean;
   timeoutMs?: number;
   /** Maximum concurrently running `start`ed calls; further starts wait for a slot. Default 8. */
   maxInFlight?: number;
@@ -107,10 +114,11 @@ export interface NamedFunctions {
   /**
    * Calls a function and reports at once whether it already settled. On the TurboWarp Plus VM, a
    * function that does not wait settles before this returns, so a block can report its result in
-   * the same step. A call whose caller runs in the interpreter, without the compiler, settles later.
+   * the same step. A function that runs `frames`, or that cannot be compiled and is called from the
+   * interpreter, settles later.
    */
   callNow(name: string, args: unknown, options?: CallOptions): CallOutcome;
-  /** True when functions may recurse and calls from compiled scripts run inside the calling block (TurboWarp Plus VM). */
+  /** True when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). */
   readonly runsSynchronously: boolean;
   /** Starts a function and returns a reference to await later. */
   start(name: string, args: unknown, options?: CallOptions): PromiseRef;
@@ -157,6 +165,7 @@ class NamedFunctionsImpl implements NamedFunctions {
     const dispatcherOptions = {
       hatOpcodes: this.hatOpcodes,
       knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
+      ...(options.compileFunctions === undefined ? {} : {compileFunctions: options.compileFunctions}),
       ...(options.timeoutMs === undefined ? {} : {timeoutMs: options.timeoutMs}),
       ...(options.setTimer ? {setTimer: options.setTimer} : {}),
       ...(options.clearTimer ? {clearTimer: options.clearTimer} : {})
@@ -227,7 +236,8 @@ class NamedFunctionsImpl implements NamedFunctions {
       args,
       caller: options.caller,
       returnSchema: definition.returns,
-      script: {target: runAs, blockId: definition.blockId}
+      script: {target: runAs, blockId: definition.blockId},
+      runMode: definition.runMode
     });
   }
 
