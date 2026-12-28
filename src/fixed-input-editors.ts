@@ -131,6 +131,12 @@ const nameBinding = (scope: FunctionScope, conflicts: NameConflictCheck): FixedI
   }
 });
 
+/** Names the hat by its function; its own labels are long and leave the name out. */
+const functionTitle = (name: string, japanese: boolean): string => {
+  if (!name) return japanese ? '関数の定義' : 'function definition';
+  return japanese ? `関数 ${name}` : `function ${name}`;
+};
+
 /** Changes only what the form shows; the saved values stay the same. */
 const inJapanese = (binding: FixedInputBinding): FixedInputBinding => {
   const {argument, control} = binding;
@@ -176,7 +182,10 @@ export function createFixedInputEditorDefinitions(
     }],
     validationContext: () => ({consumerId: extensionConfig.id, nowMs: Date.now(), settings: null})
   });
-  return [dialog('defineFunction'), {
+  return [{
+    ...dialog('defineFunction'),
+    blockName: (snapshot) => functionTitle(literalAt(snapshot, 'NAME').trim(), japanese)
+  }, {
     ...dialog('defineFunctionWithArguments'),
     store: {
       read: (blockInfo) => {
