@@ -278,6 +278,40 @@ Calls a function with one input per argument, so variables and other blocks can 
 | `ARG1` | Number, default: `0` |
 | `ARG2` | Number, default: `0` |
 
+### `map [LIST] with [FUNCTION]`
+
+Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `mapList` |
+| `LIST` | String, default: `[1,2,3]` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
+### `filter [LIST] with [FUNCTION]`
+
+Calls the function for each item of a JSON array, in order, and reports a JSON array of the items for which it returned true. The function receives the same arguments as with `map` and must return true or false; any other result is an error.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `filterList` |
+| `LIST` | String, default: `[1,2,3]` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
+### `reduce [LIST] with [FUNCTION] from [INITIAL]`
+
+Combines the items of a JSON array into one value. The first argument of the function receives the result so far, which starts as INITIAL, and the second receives the item; what it returns is the next result. An empty array reports INITIAL.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `reduceList` |
+| `LIST` | String, default: `[1,2,3]` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+| `INITIAL` | String, default: `0` |
+
 ### `start function [NAME] with [ARGS]`
 
 Starts a function without waiting and reports a promise reference as JSON text.
@@ -362,6 +396,30 @@ Reports the most recent function error, or an empty string.
 | More than 8 started calls at once | Further `start function` calls wait for a free slot. |
 | Project stop | Running calls fail and promise references are cleared. |
 | Invalid `define function` hats (non-literal inputs, invalid schema, duplicate names) | The function is not defined; `function [NAME] defined?` reports false. |
+
+## Apply a function to each item of an array
+
+`map`, `filter`, and `reduce` call a named function for each item of a JSON array. The result is JSON too, so the blocks can be nested. With a function `big` that returns `x > 3` and a function `double` that returns `x * 2`, this reports `[8,10]`:
+
+```text
+map (filter [[1,2,3,4,5]] with [big]) with [double]
+```
+
+`for each` of Structured Data can do the same: prepare data for the result, then take, check, and append one item at a time.
+
+```text
+parse JSON [[1,2,3,4,5]] as [numbers]
+parse JSON [[]] as [result]
+for each in [numbers] at path [$] max [1000]
+  if <(current value JSON) > [3]> then
+    append JSON ((current value JSON) * (2)) to [result] at [$]
+```
+
+- The arguments of the function are used in the order of its definition. `map` and `filter` give the item to the first one, and the number of the item, from 0, to the second one if there is one. `reduce` gives the result so far to the first and the item to the second. A function with three or more required arguments cannot be used.
+- Items are handled one at a time, in order. The array can have up to 1000 items.
+- A function used with `filter` must return true or false.
+- When an item fails, the block stops there and reports empty text. `last function error` has the number of the item, from 0, and the reason.
+- With a function that runs frame by frame, and on stock TurboWarp, each item takes at least one frame.
 
 ## Building a schema from blocks
 

@@ -1,0 +1,246 @@
+import {createRequire} from 'node:module';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {applyToList, MAX_LIST_ITEMS, type ArrayFunctionRequest} from '../src/array-functions.js';
+import type {CallOutcome} from '../src/function-dispatcher.js';
+import {NamedFunctionsExtension} from '../src/extension.js';
+
+const ID = 'kubohiroyanamedfunctions';
+type Json = Record<string, unknown>;
+
+beforeEach(() => {
+  vi.stubGlobal('Scratch', {
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
+    ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
+    Cast: {toString: String, toNumber: Number, toBoolean: Boolean},
+    translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const schema = (names: string[], required = names) => ({
+  type: 'object', properties: Object.fromEntries(names.map((name) => [name, {}])), required
+});
+const done = (value: unknown): CallOutcome => ({state: 'fulfilled', value});
+
+function apply(
+  operation: ArrayFunctionRequest['operation'],
+  list: unknown,
+  names: string[],
+  body: (args: Json) => CallOutcome,
+  more: Partial<ArrayFunctionRequest> = {}
+) {
+  const call = vi.fn(body);
+  const outcome = () => applyToList({
+    operation, list: typeof list === 'string' ? list : JSON.stringify(list),
+    definition: {name: 'f', parameters: schema(names)}, call, ...more
+  });
+  return {call, outcome};
+}
+
+describe('applying a function to a list', () => {
+  const mixed = [1, 'a', true, null, {k: [1]}, [2]];
+
+  it('maps items of every type, with their numbers when the function takes them', () => {
+    expect(apply('map', mixed, ['x'], ({x}) => done(x)).outcome()).toEqual(done(mixed));
+    const {call, outcome} = apply('map', ['a', 'b'], ['x', 'i'], ({x, i}) => done(`${String(x)}${String(i)}`));
+    expect(outcome()).toEqual(done(['a0', 'b1']));
+    expect(call.mock.calls).toEqual([[{x: 'a', i: 0}], [{x: 'b', i: 1}]]);
+  });
+
+  it('keeps the items for which the function is true', () => {
+    expect(apply('filter', mixed, ['x'], ({x}) => done(typeof x === 'object')).outcome()).toEqual(done([null, {k: [1]}, [2]]));
+  });
+
+  it('reports a filter result that is not true or false', () => {
+    const {outcome, call} = apply('filter', [1, 2, 3], ['x'], ({x}) => done(x === 2 ? 'true' : true));
+    expect(outcome()).toMatchObject({state: 'rejected', error: {message: 'Item 1 (from 0): filter needs true or false from f, not "true".'}});
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it('reduces in order', () => {
+    expect(apply('reduce', ['a', 'b'], ['sum', 'x'], ({sum, x}) => done(`(${String(sum)}${String(x)})`), {initial: ''}).outcome())
+      .toEqual(done('((a)b)'));
+  });
+
+  it('handles an empty list without calling the function', () => {
+    for (const [operation, expected] of [['map', []], ['filter', []], ['reduce', 7]] as const) {
+      const {call, outcome} = apply(operation, [], ['a', 'b'], () => done(1), {initial: 7});
+      expect(outcome()).toEqual(done(expected));
+      expect(call).not.toHaveBeenCalled();
+    }
+  });
+
+  it('passes an argument with a special name', () => {
+    const definition = {name: 'f', parameters: schema(['__proto__'])};
+    Object.defineProperty(definition.parameters.properties, '__proto__', {value: {}, enumerable: true});
+    const {call, outcome} = apply('map', [5], [], () => done(1), {definition});
+    outcome();
+    expect(Object.keys(call.mock.calls[0]![0])).toEqual(['__proto__']);
+  });
+
+  it('stops at the first item that fails', () => {
+    const {call, outcome} = apply('map', [1, 2, 3], ['x'], ({x}) =>
+      x === 2 ? {state: 'rejected', error: new Error('bad')} : done(x));
+    expect(outcome()).toMatchObject({state: 'rejected', error: {message: 'Item 1 (from 0): bad'}});
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for each call before the next one', async () => {
+    let running = 0;
+    const {outcome} = apply('map', [1, 2, 3, 4], ['x'], ({x}) => {
+      if (x === 3) return done(x);
+      expect(running++).toBe(0);
+      return {state: 'pending', promise: Promise.resolve().then(() => (running--, x))};
+    });
+    const pending = outcome();
+    expect(pending.state).toBe('pending');
+    expect(await (pending as {promise: Promise<unknown>}).promise).toEqual([1, 2, 3, 4]);
+  });
+
+  it('names the item once when a call fails later, and does not go on', async () => {
+    const {call, outcome} = apply('map', [1, 2, 3], ['x'], ({x}) => ({
+      state: 'pending', promise: x === 2 ? Promise.reject(new Error('late')) : Promise.resolve(x)
+    }));
+    await expect((outcome() as {promise: Promise<unknown>}).promise).rejects.toThrow(/^Item 1 \(from 0\): late$/);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not go on when the calling script is gone', async () => {
+    const {call, outcome} = apply('map', [1, 2], ['x'], ({x}) => ({state: 'pending', promise: Promise.resolve(x)}), {
+      isCallerRunning: () => false
+    });
+    await expect((outcome() as {promise: Promise<unknown>}).promise).rejects.toThrow('stopped');
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses what is not a list, a list that is too long, and a function that does not fit', () => {
+    const make = (list: unknown, names = ['x'], operation: 'map' | 'reduce' = 'map') => apply(operation, list, names, () => done(1)).outcome;
+    for (const text of ['', 'abc', '5', '{"0":1}', 'null']) expect(make(text)).toThrow('The list must be a JSON array');
+    const long = Array.from({length: MAX_LIST_ITEMS + 1}, () => 0);
+    expect(make(long)).toThrow('The list has 1001 items; the limit is 1000.');
+    expect(make(long.slice(1))()).toMatchObject({state: 'fulfilled'});
+    expect(make([1], [])).toThrow('f has no arguments.');
+    expect(make([1], ['x'], 'reduce')).toThrow('f has 1 argument.');
+    expect(make([1], ['a', 'b', 'c'])).toThrow('f also needs c.');
+    const optional = {definition: {name: 'f', parameters: schema(['a', 'b', 'c'], ['a'])}};
+    expect(apply('map', [1], [], () => done(1), optional).outcome()).toEqual(done([1]));
+  });
+});
+
+// See vm-integration.test.ts for SCRATCH_VM_PATH.
+const vmPath = process.env.SCRATCH_VM_PATH;
+
+describe.skipIf(!vmPath).each([
+  {compiler: true, port: true, mode: 'instant'},
+  {compiler: false, port: true, mode: 'instant'},
+  {compiler: true, port: true, mode: 'frames'},
+  {compiler: false, port: true, mode: 'frames'},
+  {compiler: true, port: false, mode: 'instant'},
+  {compiler: false, port: false, mode: 'instant'}
+])('on a real VM (compiler: $compiler, Plus port: $port, run: $mode)', ({compiler, port, mode}) => {
+  type Expression = string | {op: string; inputs?: Record<string, Expression>; fields?: Record<string, string>};
+  const own = (opcode: string, inputs: Record<string, Expression>, fields: Record<string, string> = {}): Expression =>
+    ({op: `${ID}_${opcode}`, inputs, fields});
+  const argument = (PATH: string) => own('functionArgument', {PATH});
+  const op = (opcode: string, inputs: Record<string, Expression>): Expression => ({op: `operator_${opcode}`, inputs});
+  const list = (kind: 'map' | 'filter' | 'reduce', LIST: Expression, FUNCTION: string, INITIAL?: string) =>
+    own(`${kind}List`, {LIST, FUNCTION, ...(INITIAL === undefined ? {} : {INITIAL})});
+
+  const functions: Array<[string, string[], Expression]> = [
+    ['double', ['x'], op('multiply', {NUM1: argument('x'), NUM2: '2'})],
+    ['big', ['x'], op('gt', {OPERAND1: argument('x'), OPERAND2: '3'})],
+    ['add', ['a', 'b'], op('add', {NUM1: argument('a'), NUM2: argument('b')})],
+    // Uses these blocks inside a function that `map` calls.
+    ['total', ['row'], list('reduce', argument('row'), 'add', '0')],
+    ['label', ['x'], op('join', {STRING1: '#', STRING2: argument('x')})]
+  ];
+
+  async function evaluate(expression: Expression): Promise<{result: unknown; error: unknown}> {
+    const blocks: Record<string, Json> = {};
+    let count = 0;
+    const add = (value: Exclude<Expression, string>, parent: string | null, extra: Json = {}): string => {
+      const id = `b${count++}`;
+      const inputs: Json = {};
+      blocks[id] = {
+        opcode: value.op, next: null, parent, inputs, shadow: false, topLevel: parent === null, x: 0, y: 0,
+        fields: Object.fromEntries(Object.entries(value.fields ?? {}).map(([name, text]) => [name, [text, null]])), ...extra
+      };
+      for (const [name, input] of Object.entries(value.inputs ?? {})) {
+        if (name === 'FUNCTION') (blocks[id]!.fields as Json).FUNCTION = [input, null];
+        else inputs[name] = typeof input === 'string' ? [1, [10, input]] : [3, add(input, id), [10, '']];
+      }
+      return id;
+    };
+    const script = (statements: Array<Exclude<Expression, string>>, variables: Array<string | undefined> = []) => {
+      let previous: string | null = null;
+      statements.forEach((statement, index) => {
+        const name = variables[index];
+        const id: string = add(statement, previous, name ? {fields: {VARIABLE: [name, `v-${name}`]}} : {});
+        if (previous) blocks[previous]!.next = id;
+        previous = id;
+      });
+    };
+    for (const [name, names, body] of functions) {
+      script([
+        own('defineFunction', {NAME: name, DESCRIPTION: name, SCHEMA: JSON.stringify(schema(names)), RETURNS: ''},
+          {SCOPE: 'sprite', EXPORT: 'none', RUN: mode}) as Exclude<Expression, string>,
+        own('returnValue', {VALUE: body}) as Exclude<Expression, string>
+      ]);
+    }
+    script([
+      {op: 'event_whenflagclicked'},
+      {op: 'data_setvariableto', inputs: {VALUE: expression}},
+      {op: 'data_setvariableto', inputs: {VALUE: own('lastError', {})}}
+    ], [undefined, 'result', 'error']);
+    const asset = 'cd21514d0531fdffb22204e0ec5ed84a';
+    const base = {
+      variables: {}, lists: {}, broadcasts: {}, comments: {}, currentCostume: 0, sounds: [], volume: 100, layerOrder: 0,
+      costumes: [{name: 'c', assetId: asset, md5ext: `${asset}.svg`, dataFormat: 'svg', rotationCenterX: 0, rotationCenterY: 0}]
+    };
+    const vm = new (createRequire(import.meta.url)(vmPath as string) as new () => any)(); // eslint-disable-line @typescript-eslint/no-explicit-any
+    vm.setCompilerOptions({enabled: compiler});
+    if (!port) vm.runtime.getThreadExecutionPort = undefined;
+    const extension = new NamedFunctionsExtension({runtime: vm.runtime});
+    vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
+    try {
+      await vm.loadProject({
+        targets: [
+          {...base, isStage: true, name: 'Stage', blocks: {}, tempo: 60, videoTransparency: 50, videoState: 'off', textToSpeechLanguage: null},
+          {
+            ...base, isStage: false, name: 'S', blocks, layerOrder: 1, visible: true, x: 0, y: 0, size: 100, direction: 90,
+            draggable: false, rotationStyle: 'all around',
+            variables: {'v-result': ['result', 'unset'], 'v-error': ['error', 'unset']}
+          }
+        ],
+        monitors: [], extensions: [ID], meta: {semver: '3.0.0', vm: '0.2.0', agent: 'test'}
+      });
+      const read = (name: string) => vm.runtime.getSpriteTargetByName('S').lookupVariableByNameAndType(name, '').value;
+      vm.runtime.greenFlag();
+      for (let step = 0; step < 200 && read('error') === 'unset'; step++) {
+        vm.runtime._step();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      return {result: read('result'), error: read('error')};
+    } finally {
+      extension.dispose();
+      vm.quit();
+    }
+  }
+
+  it('chains the blocks', async () => {
+    expect(await evaluate(list('map', list('filter', '[1,2,3,4,5]', 'big'), 'double'))).toEqual({result: '[8,10]', error: ''});
+    expect(await evaluate(list('reduce', list('map', '[1,2,3]', 'double'), 'add', '100'))).toEqual({result: 112, error: ''});
+  });
+
+  it('can be used inside a function that map calls', async () => {
+    expect(await evaluate(list('map', '[[1,2],[],[3,4,5]]', 'total'))).toEqual({result: '[3,0,12]', error: ''});
+  });
+
+  it('reports why it failed', async () => {
+    expect(await evaluate(list('filter', '[4]', 'label'))).toEqual({
+      result: '', error: 'Item 0 (from 0): filter needs true or false from label, not "#4".'
+    });
+    expect(await evaluate(list('map', 'x', 'double'))).toEqual({result: '', error: 'The list must be a JSON array, such as [1,2,3].'});
+    expect(await evaluate(list('map', '[1]', 'nothing'))).toEqual({result: '', error: 'Unknown function: nothing'});
+  });
+});

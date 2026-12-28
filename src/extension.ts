@@ -1,3 +1,4 @@
+import {applyToList, type ArrayOperation} from './array-functions.js';
 import {callBlockText, callShapeOf, collectArguments, label, readCallShape, type CallShape} from './call-inputs.js';
 import {offerCallBlocks} from './call-block-port.js';
 import {
@@ -357,6 +358,19 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     });
   }
 
+  /** Applies a function to every item of an array. See `array-functions.ts`. */
+  public mapList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean> {
+    return this.applyFunction('map', args, util);
+  }
+
+  public filterList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean> {
+    return this.applyFunction('filter', args, util);
+  }
+
+  public reduceList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean> {
+    return this.applyFunction('reduce', args, util);
+  }
+
   /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
   public functionMenu(targetId?: string | null): Array<{text: string; value: string}> {
     const target = targetId ? this.runtime.getTargetById?.(targetId) : undefined;
@@ -470,6 +484,29 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         util?.thread ? {caller: util.thread} : {}
       )
     );
+  }
+
+  private applyFunction(
+    operation: ArrayOperation,
+    args: Args,
+    util?: Util
+  ): string | number | boolean | Promise<string | number | boolean> {
+    return this.settleCall(() => {
+      const name = Scratch.Cast.toString(args.FUNCTION).trim();
+      const caller = util?.thread;
+      const options = caller ? {caller} : {};
+      const definition = this.functions.visible(caller?.target).find((candidate) => candidate.name === name);
+      // Not callable from here: the call itself fails, and says why.
+      if (!definition) return this.functions.callNow(name, {}, options);
+      return applyToList({
+        operation,
+        list: Scratch.Cast.toString(args.LIST),
+        ...(operation === 'reduce' ? {initial: parseJsonOrText(Scratch.Cast.toString(args.INITIAL))} : {}),
+        definition,
+        call: (callArguments) => this.functions.callNow(name, callArguments, options),
+        ...(caller ? {isCallerRunning: () => this.runtime.threads.includes(caller)} : {})
+      });
+    });
   }
 
   private settleCall(call: () => CallOutcome): string | number | boolean | Promise<string | number | boolean> {
