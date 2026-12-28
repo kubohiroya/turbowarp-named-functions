@@ -519,8 +519,19 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         ...(operation === 'reduce' ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
         definition,
         call: (callArguments) => this.functions.callNow(name, callArguments, options),
+        nextFrame: () => this.nextFrame(),
         ...(caller ? {isCallerRunning: () => this.runtime.threads.includes(caller)} : {})
       });
+    });
+  }
+
+  private nextFrame(): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        this.runtime.off?.('AFTER_EXECUTE', done);
+        resolve();
+      };
+      this.runtime.on('AFTER_EXECUTE', done);
     });
   }
 

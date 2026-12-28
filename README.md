@@ -285,7 +285,7 @@ Calls a function with one input per argument, so variables and other blocks can 
 
 ### `map [LIST] with [FUNCTION]`
 
-Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.
+Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0.
 
 | Property | Value |
 |---|---|
@@ -421,7 +421,8 @@ for each in [numbers] at path [$] max [1000]
 ```
 
 - The arguments of the function are used in the order of its definition. `map` and `filter` give the item to the first one, and the number of the item, from 0, to the second one if there is one. `reduce` gives the result so far to the first and the item to the second. A function with three or more required arguments cannot be used.
-- Items are handled one at a time, in order. The array can have up to 1000 items.
+- Items are handled one at a time, in order. The number of items is not limited. When handling them takes longer than 0.5 seconds, the block lets the project run a frame before it goes on, so the stage is redrawn and the stop button works. Other scripts run in between.
+- Inside another named function, the whole block has to finish within the 30 seconds that the call of that function can take.
 - A function used with `filter` must return true or false.
 - When an item fails, the block stops there and reports empty text. `last function error` has the number of the item, from 0, and the reason.
 - When the list is empty text, as after a nested block failed, `last function error` also quotes the function error before it.

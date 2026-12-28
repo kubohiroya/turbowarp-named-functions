@@ -19,13 +19,9 @@ var extensionConfig = {
 	docsURI: "https://kubohiroya.github.io/turbowarp-named-functions/",
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
-//#endregion
-//#region src/array-functions.ts
-/** The same limit as `for each` of Structured Data. */
-var MAX_LIST_ITEMS = 1e3;
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 function applyToList(request) {
-	const { operation, call, isCallerRunning } = request;
+	const { operation, call, nextFrame, isCallerRunning } = request;
 	const items = parseList(request.list, request.previousError);
 	const [first, second] = argumentNames(request);
 	const results = [];
@@ -44,44 +40,48 @@ function applyToList(request) {
 		}
 		index += 1;
 	};
-	const failed = (error) => /* @__PURE__ */ new Error(`Item ${index} (from 0): ${error instanceof Error ? error.message : String(error)}`);
-	/** Handles items until a call has to be waited for. */
-	const run = () => {
-		while (index < items.length) try {
-			const outcome = call(argumentsForItem());
-			if (outcome.state === "pending") return {
-				state: "pending",
-				promise: outcome.promise.then(resume, fail)
-			};
-			if (outcome.state === "rejected") throw outcome.error;
-			take(outcome.value);
-		} catch (error) {
-			return {
-				state: "rejected",
-				error: failed(error)
-			};
-		}
-		return {
-			state: "fulfilled",
-			value: operation === "reduce" ? accumulated : results
-		};
-	};
 	const fail = (error) => {
-		throw failed(error);
+		throw new Error(`Item ${index} (from 0): ${error instanceof Error ? error.message : String(error)}`);
 	};
-	const resume = (value) => {
-		try {
-			take(value);
-		} catch (error) {
-			return fail(error);
+	/** Handles items until a call or a frame has to be waited for. Throws when an item fails. */
+	const run = () => {
+		const started = performance.now();
+		while (index < items.length) {
+			try {
+				const outcome = call(argumentsForItem());
+				if (outcome.state === "pending") return () => outcome.promise.then(take).catch(fail);
+				if (outcome.state === "rejected") throw outcome.error;
+				take(outcome.value);
+			} catch (error) {
+				fail(error);
+			}
+			if (index < items.length && performance.now() - started > 500) return nextFrame;
 		}
-		if (isCallerRunning && !isCallerRunning()) throw new Error("The calling script was stopped.");
-		const outcome = run();
-		if (outcome.state === "fulfilled") return outcome.value;
-		if (outcome.state === "rejected") throw outcome.error;
-		return outcome.promise;
+		return null;
 	};
-	return run();
+	const result = () => operation === "reduce" ? accumulated : results;
+	const finish = async (first) => {
+		for (let wait = first; wait; wait = run()) {
+			await wait();
+			if (isCallerRunning && !isCallerRunning()) throw new Error("The calling script was stopped.");
+		}
+		return result();
+	};
+	try {
+		const wait = run();
+		return wait ? {
+			state: "pending",
+			promise: finish(wait)
+		} : {
+			state: "fulfilled",
+			value: result()
+		};
+	} catch (error) {
+		return {
+			state: "rejected",
+			error
+		};
+	}
 }
 var EMPTY_LIST = "The list is empty text. The function error before this was: ";
 function parseList(text, previousError = "") {
@@ -91,7 +91,6 @@ function parseList(text, previousError = "") {
 		list = JSON.parse(text);
 	} catch {}
 	if (!Array.isArray(list)) throw new Error("The list must be a JSON array, such as [1,2,3].");
-	if (list.length > 1e3) throw new Error(`The list has ${list.length} items; the limit is ${MAX_LIST_ITEMS}.`);
 	return list;
 }
 /** The first two arguments of the function, in the order of its definition. */
@@ -1647,8 +1646,8 @@ var block_definitions_default = {
 			"opcode": "mapList",
 			"blockType": "REPORTER",
 			"text": "map [LIST] with [FUNCTION]",
-			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.",
-			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。配列は1000件までです。",
+			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0.",
+			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。",
 			"arguments": {
 				"LIST": {
 					"type": "STRING",
@@ -2893,8 +2892,18 @@ var NamedFunctionsExtension = class {
 				...operation === "reduce" ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
 				definition,
 				call: (callArguments) => this.functions.callNow(name, callArguments, options),
+				nextFrame: () => this.nextFrame(),
 				...caller ? { isCallerRunning: () => this.runtime.threads.includes(caller) } : {}
 			});
+		});
+	}
+	nextFrame() {
+		return new Promise((resolve) => {
+			const done = () => {
+				this.runtime.off?.("AFTER_EXECUTE", done);
+				resolve();
+			};
+			this.runtime.on("AFTER_EXECUTE", done);
 		});
 	}
 	settleCall(call) {

@@ -314,8 +314,8 @@
       "opcode": "mapList",
       "blockType": "REPORTER",
       "text": "map [LIST] with [FUNCTION]",
-      "description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.",
-      "descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。配列は1000件までです。",
+      "description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0.",
+      "descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。",
       "arguments": {
         "LIST": {
           "type": "STRING",

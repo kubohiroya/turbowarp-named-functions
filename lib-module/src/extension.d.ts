@@ -106,6 +106,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private registerEditors;
     private callByName;
     private applyFunction;
+    private nextFrame;
     private settleCall;
     private guard;
     /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
