@@ -13,6 +13,8 @@ export interface ArrayFunctionRequest {
     operation: ArrayOperation;
     /** JSON text of the array. */
     list: string;
+    /** `last function error` before this block: the likely reason for a list that is empty text. */
+    previousError?: string;
     /** Where `reduce` starts. */
     initial?: unknown;
     definition: Pick<FunctionDefinition, 'name' | 'parameters'>;

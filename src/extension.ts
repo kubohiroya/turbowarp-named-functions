@@ -512,6 +512,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       return applyToList({
         operation,
         list: this.scratch.Cast.toString(args.LIST),
+        previousError: this.lastErrorMessage,
         ...(operation === 'reduce' ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
         definition,
         call: (callArguments) => this.functions.callNow(name, callArguments, options),

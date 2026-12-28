@@ -16,6 +16,8 @@ export interface ArrayFunctionRequest {
   operation: ArrayOperation;
   /** JSON text of the array. */
   list: string;
+  /** `last function error` before this block: the likely reason for a list that is empty text. */
+  previousError?: string;
   /** Where `reduce` starts. */
   initial?: unknown;
   definition: Pick<FunctionDefinition, 'name' | 'parameters'>;
@@ -27,7 +29,7 @@ export interface ArrayFunctionRequest {
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 export function applyToList(request: ArrayFunctionRequest): CallOutcome {
   const {operation, call, isCallerRunning} = request;
-  const items = parseList(request.list);
+  const items = parseList(request.list, request.previousError);
   const [first, second] = argumentNames(request);
   const results: unknown[] = [];
   let accumulated = request.initial;
@@ -86,7 +88,13 @@ export function applyToList(request: ArrayFunctionRequest): CallOutcome {
   return run();
 }
 
-function parseList(text: string): unknown[] {
+const EMPTY_LIST = 'The list is empty text. The function error before this was: ';
+
+function parseList(text: string, previousError = ''): unknown[] {
+  // A block that failed reports empty text. The error may also be an older one, so it is only quoted.
+  if (text === '' && previousError !== '') {
+    throw new Error(previousError.startsWith(EMPTY_LIST) ? previousError : EMPTY_LIST + previousError);
+  }
   let list: unknown;
   try {
     list = JSON.parse(text);

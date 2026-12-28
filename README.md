@@ -419,6 +419,7 @@ for each in [numbers] at path [$] max [1000]
 - Items are handled one at a time, in order. The array can have up to 1000 items.
 - A function used with `filter` must return true or false.
 - When an item fails, the block stops there and reports empty text. `last function error` has the number of the item, from 0, and the reason.
+- When the list is empty text, as after a nested block failed, `last function error` also quotes the function error before it.
 - With a function that runs frame by frame, and on stock TurboWarp, each item takes at least one frame.
 
 ## Building a schema from blocks

@@ -85,6 +85,24 @@ describe('applying a function to a list', () => {
     expect(call).toHaveBeenCalledTimes(2);
   });
 
+  it('quotes the error before an empty list, once', () => {
+    const message = (list: string, previousError?: string) => {
+      try {
+        apply('map', list, ['x'], () => done(1), previousError === undefined ? {} : {previousError}).outcome();
+      } catch (error) {
+        return (error as Error).message;
+      }
+      return undefined;
+    };
+    const quoted = 'The list is empty text. The function error before this was: bad';
+    expect(message('', 'bad')).toBe(quoted);
+    expect(message('', quoted)).toBe(quoted);
+    for (const [list, previous] of [['', ''], ['', undefined], ['x', 'bad']] as const) {
+      expect(message(list, previous)).toBe('The list must be a JSON array, such as [1,2,3].');
+    }
+    expect(message('[1]', 'bad')).toBeUndefined();
+  });
+
   it('waits for each call before the next one', async () => {
     let running = 0;
     const {outcome} = apply('map', [1, 2, 3, 4], ['x'], ({x}) => {
@@ -240,6 +258,11 @@ describe.skipIf(!vmPath).each([
     expect(await evaluate(list('filter', '[4]', 'label'))).toEqual({
       result: '', error: 'Item 0 (from 0): filter needs true or false from label, not "#4".'
     });
+    const nested = list('map', list('filter', '[4]', 'label'), 'double');
+    const error = 'The list is empty text. The function error before this was: ' +
+      'Item 0 (from 0): filter needs true or false from label, not "#4".';
+    expect(await evaluate(nested)).toEqual({result: '', error});
+    expect(await evaluate(list('reduce', nested, 'add', '0'))).toEqual({result: '', error});
     expect(await evaluate(list('map', 'x', 'double'))).toEqual({result: '', error: 'The list must be a JSON array, such as [1,2,3].'});
     expect(await evaluate(list('map', '[1]', 'nothing'))).toEqual({result: '', error: 'Unknown function: nothing'});
   });
