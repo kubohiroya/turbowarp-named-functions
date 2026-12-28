@@ -35,6 +35,30 @@ function setup() {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+describe('bundled with other extensions', () => {
+  const bundled = (opcode: string) => opcode.replace('kubohiroyanamedfunctions_', 'bundle_kubohiroyanamedfunctions__');
+
+  it('finds functions and schemas under the opcodes the bundle gave its blocks', () => {
+    vi.stubGlobal('Scratch', {...Scratch, extensions: {projectOpcode: bundled}});
+    const runtime = new FakeRuntime();
+    const extension = new NamedFunctionsExtension({runtime});
+    runtime.targets = [targetWithFunctions(DEFINE_FUNCTION_OPCODE, [{name: 'add', schema: '{"type":"object"}'}])];
+    expect(extension.isDefined({NAME: 'add'})).toBe(false);
+    runtime.targets = [
+      targetWithFunctions(bundled(DEFINE_FUNCTION_OPCODE), [{name: 'add', schema: '{"type":"object"}'}]),
+      targetWithSchemas(
+        [{name: 'Player'}],
+        'Sprite2',
+        Object.fromEntries(
+          Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, bundled(opcode)])
+        ) as unknown as typeof SCHEMA_BLOCK_OPCODES
+      )
+    ];
+    expect(extension.isDefined({NAME: 'add'})).toBe(true);
+    expect(extension.isSchemaDefined({NAME: 'Player'})).toBe(true);
+  });
+});
+
 describe('Japanese labels', () => {
   type Info = {
     blocks: Array<{opcode: string; text: string; arguments: Record<string, unknown>; hideFromPalette?: boolean}>;
