@@ -278,6 +278,41 @@ it('registers the editor again for each project the extension stays loaded for',
   expect(removes.map((remove) => remove.mock.calls.length)).toEqual([1, 1, 1, 1]);expect(register).toHaveBeenCalledTimes(2 * fixedInputEditorDefinitions.length);
 });
 
+it('shows the form in Japanese and changes nothing that is saved', () => {
+  const japanese = createFixedInputEditorDefinitions(conflicts, schemaNames, definitionBlock, true);
+  japanese.forEach((form, index) => {
+    const english = fixedInputEditorDefinitions[index]!;
+    expect(form.bindings.map(({control}) => control!.label)).toEqual(
+      ['名前', '範囲', '説明', '引数の Schema', '戻り値の Schema', '公開', '実行']);
+    const choices = (from: typeof form) => from.bindings.flatMap(({control}) => control!.choices ?? []);
+    expect(choices(form).map(({label}) => label)).toEqual(
+      ['すべてのスプライト', 'このスプライトのみ', 'なし（none）', 'ツール（tool）', '一気に', '画面を更新しながら']);
+    expect(choices(form).map(({value}) => value)).toEqual(choices(english).map(({value}) => value));
+    expect(form.bindings.map(({argument}) => argument)).toEqual(english.bindings.map(({argument}) => argument));
+    // Choosing a scope swaps in another NAME input, which needs the label too.
+    expect(form.branchPolicies!.flatMap(({cases}) => cases.flatMap(({bindings}) => bindings!.map(({control}) => control!.label))))
+      .toEqual(['名前', '名前']);
+    expect(() => createFixedInputEditor(form)).not.toThrow();
+  });
+});
+
+it('registers the forms again when the editor changes its language', () => {
+  const runtime = new FakeRuntime();const live = new Set<typeof options>();
+  const register = vi.fn((form: typeof options) => {live.add(form);return () => {live.delete(form);};});
+  const translate = Object.assign((text: string) => text, {language: 'en'});
+  vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: register}}, translate,
+    BlockType: {}, ArgumentType: {}});
+  const labels = () => [...live].map((form) => form.bindings[0]!.control!.label);
+  const extension = new NamedFunctionsExtension({runtime});
+  extension.getInfo();expect(labels()).toEqual(['NAME', 'NAME']);expect(register).toHaveBeenCalledTimes(2);
+  translate.language = 'ja';extension.getInfo();extension.getInfo();
+  expect(labels()).toEqual(['名前', '名前']);expect(register).toHaveBeenCalledTimes(4);
+  // A disposed runtime has already dropped the forms; the next project brings them back in the new language.
+  runtime.emit('RUNTIME_DISPOSED');translate.language = 'en';extension.getInfo();expect(register).toHaveBeenCalledTimes(4);
+  runtime.emit('PROJECT_LOADED');expect(labels()).toEqual(['NAME', 'NAME']);
+  extension.dispose();translate.language = 'ja';extension.getInfo();expect(labels()).toEqual([]);
+});
+
 it('does not construct function execution state if fixed registration fails', () => {
   const runtime = new FakeRuntime();const on = vi.spyOn(runtime, 'on');
   vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor() {throw new Error('fixed registration failure');}}}});

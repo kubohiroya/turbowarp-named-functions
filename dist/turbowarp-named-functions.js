@@ -688,6 +688,63 @@ function fixedInputSchemaBundle(argument) {
 	};
 }
 //#endregion
+//#region src/japanese-labels.ts
+/**
+* The Japanese labels, by opcode. They are chosen here rather than registered with
+* `Scratch.translate.setup`, which replaces every registered message: extensions bundled into one
+* share that function, and would erase each other's labels.
+*/
+var japaneseLabels = {
+	defineFunction: "関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT] 実行 [RUN]",
+	defineSchema: "Schema [NAME] 版 [VERSION] を定義する",
+	schemaProperty: "プロパティ [NAME] 型 [TYPE] [PRESENCE]",
+	schemaPropertySchema: "プロパティ [NAME] Schema [SCHEMA] [PRESENCE]",
+	schemaPropertyArraySchema: "プロパティ [NAME] Schema [SCHEMA] の配列 [PRESENCE]",
+	schemaConstraint: "[KEYWORD] を [VALUE] に制限する",
+	schemaAllowedValues: "許可する値 [VALUES]",
+	schemaAdditionalProperties: "宣言していないプロパティを許可する [ALLOW]",
+	schemaJson: "Schema [NAME] の JSON",
+	isSchemaDefined: "Schema [NAME] が定義されている",
+	functionArgument: "関数の引数 [PATH]",
+	functionArgumentsJson: "関数の引数の JSON",
+	returnValue: "[VALUE] を返す",
+	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
+	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
+	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
+	awaitResult: "[PROMISE] の結果を待つ",
+	awaitAll: "[PROMISES] のすべての結果を待つ",
+	isSettled: "[PROMISE] が終わった",
+	isDefined: "関数 [NAME] が定義されている",
+	lastError: "最後の関数のエラー"
+};
+/** Menu texts whose saved value is separate, by their English text. */
+var japaneseMenuTexts = {
+	"all sprites": "すべてのスプライト",
+	"this sprite only": "このスプライトのみ",
+	"all at once": "一気に",
+	"frame by frame": "画面を更新しながら",
+	"(no functions)": "（関数がありません）"
+};
+/** The inputs of the definition form, named as in the label of `define function`. */
+var japaneseInputLabels = {
+	NAME: "名前",
+	SCOPE: "範囲",
+	DESCRIPTION: "説明",
+	SCHEMA: "引数の Schema",
+	RETURNS: "戻り値の Schema",
+	EXPORT: "公開",
+	RUN: "実行"
+};
+/** The block shows the saved EXPORT values themselves, so the form keeps them next to the Japanese. */
+var japaneseExportLabels = {
+	none: "なし（none）",
+	tool: "ツール（tool）"
+};
+/** Whether the editor shows Japanese. Read on every call, because the language can change. */
+function isJapanese(translate) {
+	return /^ja(?:-|$)/iu.test(translate?.language ?? "");
+}
+//#endregion
 //#region src/fixed-input-editors.ts
 var exportChoices = ["none", "tool"];
 var scopeChoices = ["global", "sprite"];
@@ -831,13 +888,31 @@ var nameBinding = (scope, conflicts) => ({
 		}] : [];
 	}
 });
+/** Changes only what the form shows; the saved values stay the same. */
+var inJapanese = (binding) => {
+	const { argument, control } = binding;
+	if (!control) return binding;
+	const choiceLabel = (value, label) => (argument === "EXPORT" ? japaneseExportLabels[value] : japaneseMenuTexts[label]) ?? label;
+	return {
+		...binding,
+		control: {
+			...control,
+			label: japaneseInputLabels[argument] ?? argument,
+			...control.choices ? { choices: control.choices.map(({ value, label }) => ({
+				value,
+				label: choiceLabel(String(value), label ?? String(value))
+			})) } : {}
+		}
+	};
+};
 /**
 * The dialog of a hat that defines a function: every input in one save. NAME is validated against the
 * scope chosen in the dialog, so a name already used in that scope disables Save. SCHEMA and RETURNS are
 * edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
 * its mutation, and `definitionBlock` makes that block from them.
 */
-function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock) {
+function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false) {
+	const localize = japanese ? inJapanese : (binding) => binding;
 	const dialog = (hat) => ({
 		apiVersion: 1,
 		extensionId: extensionConfig.id,
@@ -859,7 +934,7 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock) 
 				instant: "all at once",
 				frames: "frame by frame"
 			})
-		],
+		].map(localize),
 		dependencies: [{
 			selector: "SCOPE",
 			dependents: ["NAME"]
@@ -869,11 +944,11 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock) 
 			cases: [{
 				values: ["global"],
 				activeDependents: ["NAME"],
-				bindings: [nameBinding("global", conflicts)]
+				bindings: [localize(nameBinding("global", conflicts))]
 			}, {
 				values: ["sprite"],
 				activeDependents: ["NAME"],
-				bindings: [nameBinding("sprite", conflicts)]
+				bindings: [localize(nameBinding("sprite", conflicts))]
 			}]
 		}],
 		validationContext: () => ({
@@ -947,48 +1022,6 @@ function registerFixedInputEditors(scratch, definitions, runtimeOverride) {
 		throw error;
 	}
 	return dispose;
-}
-//#endregion
-//#region src/japanese-labels.ts
-/**
-* The Japanese labels, by opcode. They are chosen here rather than registered with
-* `Scratch.translate.setup`, which replaces every registered message: extensions bundled into one
-* share that function, and would erase each other's labels.
-*/
-var japaneseLabels = {
-	defineFunction: "関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT] 実行 [RUN]",
-	defineSchema: "Schema [NAME] 版 [VERSION] を定義する",
-	schemaProperty: "プロパティ [NAME] 型 [TYPE] [PRESENCE]",
-	schemaPropertySchema: "プロパティ [NAME] Schema [SCHEMA] [PRESENCE]",
-	schemaPropertyArraySchema: "プロパティ [NAME] Schema [SCHEMA] の配列 [PRESENCE]",
-	schemaConstraint: "[KEYWORD] を [VALUE] に制限する",
-	schemaAllowedValues: "許可する値 [VALUES]",
-	schemaAdditionalProperties: "宣言していないプロパティを許可する [ALLOW]",
-	schemaJson: "Schema [NAME] の JSON",
-	isSchemaDefined: "Schema [NAME] が定義されている",
-	functionArgument: "関数の引数 [PATH]",
-	functionArgumentsJson: "関数の引数の JSON",
-	returnValue: "[VALUE] を返す",
-	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
-	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
-	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
-	awaitResult: "[PROMISE] の結果を待つ",
-	awaitAll: "[PROMISES] のすべての結果を待つ",
-	isSettled: "[PROMISE] が終わった",
-	isDefined: "関数 [NAME] が定義されている",
-	lastError: "最後の関数のエラー"
-};
-/** Menu texts whose saved value is separate, by their English text. */
-var japaneseMenuTexts = {
-	"all sprites": "すべてのスプライト",
-	"this sprite only": "このスプライトのみ",
-	"all at once": "一気に",
-	"frame by frame": "画面を更新しながら",
-	"(no functions)": "（関数がありません）"
-};
-/** Whether the editor shows Japanese. Read on every call, because the language can change. */
-function isJapanese(translate) {
-	return /^ja(?:-|$)/iu.test(translate.language ?? "");
 }
 //#endregion
 //#region src/json-input-editors.ts
@@ -2378,7 +2411,9 @@ var NamedFunctionsExtension = class {
 				this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => void 0);
 			}, PALETTE_REFRESH_DELAY_MS);
 		};
+		this.disposed = false;
 		this.fixedInputEditorsReleased = false;
+		this.formsInJapanese = false;
 		this.releaseFixedInputEditors = () => {
 			this.fixedInputEditorsReleased = true;
 		};
@@ -2421,6 +2456,7 @@ var NamedFunctionsExtension = class {
 		this.runtime.on("PROJECT_LOADED", this.restoreFixedInputEditors);
 	}
 	dispose() {
+		this.disposed = true;
 		this.withdrawCallBlocks();
 		this.withdrawDefinitionBlocks();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
@@ -2434,6 +2470,7 @@ var NamedFunctionsExtension = class {
 		this.unregisterFixedInputEditors();
 	}
 	getInfo() {
+		this.followLanguage();
 		const shapes = this.callShapes();
 		const editedArguments = this.editedArguments();
 		this.paletteShapes = this.paletteKey(shapes, editedArguments);
@@ -2585,8 +2622,15 @@ var NamedFunctionsExtension = class {
 		return this.lastErrorMessage;
 	}
 	/** Registers every data editor; the returned function removes them all. */
+	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
+	followLanguage() {
+		if (this.disposed || this.fixedInputEditorsReleased || isJapanese(Scratch.translate) === this.formsInJapanese) return;
+		this.unregisterFixedInputEditors();
+		this.unregisterFixedInputEditors = this.registerEditors();
+	}
 	registerEditors() {
 		const scratch = typeof Scratch === "undefined" ? {} : Scratch;
+		this.formsInJapanese = isJapanese(scratch.translate);
 		const removers = [];
 		const unregister = () => {
 			for (const remove of removers.splice(0).reverse()) remove();
@@ -2603,7 +2647,7 @@ var NamedFunctionsExtension = class {
 			}, {
 				list: () => schemaNames(this.functions.schemas().schemas),
 				resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-			}, (values) => this.definitionBlock(values)), this.runtime));
+			}, (values) => this.definitionBlock(values), this.formsInJapanese), this.runtime));
 			removers.push(registerJsonInputEditors(scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime));
 		} catch (error) {
 			unregister();

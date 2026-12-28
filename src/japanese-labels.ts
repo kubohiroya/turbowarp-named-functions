@@ -36,7 +36,24 @@ export const japaneseMenuTexts: Readonly<Record<string, string>> = {
   '(no functions)': '（関数がありません）'
 };
 
+/** The inputs of the definition form, named as in the label of `define function`. */
+export const japaneseInputLabels: Readonly<Record<string, string>> = {
+  NAME: '名前',
+  SCOPE: '範囲',
+  DESCRIPTION: '説明',
+  SCHEMA: '引数の Schema',
+  RETURNS: '戻り値の Schema',
+  EXPORT: '公開',
+  RUN: '実行'
+};
+
+/** The block shows the saved EXPORT values themselves, so the form keeps them next to the Japanese. */
+export const japaneseExportLabels: Readonly<Record<string, string>> = {
+  none: 'なし（none）',
+  tool: 'ツール（tool）'
+};
+
 /** Whether the editor shows Japanese. Read on every call, because the language can change. */
-export function isJapanese(translate: {readonly language?: string}): boolean {
-  return /^ja(?:-|$)/iu.test(translate.language ?? '');
+export function isJapanese(translate: {readonly language?: string} | undefined): boolean {
+  return /^ja(?:-|$)/iu.test(translate?.language ?? '');
 }
