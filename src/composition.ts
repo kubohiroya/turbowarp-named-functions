@@ -105,10 +105,10 @@ export interface NamedFunctions {
   /**
    * Calls a function and reports at once whether it already settled. On the TurboWarp Plus VM, a
    * function that does not wait settles before this returns, so a block can report its result in
-   * the same step.
+   * the same step. A call whose caller runs in the interpreter, without the compiler, settles later.
    */
   callNow(name: string, args: unknown, options?: CallOptions): CallOutcome;
-  /** True when calls run inside the calling block and may recurse (TurboWarp Plus VM). */
+  /** True when functions may recurse and calls from compiled scripts run inside the calling block (TurboWarp Plus VM). */
   readonly runsSynchronously: boolean;
   /** Starts a function and returns a reference to await later. */
   start(name: string, args: unknown, options?: CallOptions): PromiseRef;

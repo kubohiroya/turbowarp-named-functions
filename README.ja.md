@@ -349,7 +349,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | かかる時間（TurboWarp Plusのランタイム） | 待ちのない関数は、画面を再描画せずに実行する独自ブロックと同じく、呼び出しの中で終わる。待ちのある関数や、128段より深い入れ子の呼び出しは、後のフレームで結果が出る |
 | かかる時間（素のTurboWarp） | 関数は独立したスクリプトとして動くため、1回の呼び出しに少なくとも1フレームかかる。細かいループには独自ブロックを使う |
 | 同じ関数を続けて呼んだ | TurboWarp Plusのランタイムでは、呼び出しごとに独立して実行する。素のTurboWarpでは、1つずつ順番に実行し、異なる関数は並行して実行する |
-| 関数が直接または別の関数を経由して自分自身を呼んだ | TurboWarp Plusのランタイムでは動く。素のTurboWarpでは`Reentrant call: a -> b -> a`というエラーで失敗するので、再帰には独自ブロックを使う |
+| 関数が直接または別の関数を経由して自分自身を呼んだ | TurboWarp Plusのランタイムでは動く。コンパイラを使わないときは、一回の呼び出しに1フレーム以上かかるので、深い再帰や多数の呼び出しには時間がかかる。素のTurboWarpでは`Reentrant call: a -> b -> a`というエラーで失敗するので、再帰には独自ブロックを使う |
 | 引数がスキーマに合わない | スクリプトを起動する前に失敗する。どの項目が合わないかは`last function error`でわかる |
 | スクリプトが`return`なしで終わった | 結果は空（`null`）になる |
 | 戻り値がreturns schemaに合わない | 呼び出しが失敗し、`last function error`に期待型とJSON pathが表示される。`return`なしの終了も`null`として検証される |
@@ -423,7 +423,7 @@ Composition APIをimportしても、単独のTurboWarp機能拡張は登録さ�
 
 - `createNamedFunctions` のオプション `timeoutMs`（1回の呼び出しの時間切れ。既定は30000ミリ秒）、`maxInFlight`（同時に動く `start` の数。既定8）、`maxRetainedPromises`（`await` 用に残す完了済み結果の数。既定256）、`setTimer` / `clearTimer`（タイマー関数の差し替え。テスト用）。
 - `callNow(name, args, options)` は関数を呼び、すぐ `CallOutcome` を返します。`{state: 'fulfilled', value}`・`{state: 'rejected', error}`・`{state: 'pending', promise}` のいずれかです。TurboWarp Plus のVMでは、待たない関数は返った時点で完了しています。
-- `runsSynchronously` は、呼び出しが呼び出し元のブロックの中で動き再帰できるとき（TurboWarp Plus のVM）に `true` です。
+- `runsSynchronously` は、関数が再帰でき、コンパイルされたスクリプトからの呼び出しがそのブロックの中で動くとき（TurboWarp Plus のVM）に `true` です。コンパイラを使わないスクリプトからの呼び出しは、このときも後のフレームで結果が返ります。
 - `visible(caller)` は、`caller` のスクリプトから呼べる関数を、そのスプライト自身のもの、全スプライト用の順に返します。
 - `validateSchemaDefinition(schema, label)` は不正なスキーマで例外を投げ、`validateAgainstSchema` は値を検査します。どちらも公開しています。
 - 補助として `FUNCTION_NAME_PATTERN`・`SCHEMA_NAME_PATTERN`・`SCHEMA_VERSION_PATTERN`・`parseSchemaReference`・`MAX_SCHEMA_REFERENCE_DEPTH`・`MAX_SYNC_DEPTH`・`resolveFunction`・`visibleFunctions`・`sameSprite`・`toFunctionTools`・`parseJsonOrText`（ブロックの文字列をJSONに、JSONでなければ文字列のまま）・`readArgumentPath`（`items.0.name` のようなドット区切りのパス）・`toScratchValue`（オブジェクトはJSON文字列に、`null` は空文字列に）も公開しています。

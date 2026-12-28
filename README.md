@@ -332,7 +332,7 @@ Reports the most recent function error, or an empty string.
 | Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits, or a call nested deeper than 128 levels, settles on a later frame. |
 | Timing (stock TurboWarp) | Each call takes at least one frame, because the function runs as its own script. Use custom blocks for tight loops. |
 | Several calls to the same function | On the TurboWarp Plus runtime, each call runs on its own. On stock TurboWarp, they run one at a time in order; different functions run concurrently. |
-| A function calls itself, directly or through other functions | Works on the TurboWarp Plus runtime. On stock TurboWarp, the call fails with `Reentrant call: a -> b -> a`; use a custom block for recursion there. |
+| A function calls itself, directly or through other functions | Works on the TurboWarp Plus runtime. Without the compiler, each call takes at least one frame, so deep recursion or many calls take longer. On stock TurboWarp, the call fails with `Reentrant call: a -> b -> a`; use a custom block for recursion there. |
 | Arguments do not match the schema | The call fails before the script starts; `last function error` explains which field. |
 | A return value does not match RETURNS | The call fails; `last function error` reports the expected type and JSON path. Ending without `return` is checked as `null`. |
 | The script ends without `return` | The result is empty (`null`). |
@@ -459,7 +459,7 @@ Beyond the table, the composition object and options expose:
 
 - `createNamedFunctions` options `timeoutMs` (per-call timeout, default 30000), `maxInFlight` (concurrent `start`ed calls, default 8), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
 - `callNow(name, args, options)` calls a function and returns a `CallOutcome` at once: `{state: 'fulfilled', value}`, `{state: 'rejected', error}` or `{state: 'pending', promise}`. On the TurboWarp Plus VM a function that does not wait is already settled when it returns.
-- `runsSynchronously` is `true` when calls run inside the calling block and may recurse (TurboWarp Plus VM).
+- `runsSynchronously` is `true` when functions may recurse and calls from compiled scripts run inside the calling block (TurboWarp Plus VM). A call from a script that runs without the compiler still settles on a later frame.
 - `visible(caller)` lists the functions a script of `caller` can call, its sprite's own functions first, then the all-sprites ones.
 - `validateSchemaDefinition(schema, label)` throws when a schema is malformed; `validateAgainstSchema` checks a value. Both are exported.
 - Smaller helpers are exported too: `FUNCTION_NAME_PATTERN`, `SCHEMA_NAME_PATTERN`, `SCHEMA_VERSION_PATTERN`, `parseSchemaReference`, `MAX_SCHEMA_REFERENCE_DEPTH`, `MAX_SYNC_DEPTH`, `resolveFunction`, `visibleFunctions`, `sameSprite`, `toFunctionTools`, `parseJsonOrText` (block text to JSON, else the string), `readArgumentPath` (dotted path such as `items.0.name`) and `toScratchValue` (objects become JSON text, `null` becomes an empty string).

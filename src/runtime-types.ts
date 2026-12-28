@@ -39,6 +39,8 @@ export interface RuntimeThread {
   /** Where the running blocks are, when it is not the target: the palette has its own container. */
   blockContainer?: {_blocks: Record<string, SerializedBlock>};
   peekStack?(): string | null | undefined;
+  /** Whether the compiler runs the thread. The VM sets it on every thread; false means the interpreter. */
+  isCompiled?: boolean;
 }
 
 /**

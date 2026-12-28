@@ -1419,7 +1419,7 @@ var FunctionDispatcher = class {
 		runtime.on("AFTER_EXECUTE", this.onAfterExecute);
 		runtime.on("PROJECT_STOP_ALL", this.onStopAll);
 	}
-	/** True when calls run inside the calling block and may recurse. */
+	/** True when calls from compiled scripts run inside the calling block. Any function may then recurse. */
 	get runsSynchronously() {
 		return this.port !== null;
 	}
@@ -1437,7 +1437,8 @@ var FunctionDispatcher = class {
 	}
 	/**
 	* Starts a named function and reports right away whether it already settled. With the port and a
-	* `script`, a function that does not wait settles before this returns.
+	* `script`, a function that does not wait settles before this returns, unless the interpreter runs
+	* the caller.
 	*/
 	invokeNow(request) {
 		const { name, caller } = request;
@@ -1510,7 +1511,7 @@ var FunctionDispatcher = class {
 			invocation.thread = thread;
 			this.byThread.set(thread, invocation);
 			this.direct.add(invocation);
-			if (chain.length <= 128 && port.runNow(thread) === "done") this.settleWithValue(invocation, null);
+			if (chain.length <= 128 && request.caller?.isCompiled !== false && port.runNow(thread) === "done") this.settleWithValue(invocation, null);
 		} catch (error) {
 			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
 		}
