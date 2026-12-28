@@ -246,6 +246,17 @@ Calls a function chosen from the functions this sprite can call: its own functio
 | `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
 | `ARGS` | String, default: `{}` |
 
+### `call add a [ARG1] b [ARG2]`
+
+Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with: after changing them in the definition, replace the block with a new one from the palette. Otherwise the same as `call function`.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `callFunctionWithInputs` |
+| `ARG1` | Number, default: `0` |
+| `ARG2` | Number, default: `0` |
+
 ### `start function [NAME] with [ARGS]`
 
 Starts a function without waiting and reports a promise reference as JSON text.
@@ -519,6 +530,15 @@ The icon of `call function`, `call [FUNCTION]`, and `start function` opens a for
 - The stored value is still the JSON text in `ARGS`.
 
 This needs a GUI that includes `@kubohiroya/turbowarp-extension-data-editor` 0.12.0 or later.
+
+## Call blocks with one input per argument
+
+The palette shows a `call` block for each function the edited sprite can call, with one input per argument. For a function `add` with `a` and `b` it is `call add a [ ] b [ ]`, and a variable or an operator can be plugged into each input. The other call blocks are unchanged.
+
+- A function gets a block when every argument is required and has one of the types number, integer, string, or boolean. For any other function, use `call function`.
+- Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
+- The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). A placed block does not follow later changes to the definition: a call with outdated arguments reports an error, and the block has to be replaced with a new one from the palette.
+- The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 
 ## Fixed-input editing form
 

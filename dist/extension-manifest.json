@@ -52,6 +52,20 @@
       ]
     },
     {
+      "opcode": "callFunctionWithInputs",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARG1",
+          "type": "NUMBER"
+        },
+        {
+          "id": "ARG2",
+          "type": "NUMBER"
+        }
+      ]
+    },
+    {
       "opcode": "defineFunction",
       "blockType": "HAT",
       "arguments": [

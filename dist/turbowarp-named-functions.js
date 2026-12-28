@@ -20,6 +20,94 @@ var extensionConfig = {
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
 //#endregion
+//#region src/call-inputs.ts
+var PARAMETER_TYPES = [
+	"number",
+	"integer",
+	"string",
+	"boolean"
+];
+/**
+* The shape for calling a function, or null when a block cannot express it yet: every argument must
+* be required and of a single number, integer, string, or boolean type.
+*/
+function callShapeOf(definition) {
+	const schema = asRecord$1(definition.parameters);
+	if (!schema || schema.type !== "object") return null;
+	const properties = Object.entries(asRecord$1(schema.properties) ?? {});
+	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+	if (required.size !== properties.length) return null;
+	const parameters = [];
+	for (const [name, rule] of properties) {
+		const type = asRecord$1(rule)?.type;
+		if (!required.has(name) || !isParameterType(type)) return null;
+		parameters.push({
+			input: `ARG${parameters.length + 1}`,
+			name,
+			type
+		});
+	}
+	return {
+		name: definition.name,
+		parameters
+	};
+}
+/** Block text such as `call add a [ARG1] b [ARG2]`. */
+function callBlockText(shape, verb) {
+	return [
+		verb,
+		label(shape.name),
+		...shape.parameters.map(({ input, name }) => `${label(name)} [${input}]`)
+	].join(" ");
+}
+/** Reads the shape of the running block, or null when the block carries none. */
+function readCallShape(args, util) {
+	const saved = asRecord$1(asRecord$1((asRecord$1(args.mutation) ?? mutationOnStack(util))?.blockInfo)?.namedFunction);
+	if (!saved || typeof saved.name !== "string" || !Array.isArray(saved.parameters)) return null;
+	const parameters = [];
+	for (const entry of saved.parameters) {
+		const parameter = asRecord$1(entry);
+		if (typeof parameter?.input !== "string" || typeof parameter.name !== "string" || !isParameterType(parameter.type)) return null;
+		parameters.push({
+			input: parameter.input,
+			name: parameter.name,
+			type: parameter.type
+		});
+	}
+	return {
+		name: saved.name,
+		parameters
+	};
+}
+/** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
+function collectArguments(shape, args) {
+	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, convert(args[input], type)]));
+}
+function convert(value, type) {
+	switch (type) {
+		case "number":
+		case "integer": return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
+		case "boolean": return Scratch.Cast.toBoolean(value ?? false);
+		case "string": return Scratch.Cast.toString(value ?? "");
+	}
+}
+function mutationOnStack(util) {
+	const thread = util?.thread;
+	const blockId = thread?.peekStack?.();
+	const blocks = (thread?.blockContainer ?? thread?.target?.blocks)?._blocks;
+	return blockId ? asRecord$1(blocks?.[blockId]?.mutation) : null;
+}
+/** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
+function label(text) {
+	return text.replaceAll("[", "［").replaceAll("]", "］").replaceAll("%", "％");
+}
+function isParameterType(type) {
+	return PARAMETER_TYPES.includes(type);
+}
+function asRecord$1(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
 //#region src/block-literals.ts
 function readLiteralInput(block, blocks, inputName) {
 	const input = block.inputs?.[inputName];
@@ -1106,6 +1194,24 @@ var block_definitions_default = {
 			}
 		},
 		{
+			"opcode": "callFunctionWithInputs",
+			"blockType": "REPORTER",
+			"dynamic": true,
+			"text": "call add a [ARG1] b [ARG2]",
+			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with: after changing them in the definition, replace the block with a new one from the palette. Otherwise the same as `call function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックを置いたときのまま残ります。定義の側で変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+			"arguments": {
+				"ARG1": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				},
+				"ARG2": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
 			"opcode": "startFunction",
 			"blockType": "REPORTER",
 			"text": "start function [NAME] with [ARGS]",
@@ -1930,9 +2036,11 @@ function messageOf$1(error) {
 var blockDefinitions = block_definitions_default.blocks;
 var menuDefinitions = block_definitions_default.menus;
 var DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
+var DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
+var PALETTE_REFRESH_DELAY_MS = 100;
 /** Opcodes of the blocks that make up a `define schema` stack. */
 var SCHEMA_BLOCK_OPCODES = {
-	hat: `${extensionConfig.id}_defineSchema`,
+	hat: DEFINE_SCHEMA_OPCODE,
 	property: `${extensionConfig.id}_schemaProperty`,
 	propertySchema: `${extensionConfig.id}_schemaPropertySchema`,
 	propertyArraySchema: `${extensionConfig.id}_schemaPropertyArraySchema`,
@@ -1947,6 +2055,16 @@ var NamedFunctionsExtension = class {
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
 		this.upgradeScopes = () => {
 			upgradeLegacyScopes(this.runtime.targets, DEFINE_FUNCTION_OPCODE, this.scopeChecked);
+		};
+		this.paletteShapes = "";
+		this.paletteTimer = null;
+		this.schedulePaletteRefresh = () => {
+			if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
+			this.paletteTimer = setTimeout(() => {
+				this.paletteTimer = null;
+				if (JSON.stringify(this.callShapes()) === this.paletteShapes) return;
+				this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => void 0);
+			}, PALETTE_REFRESH_DELAY_MS);
 		};
 		this.fixedInputEditorsReleased = false;
 		this.releaseFixedInputEditors = () => {
@@ -1972,24 +2090,31 @@ var NamedFunctionsExtension = class {
 		this.upgradeScopes();
 		this.runtime.on("PROJECT_LOADED", this.upgradeScopes);
 		this.runtime.on("PROJECT_CHANGED", this.upgradeScopes);
+		this.runtime.on("PROJECT_LOADED", this.schedulePaletteRefresh);
+		this.runtime.on("PROJECT_CHANGED", this.schedulePaletteRefresh);
 		this.runtime.on("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
 		this.runtime.on("PROJECT_LOADED", this.restoreFixedInputEditors);
 	}
 	dispose() {
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeScopes);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeScopes);
+		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
+		this.runtime.off?.("PROJECT_CHANGED", this.schedulePaletteRefresh);
+		if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
 		this.runtime.off?.("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
 		this.runtime.off?.("PROJECT_LOADED", this.restoreFixedInputEditors);
 		this.fixedInputEditorsReleased = false;
 		this.unregisterFixedInputEditors();
 	}
 	getInfo() {
+		const shapes = this.callShapes();
+		this.paletteShapes = JSON.stringify(shapes);
 		return {
 			id: extensionConfig.id,
 			name: Scratch.translate(block_definitions_default.extensionName),
 			docsURI: extensionConfig.docsURI,
 			blockIconURI: extensionConfig.blockIconURI,
-			blocks: blockDefinitions.map((block) => this.toScratchBlock(block)),
+			blocks: blockDefinitions.flatMap((block) => block.dynamic ? this.toCallBlocks(block, shapes) : [this.toScratchBlock(block)]),
 			menus: Object.fromEntries(Object.entries(menuDefinitions).map(([id, menu]) => [id, {
 				acceptReporters: menu.acceptReporters,
 				items: typeof menu.items === "string" ? menu.items : menu.items.map((item) => typeof item === "string" ? item : {
@@ -2055,6 +2180,14 @@ var NamedFunctionsExtension = class {
 	}
 	callFunctionFromMenu(args, util) {
 		return this.callByName(args.FUNCTION, args.ARGS, util);
+	}
+	/** One block per function, with an input for each argument. See `call-inputs.ts`. */
+	callFunctionWithInputs(args, util) {
+		return this.settleCall(() => {
+			const shape = readCallShape(args, util);
+			if (!shape) throw new Error("This call block does not say which function it calls.");
+			return this.functions.callNow(shape.name, collectArguments(shape, args), util?.thread ? { caller: util.thread } : {});
+		});
 	}
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
 	functionMenu(targetId) {
@@ -2135,6 +2268,9 @@ var NamedFunctionsExtension = class {
 		return unregister;
 	}
 	callByName(nameArg, argsArg, util) {
+		return this.settleCall(() => this.functions.callNow(Scratch.Cast.toString(nameArg), parseArguments(Scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
+	}
+	settleCall(call) {
 		const succeed = (result) => {
 			this.lastErrorMessage = "";
 			return toScratchValue(result);
@@ -2144,7 +2280,7 @@ var NamedFunctionsExtension = class {
 			return "";
 		};
 		try {
-			const outcome = this.functions.callNow(Scratch.Cast.toString(nameArg), parseArguments(Scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {});
+			const outcome = call();
 			if (outcome.state === "fulfilled") return succeed(outcome.value);
 			if (outcome.state === "rejected") return fail(outcome.error);
 			return outcome.promise.then(succeed, fail);
@@ -2161,6 +2297,42 @@ var NamedFunctionsExtension = class {
 			this.lastErrorMessage = messageOf(error);
 			return fallback;
 		}
+	}
+	/** The functions the edited sprite can call through a block with one input per argument. */
+	callShapes() {
+		try {
+			return this.functions.visible(this.runtime.getEditingTarget?.() ?? void 0).flatMap((definition) => callShapeOf(definition) ?? []);
+		} catch {
+			return [];
+		}
+	}
+	/**
+	* The VM and the editor learn an opcode from the palette, so a hidden block always declares it.
+	* Without that, a project whose functions are not callable from the edited sprite could not run.
+	*/
+	toCallBlocks(block, shapes) {
+		const toBlock = (shape) => ({
+			opcode: block.opcode,
+			blockType: Scratch.BlockType[block.blockType],
+			isDynamic: true,
+			disableMonitor: true,
+			text: callBlockText(shape, Scratch.translate("call")),
+			arguments: Object.fromEntries(shape.parameters.map(({ input, type }) => [input, type === "boolean" ? { type: Scratch.ArgumentType.BOOLEAN } : type === "string" ? {
+				type: Scratch.ArgumentType.STRING,
+				defaultValue: ""
+			} : {
+				type: Scratch.ArgumentType.NUMBER,
+				defaultValue: 0
+			}])),
+			namedFunction: shape
+		});
+		return [{
+			...toBlock({
+				name: "",
+				parameters: []
+			}),
+			hideFromPalette: true
+		}, ...shapes.map(toBlock)];
 	}
 	toScratchBlock(block) {
 		const scratchBlock = {

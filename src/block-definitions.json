@@ -261,6 +261,24 @@
       }
     },
     {
+      "opcode": "callFunctionWithInputs",
+      "blockType": "REPORTER",
+      "dynamic": true,
+      "text": "call add a [ARG1] b [ARG2]",
+      "description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with: after changing them in the definition, replace the block with a new one from the palette. Otherwise the same as `call function`.",
+      "descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックを置いたときのまま残ります。定義の側で変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+      "arguments": {
+        "ARG1": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        },
+        "ARG2": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        }
+      }
+    },
+    {
       "opcode": "startFunction",
       "blockType": "REPORTER",
       "text": "start function [NAME] with [ARGS]",
