@@ -76,6 +76,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     callFunctionFromMenu(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     /** One block per function, with an input for each argument. See `call-inputs.ts`. */
     callFunctionWithInputs(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** Applies a function to every item of an array. See `array-functions.ts`. */
+    mapList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    filterList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    reduceList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
     functionMenu(targetId?: string | null): Array<{
         text: string;
@@ -92,6 +96,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     /** Registers every data editor; the returned function removes them all. */
     private registerEditors;
     private callByName;
+    private applyFunction;
     private settleCall;
     private guard;
     /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */

@@ -20,6 +20,89 @@ var extensionConfig = {
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
 //#endregion
+//#region src/array-functions.ts
+/** The same limit as `for each` of Structured Data. */
+var MAX_LIST_ITEMS = 1e3;
+/** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
+function applyToList(request) {
+	const { operation, call, isCallerRunning } = request;
+	const items = parseList(request.list);
+	const [first, second] = argumentNames(request);
+	const results = [];
+	let accumulated = request.initial;
+	let index = 0;
+	const argumentsForItem = () => {
+		const values = operation === "reduce" ? [accumulated, items[index]] : [items[index], index];
+		return Object.fromEntries([first, second].flatMap((name, at) => name === void 0 ? [] : [[name, values[at]]]));
+	};
+	const take = (value) => {
+		if (operation === "reduce") accumulated = value;
+		else if (operation === "map") results.push(value ?? null);
+		else {
+			if (typeof value !== "boolean") throw new Error(`filter needs true or false from ${request.definition.name}, not ${JSON.stringify(value ?? null)}.`);
+			if (value) results.push(items[index]);
+		}
+		index += 1;
+	};
+	const failed = (error) => /* @__PURE__ */ new Error(`Item ${index} (from 0): ${error instanceof Error ? error.message : String(error)}`);
+	/** Handles items until a call has to be waited for. */
+	const run = () => {
+		while (index < items.length) try {
+			const outcome = call(argumentsForItem());
+			if (outcome.state === "pending") return {
+				state: "pending",
+				promise: outcome.promise.then(resume, fail)
+			};
+			if (outcome.state === "rejected") throw outcome.error;
+			take(outcome.value);
+		} catch (error) {
+			return {
+				state: "rejected",
+				error: failed(error)
+			};
+		}
+		return {
+			state: "fulfilled",
+			value: operation === "reduce" ? accumulated : results
+		};
+	};
+	const fail = (error) => {
+		throw failed(error);
+	};
+	const resume = (value) => {
+		try {
+			take(value);
+		} catch (error) {
+			return fail(error);
+		}
+		if (isCallerRunning && !isCallerRunning()) throw new Error("The calling script was stopped.");
+		const outcome = run();
+		if (outcome.state === "fulfilled") return outcome.value;
+		if (outcome.state === "rejected") throw outcome.error;
+		return outcome.promise;
+	};
+	return run();
+}
+function parseList(text) {
+	let list;
+	try {
+		list = JSON.parse(text);
+	} catch {}
+	if (!Array.isArray(list)) throw new Error("The list must be a JSON array, such as [1,2,3].");
+	if (list.length > 1e3) throw new Error(`The list has ${list.length} items; the limit is ${MAX_LIST_ITEMS}.`);
+	return list;
+}
+/** The first two arguments of the function, in the order of its definition. */
+function argumentNames({ operation, definition: { name, parameters } }) {
+	const { properties, required } = parameters;
+	const names = typeof properties === "object" && properties !== null ? Object.keys(properties) : [];
+	const [needed, given] = operation === "reduce" ? [2, "the result so far and an item"] : [1, "an item and its number"];
+	if (names.length < needed) throw new Error(`${operation} gives a function ${given}, but ${name} has ${names.length || "no"} argument${names.length === 1 ? "" : "s"}.`);
+	const missing = names.slice(2).filter((argument) => Array.isArray(required) && required.includes(argument));
+	if (missing.length > 0) throw new Error(`${operation} gives a function ${given}, but ${name} also needs ${missing.join(", ")}.`);
+	return names.slice(0, 2);
+}
+//#endregion
 //#region src/call-inputs.ts
 var PARAMETER_TYPES = [
 	"number",
@@ -721,6 +804,9 @@ var japaneseLabels = {
 	returnValue: "[VALUE] を返す",
 	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
 	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
+	mapList: "[LIST] の各項目を [FUNCTION] で変換する",
+	filterList: "[LIST] から [FUNCTION] が真になる項目を選ぶ",
+	reduceList: "[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]",
 	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
 	awaitResult: "[PROMISE] の結果を待つ",
 	awaitAll: "[PROMISES] のすべての結果を待つ",
@@ -1515,6 +1601,64 @@ var block_definitions_default = {
 				},
 				"ARG2": {
 					"type": "NUMBER",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
+			"opcode": "mapList",
+			"blockType": "REPORTER",
+			"text": "map [LIST] with [FUNCTION]",
+			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.",
+			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。配列は1000件までです。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionNames"
+				}
+			}
+		},
+		{
+			"opcode": "filterList",
+			"blockType": "REPORTER",
+			"text": "filter [LIST] with [FUNCTION]",
+			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the items for which it returned true. The function receives the same arguments as with `map` and must return true or false; any other result is an error.",
+			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果が真の項目だけを並べたJSON配列を返します。関数に渡す引数は`map`と同じです。関数は真か偽を返す必要があり、それ以外の結果はエラーになります。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionNames"
+				}
+			}
+		},
+		{
+			"opcode": "reduceList",
+			"blockType": "REPORTER",
+			"text": "reduce [LIST] with [FUNCTION] from [INITIAL]",
+			"description": "Combines the items of a JSON array into one value. The first argument of the function receives the result so far, which starts as INITIAL, and the second receives the item; what it returns is the next result. An empty array reports INITIAL.",
+			"descriptionJa": "JSON配列の項目を1つの値にまとめます。関数の1番目の引数にそれまでの結果（最初はINITIAL）を、2番目の引数に項目を渡し、返した値を次の結果にします。空の配列では、INITIALを返します。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionNames"
+				},
+				"INITIAL": {
+					"type": "STRING",
 					"defaultValue": "0"
 				}
 			}
@@ -2589,6 +2733,16 @@ var NamedFunctionsExtension = class {
 			return this.functions.callNow(shape.name, collectArguments(shape, args), util?.thread ? { caller: util.thread } : {});
 		});
 	}
+	/** Applies a function to every item of an array. See `array-functions.ts`. */
+	mapList(args, util) {
+		return this.applyFunction("map", args, util);
+	}
+	filterList(args, util) {
+		return this.applyFunction("filter", args, util);
+	}
+	reduceList(args, util) {
+		return this.applyFunction("reduce", args, util);
+	}
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
 	functionMenu(targetId) {
 		const target = targetId ? this.runtime.getTargetById?.(targetId) : void 0;
@@ -2676,6 +2830,23 @@ var NamedFunctionsExtension = class {
 	}
 	callByName(nameArg, argsArg, util) {
 		return this.settleCall(() => this.functions.callNow(Scratch.Cast.toString(nameArg), parseArguments(Scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
+	}
+	applyFunction(operation, args, util) {
+		return this.settleCall(() => {
+			const name = Scratch.Cast.toString(args.FUNCTION).trim();
+			const caller = util?.thread;
+			const options = caller ? { caller } : {};
+			const definition = this.functions.visible(caller?.target).find((candidate) => candidate.name === name);
+			if (!definition) return this.functions.callNow(name, {}, options);
+			return applyToList({
+				operation,
+				list: Scratch.Cast.toString(args.LIST),
+				...operation === "reduce" ? { initial: parseJsonOrText(Scratch.Cast.toString(args.INITIAL)) } : {},
+				definition,
+				call: (callArguments) => this.functions.callNow(name, callArguments, options),
+				...caller ? { isCallerRunning: () => this.runtime.threads.includes(caller) } : {}
+			});
+		});
 	}
 	settleCall(call) {
 		const succeed = (result) => {
