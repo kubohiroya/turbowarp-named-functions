@@ -43,9 +43,10 @@ export function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'param
   return {name: definition.name, parameters};
 }
 
-/** Block text such as `call add a [ARG1] b [ARG2]`. */
-export function callBlockText(shape: CallShape, verb: string): string {
-  return [verb, label(shape.name), ...shape.parameters.map(({input, name}) => `${label(name)} [${input}]`)].join(' ');
+/** Block text such as `call add a [ARG1] b [ARG2]`. `after` is for languages with words after the name. */
+export function callBlockText(shape: CallShape, before: string, after = ''): string {
+  const head = [before, label(shape.name), ...(after ? [after] : [])];
+  return [...head, ...shape.parameters.map(({input, name}) => `${label(name)} [${input}]`)].join(' ');
 }
 
 /** Reads the shape of the running block, or null when the block carries none. */
