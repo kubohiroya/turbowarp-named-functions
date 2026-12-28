@@ -522,6 +522,17 @@ Composition APIをimportしても、単独のTurboWarp機能拡張は登録さ�
 - 既定の `classic` 方式は `dist/turbowarp-named-functions.js` を使います。
 - `module` 方式は `./bundle-module` の入口を使い、まとめる拡張どうしで共通の依存を共有します。この拡張自身には、共有する実行時の依存はありません。
 
+どちらの方式でも、`embedded-extensions.json` のまとめる設定に `"blockEditorRegistrations": true` を加えてください。関数の定義など、ブロックのアイコンから開くフォームが、TurboWarp Plus Editorで使えるようになります。指定しなくても関数は動きますが、アイコンを押してもフォームは開きません。
+
+```json
+{
+  "id": "projectbundle",
+  "name": "Project Extension Bundle",
+  "members": ["kubohiroyanamedfunctions", "kubohiroyayamljson"],
+  "blockEditorRegistrations": true
+}
+```
+
 `./bundle-module` をimportしても、拡張の生成や登録は行いません。`createExtension(scratch)` は、渡された `scratch` だけを使う新しいインスタンスを返します。登録と、終了時の `dispose()` は呼び出し側が行います。VMを使うため、`bundleModuleMetadata.unsandboxed` は `required` です。
 
 ## 開発
