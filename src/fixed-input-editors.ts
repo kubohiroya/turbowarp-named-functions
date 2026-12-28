@@ -4,6 +4,7 @@ import {FUNCTION_NAME_PATTERN, MAX_DESCRIPTION_LENGTH, parseSchema, type Functio
 import {readDefinitionValues, type DefinitionValues} from './definition-block.js';
 import type {DefinitionBlock} from './definition-block-port.js';
 import {FIXED_INPUT_CONTRACT_REVISION, fixedInputSchemaBundle} from './fixed-input-schema.js';
+import {japaneseExportLabels, japaneseInputLabels, japaneseMenuTexts} from './japanese-labels.js';
 
 const exportChoices: readonly string[] = ['none', 'tool'];
 const scopeChoices: readonly string[] = ['global', 'sprite'];
@@ -129,6 +130,17 @@ const nameBinding = (scope: FunctionScope, conflicts: NameConflictCheck): FixedI
   }
 });
 
+/** Changes only what the form shows; the saved values stay the same. */
+const inJapanese = (binding: FixedInputBinding): FixedInputBinding => {
+  const {argument, control} = binding;
+  if (!control) return binding;
+  const choiceLabel = (value: string, label: string) =>
+    (argument === 'EXPORT' ? japaneseExportLabels[value] : japaneseMenuTexts[label]) ?? label;
+  return {...binding, control: {...control, label: japaneseInputLabels[argument] ?? argument,
+    ...(control.choices ? {choices: control.choices.map(({value, label}) =>
+      ({value, label: choiceLabel(String(value), label ?? String(value))}))} : {})}};
+};
+
 /**
  * The dialog of a hat that defines a function: every input in one save. NAME is validated against the
  * scope chosen in the dialog, so a name already used in that scope disables Save. SCHEMA and RETURNS are
@@ -136,8 +148,10 @@ const nameBinding = (scope: FunctionScope, conflicts: NameConflictCheck): FixedI
  * its mutation, and `definitionBlock` makes that block from them.
  */
 export function createFixedInputEditorDefinitions(
-  conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock
+  conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock,
+  japanese = false
 ): readonly FixedInputEditorOptions[] {
+  const localize = japanese ? inJapanese : (binding: FixedInputBinding): FixedInputBinding => binding;
   const dialog = (hat: 'defineFunction' | 'defineFunctionWithArguments'): FixedInputEditorOptions => ({
     apiVersion: 1, extensionId: extensionConfig.id, editorId: `${hat}-fixed-inputs`,
     opcodes: [`${extensionConfig.id}_${hat}`],
@@ -150,13 +164,13 @@ export function createFixedInputEditorDefinitions(
       schemaBinding('RETURNS', schemas),
       exportBinding(),
       choiceBinding('RUN', runChoices, {instant: 'all at once', frames: 'frame by frame'})
-    ],
+    ].map(localize),
     dependencies: [{selector: 'SCOPE', dependents: ['NAME']}],
     branchPolicies: [{
       selector: 'SCOPE',
       cases: [
-        {values: ['global'], activeDependents: ['NAME'], bindings: [nameBinding('global', conflicts)]},
-        {values: ['sprite'], activeDependents: ['NAME'], bindings: [nameBinding('sprite', conflicts)]}
+        {values: ['global'], activeDependents: ['NAME'], bindings: [localize(nameBinding('global', conflicts))]},
+        {values: ['sprite'], activeDependents: ['NAME'], bindings: [localize(nameBinding('sprite', conflicts))]}
       ]
     }],
     validationContext: () => ({consumerId: extensionConfig.id, nowMs: Date.now(), settings: null})

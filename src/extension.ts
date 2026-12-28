@@ -131,6 +131,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => undefined);
     }, PALETTE_REFRESH_DELAY_MS);
   };
+  private disposed = false;
   private readonly withdrawCallBlocks: () => void;
   private readonly withdrawDefinitionBlocks: () => void;
   private unregisterFixedInputEditors: () => void;
@@ -139,6 +140,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
    * extension stays loaded for the next project. Register again once that project has loaded.
    */
   private fixedInputEditorsReleased = false;
+  /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
+  private formsInJapanese = false;
   private readonly releaseFixedInputEditors = () => {
     this.fixedInputEditorsReleased = true;
   };
@@ -184,6 +187,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.withdrawCallBlocks();
     this.withdrawDefinitionBlocks();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
@@ -198,6 +202,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   public getInfo(): Record<string, unknown> {
+    this.followLanguage();
     const shapes = this.callShapes();
     const editedArguments = this.editedArguments();
     this.paletteShapes = this.paletteKey(shapes, editedArguments);
@@ -410,8 +415,16 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   // ---- internals ----------------------------------------------------------------------------
 
   /** Registers every data editor; the returned function removes them all. */
+  /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
+  private followLanguage(): void {
+    if (this.disposed || this.fixedInputEditorsReleased || isJapanese(Scratch.translate) === this.formsInJapanese) return;
+    this.unregisterFixedInputEditors();
+    this.unregisterFixedInputEditors = this.registerEditors();
+  }
+
   private registerEditors(): () => void {
     const scratch = typeof Scratch === 'undefined' ? {} : Scratch;
+    this.formsInJapanese = isJapanese((scratch as Partial<typeof Scratch>).translate);
     const removers: (() => void)[] = [];
     const unregister = () => {
       for (const remove of removers.splice(0).reverse()) remove();
@@ -426,7 +439,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         }, {
           list: () => schemaNames(this.functions.schemas().schemas),
           resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-        }, (values) => this.definitionBlock(values)),
+        }, (values) => this.definitionBlock(values), this.formsInJapanese),
         this.runtime
       ));
       // Called only while a dialog is open, after the constructor has created the functions.

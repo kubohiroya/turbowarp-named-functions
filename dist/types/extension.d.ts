@@ -31,6 +31,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private paletteTimer;
     /** Editing a definition changes the palette. One edit can report several changes, so wait for the last. */
     private readonly schedulePaletteRefresh;
+    private disposed;
     private readonly withdrawCallBlocks;
     private readonly withdrawDefinitionBlocks;
     private unregisterFixedInputEditors;
@@ -39,6 +40,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      * extension stays loaded for the next project. Register again once that project has loaded.
      */
     private fixedInputEditorsReleased;
+    /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
+    private formsInJapanese;
     private readonly releaseFixedInputEditors;
     private readonly restoreFixedInputEditors;
     constructor(deps: NamedFunctionsExtensionDependencies);
@@ -85,6 +88,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     isDefined(args: Args, util?: Util): boolean;
     lastError(): string;
     /** Registers every data editor; the returned function removes them all. */
+    /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
+    private followLanguage;
     private registerEditors;
     private callByName;
     private settleCall;
