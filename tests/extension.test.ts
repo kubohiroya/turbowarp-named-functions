@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {readFileSync} from 'node:fs';
 import definitions from '../src/block-definitions.json';
 import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension, SCHEMA_BLOCK_OPCODES} from '../src/extension.js';
 import {FakeRuntime, targetWithFunctions, targetWithSchemas} from './helpers/fake-runtime.js';
@@ -33,6 +34,44 @@ function setup() {
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe('Japanese labels', () => {
+  type Info = {
+    blocks: Array<{opcode: string; text: string; arguments: Record<string, unknown>; hideFromPalette?: boolean}>;
+    menus: Record<string, {items: unknown}>;
+  };
+  const extensionIn = (language: string) => {
+    const setup = vi.fn();
+    vi.stubGlobal('Scratch', {...Scratch, translate: Object.assign((text: string) => text, {language, setup})});
+    const extension = new NamedFunctionsExtension({runtime: new FakeRuntime()});
+    const info = extension.getInfo() as Info;
+    // Bundled extensions share the registered messages, so this one must leave them alone.
+    expect(setup).not.toHaveBeenCalled();
+    return {extension, info};
+  };
+
+  it('labels every block, keeps each argument once and lists the labels in the README', () => {
+    const readme = readFileSync(new URL('../README.ja.md', import.meta.url), 'utf8');
+    for (const block of extensionIn('ja').info.blocks.filter(({hideFromPalette}) => !hideFromPalette)) {
+      expect(block.text).toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+      expect([...block.text.matchAll(/\[(\w+)\]/gu)].map((match) => match[1]).sort())
+        .toEqual(Object.keys(block.arguments).sort());
+      expect(readme).toContain('`' + block.text + '`');
+    }
+  });
+
+  it('translates only the menu texts whose saved value is separate', () => {
+    const {extension, info} = extensionIn('ja');
+    const english = extensionIn('en').info;
+    expect(info.menus.functionScopes?.items).toEqual([
+      {text: 'すべてのスプライト', value: 'global'}, {text: 'このスプライトのみ', value: 'sprite'}
+    ]);
+    expect({...info.menus, functionScopes: null}).toEqual({...english.menus, functionScopes: null});
+    expect(english.blocks.map((block) => block.text)).toContain('return [VALUE]');
+    vi.stubGlobal('Scratch', {...Scratch, translate: Object.assign((text: string) => text, {language: 'ja'})});
+    expect(extension.functionMenu()).toEqual([{text: '（関数がありません）', value: ''}]);
+  });
+});
 
 describe('NamedFunctionsExtension', () => {
   it('describes every block and implements each opcode', () => {

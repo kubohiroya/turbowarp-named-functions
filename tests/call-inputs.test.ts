@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {callBlockText, callShapeOf, collectArguments, readCallShape} from '../src/call-inputs.js';
@@ -125,6 +126,16 @@ describe('the palette', () => {
       disableMonitor: true,
       arguments: {ARG1: {type: 'number', defaultValue: 0}, ARG2: {type: 'Boolean'}}
     });
+  });
+
+  it('is Japanese in a Japanese editor, as listed in the README', () => {
+    vi.stubGlobal('Scratch', {...Scratch, translate: Object.assign((text: string) => text, {language: 'ja'})});
+    const {runtime} = setup();
+    const add = callBlocks(new NamedFunctionsExtension({runtime})).find((block) => !block.hideFromPalette);
+    expect(add?.text).toBe('関数 add を呼び出す a [ARG1] ok [ARG2]');
+    const example = callShapeOf({name: 'add', parameters: objectOf({a: {type: 'number'}, b: {type: 'number'}})})!;
+    const readme = readFileSync(new URL('../README.ja.md', import.meta.url), 'utf8');
+    expect(readme).toContain('`' + callBlockText(example, '関数', 'を呼び出す') + '`');
   });
 
   it('always declares the opcode, hidden, so saved blocks load without a matching function', () => {
