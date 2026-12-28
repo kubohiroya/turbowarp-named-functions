@@ -5,7 +5,12 @@
  * Supported keywords: type, properties, required, additionalProperties (boolean), items, enum,
  * const, minimum, maximum, minLength, maxLength, minItems, maxItems. Other keywords, such as
  * description and title, are ignored.
+ *
+ * `x-function` marks a value that must be a function. Only its form is checked here; whether a given function
+ * fits needs the functions of the project, see `function-reference.ts`.
  */
+
+export const FUNCTION_TYPE_KEYWORD = 'x-function';
 
 export function validateAgainstSchema(value: unknown, schema: unknown, path = '$'): string[] {
   const rule = asRecord(schema);
@@ -108,6 +113,18 @@ function assertSchemaNode(rule: Record<string, unknown>, path: string): void {
     const items = asRecord(rule.items);
     if (!items) throw new Error(`${path}.items must be a JSON Schema object`);
     assertSchemaNode(items, `${path}.items`);
+  }
+  const functionType = rule[FUNCTION_TYPE_KEYWORD];
+  if (functionType !== undefined) {
+    const label = `${path}.${FUNCTION_TYPE_KEYWORD}`;
+    const signature = asRecord(functionType);
+    if (!signature) throw new Error(`${label} must be an object with args and returns`);
+    if (signature.args !== undefined && !Array.isArray(signature.args)) {
+      throw new Error(`${label}.args must be an array of JSON Schema objects`);
+    }
+    const parts = [...((signature.args as unknown[] | undefined) ?? []).map((part, index) => [`args[${index}]`, part] as const),
+      ...(signature.returns === undefined ? [] : [['returns', signature.returns] as const])];
+    for (const [name, part] of parts) validateSchemaDefinition(part, `${label}.${name}`);
   }
   if (rule.enum !== undefined && (!Array.isArray(rule.enum) || rule.enum.length === 0)) {
     throw new Error(`${path}.enum must be a non-empty array`);

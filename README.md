@@ -31,7 +31,8 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 - Defines functions with a `define function` hat: a name, a scope (this sprite only, or all sprites), a description, and a JSON Schema for the arguments.
 - Calls a function by typing its name, or by choosing it from the functions the sprite can call.
 - Calls a function by name and waits for its result (`call function`), or starts it and awaits it later (`start function`, `await`, `await all`).
-- Applies a function to each item of a JSON array (`map`, `filter`, `reduce`).
+- Keep functions in variables as values, and pass them to other functions
+- Use the array methods of JavaScript, such as `map`, `find`, `sort`, `groupBy`, and `includes`, on JSON arrays
 - Checks arguments against the schema before the function runs, without generating code.
 - Optionally checks returned values against the same JSON Schema subset.
 - On the TurboWarp Plus runtime, runs a call inside the calling block and lets functions call themselves. On stock TurboWarp, reports such recursion as an error instead of waiting forever.
@@ -161,6 +162,19 @@ Declares a property holding an array whose items follow another named schema.
 | `SCHEMA` | String, default: `Item` |
 | `PRESENCE` | String, default: `optional`, choices: `required`, `optional` |
 
+### `property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]`
+
+Declares a property that holds a function. ARGS lists the types of the arguments it is called with, in order and separated by commas; RETURNS is the type of its result, or empty when any result will do. A type is `any`, a type of the `property` block such as `array of number`, or the name of a `define schema` hat.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `schemaPropertyFunction` |
+| `NAME` | String, default: `compare` |
+| `ARGS` | String, default: `number, number` |
+| `RETURNS` | String, default: `number` |
+| `PRESENCE` | String, default: `required`, choices: `required`, `optional` |
+
 ### `limit [KEYWORD] to [VALUE]`
 
 Adds a limit to the property declared just above. `minItems` and `maxItems` apply to an array property itself; the other limits apply to each of its items.
@@ -250,9 +264,19 @@ Inside a function, returns a value and ends the script. JSON text is returned as
 | Opcode | `returnValue` |
 | `VALUE` | String, default: `0` |
 
+### `function [FUNCTION]`
+
+Reports a function as a value, such as {"$function":"add"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function for this sprite only also names the sprite, and only that sprite can call it.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `functionReference` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
 ### `call function [NAME] with [ARGS]`
 
-Calls a function by name and waits for its result. The name is looked up among this sprite's own functions, then the functions for all sprites. ARGS is JSON text and is checked against the args schema. On the TurboWarp Plus runtime a function that does not wait finishes within the call; on stock TurboWarp a call takes at least one frame.
+Calls a function by name and waits for its result. The name is looked up among this sprite's own functions, then the functions for all sprites. NAME can also be a function value. ARGS is JSON text, an object or a list of the arguments in order, and is checked against the args schema. On the TurboWarp Plus runtime a function that does not wait finishes within the call; on stock TurboWarp a call takes at least one frame.
 
 | Property | Value |
 |---|---|
@@ -274,7 +298,7 @@ Calls a function chosen from the functions this sprite can call: its own functio
 
 ### `call add a [ARG1] b [ARG2]`
 
-Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.
+Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.
 
 | Property | Value |
 |---|---|
@@ -316,6 +340,125 @@ Combines the items of a JSON array into one value. The first argument of the fun
 | `LIST` | String, default: `[1,2,3]` |
 | `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
 | `INITIAL` | String, default: `0` |
+
+### `[LIST] [METHOD] with [FUNCTION]`
+
+Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. It can have up to 1000 items.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayWithFunction` |
+| `LIST` | String, default: `[1,2,3]` |
+| `METHOD` | String, default: `find`, choices: `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `groupBy`, `toSorted` (sort) |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
+### `[LIST] [METHOD] with [FUNCTION] ?`
+
+`some` is true when the function returns true for at least one item, and `every` when it does so for all of them. As in JavaScript, it stops as soon as the answer is known, and for an empty array `some` is false and `every` is true.
+
+| Property | Value |
+|---|---|
+| Type | Boolean |
+| Opcode | `arrayTest` |
+| `LIST` | String, default: `[1,2,3]` |
+| `METHOD` | String, default: `some`, choices: `some`, `every` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
+### `[LIST] [METHOD] with [FUNCTION] from [INITIAL]`
+
+Combines the items into one value, as the `reduce` block does; `reduceRight` starts at the last item. FUNCTION also accepts a function value from another block.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayReduce` |
+| `LIST` | String, default: `[1,2,3]` |
+| `METHOD` | String, default: `reduce`, choices: `reduce`, `reduceRight` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+| `INITIAL` | String, default: `0` |
+
+### `[LIST] forEach [FUNCTION]`
+
+Calls the function for each item, in order, and ignores what it returns.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `arrayForEach` |
+| `LIST` | String, default: `[1,2,3]` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
+### `[LIST] [METHOD]`
+
+`length` is the number of items. `sort` and `reverse` report a new array, as `toSorted` and `toReversed` do in JavaScript. Without a function, `sort` compares items as text, so [10,9,1] becomes [1,10,9]; to sort numbers, use the block with a function. `keys` reports the item numbers, and `entries` pairs of number and item.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayPlain` |
+| `LIST` | String, default: `[1,2,3]` |
+| `METHOD` | String, default: `length`, choices: `length`, `toReversed` (reverse), `toSorted` (sort), `keys`, `entries` |
+
+### `[LIST] [METHOD] [VALUE]`
+
+Calls an array method that takes one value. `at`: the item with this number from 0; a negative number counts from the end. `indexOf` and `lastIndexOf`: the number of the item equal to VALUE, or -1. `concat`: the array with VALUE added at the end; the items of VALUE when it is an array. `join`: the items as text, with VALUE between them. `flat`: nested arrays opened up, VALUE levels deep. VALUE is read as JSON, so 1 is a number and "1" is text; anything else is text. Arrays and objects are equal when their contents are.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayWithValue` |
+| `LIST` | String, default: `[1,2,3]` |
+| `METHOD` | String, default: `indexOf`, choices: `at`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` |
+| `VALUE` | String, default: `2` |
+
+### `[LIST] includes [VALUE] ?`
+
+Whether the array has an item equal to VALUE. Values are compared as with `indexOf`.
+
+| Property | Value |
+|---|---|
+| Type | Boolean |
+| Opcode | `arrayIncludes` |
+| `LIST` | String, default: `[1,2,3]` |
+| `VALUE` | String, default: `2` |
+
+### `[LIST] slice from [START] to [END]`
+
+Reports the items from number START up to, but not including, number END. Numbers start at 0, and negative ones count from the end. An empty END means the end of the array.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arraySlice` |
+| `LIST` | String, default: `[1,2,3]` |
+| `START` | String, default: `0` |
+| `END` | String, default: `2` |
+
+### `[LIST] splice at [START] remove [COUNT] insert [ITEMS]`
+
+Reports a new array in which COUNT items from number START are replaced by the items of the JSON array ITEMS, as `toSpliced` does in JavaScript.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arraySplice` |
+| `LIST` | String, default: `[1,2,3]` |
+| `START` | String, default: `1` |
+| `COUNT` | String, default: `1` |
+| `ITEMS` | String, default: `[]` |
+
+### `[LIST] with item [INDEX] as [VALUE]`
+
+Reports a new array in which the item with number INDEX from 0 is VALUE, as `with` does in JavaScript. A number outside the array is an error.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayReplace` |
+| `LIST` | String, default: `[1,2,3]` |
+| `INDEX` | String, default: `0` |
+| `VALUE` | String, default: `9` |
 
 ### `start function [NAME] with [ARGS]`
 
@@ -427,6 +570,87 @@ for each in [numbers] at path [$] max [1000]
 - When the list is empty text, as after a nested block failed, `last function error` also quotes the function error before it.
 - With a function that runs frame by frame, and on stock TurboWarp, each item takes at least one frame.
 
+## Functions as values
+
+`function [FUNCTION]` reports a function as a value, without calling it. The value is JSON text, so a variable or a list can hold it and a project saves it. Every block that calls a function by name accepts this value in place of the name.
+
+```text
+set [compare] to (function [ascending])
+[[3,1,2]] [sort] with (compare)
+call function (compare) with [[1,2]]
+```
+
+| Scope of the function | Value |
+|---|---|
+| All sprites | `{"$function":"ascending"}` |
+| This sprite only | `{"$function":"ascending","sprite":"Cat"}` |
+
+- Because the value names the sprite, passing it to another sprite never calls a different function of the same name. The call fails instead, and the error says to change the scope. Make the value again after renaming the sprite or the function.
+- Arguments can be `{"a":1,"b":2}` or a list in the order of the definition, `[1,2]`. A script can therefore call a function it was given without knowing its argument names. Extra arguments are dropped, as in JavaScript.
+- Only named functions are values. There are no closures that capture variables.
+
+### The type of a function
+
+JSON Schema has no type for functions, so one is declared with the keyword `x-function`. Other validators ignore keywords they do not know, so the schema stays usable elsewhere.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "compare": {
+      "x-function": {
+        "args": [{"type": "number"}, {"type": "number"}],
+        "returns": {"type": "number"}
+      }
+    }
+  },
+  "required": ["compare"]
+}
+```
+
+In a `define schema` stack, write `property [compare] function args [number, number] returns [number] [required]`. `args` and `returns` are optional, and what is left out is not checked.
+
+- **Arguments are matched by position.** `compare(a, b)` and `compare(x, y)` both fit. A function may take fewer arguments, but may not require more.
+- **The check happens when the function is passed.** It covers whether the function exists, whether the receiver can call it, the number of arguments, and the `type` of arguments and result. Where `returns` is declared, only a function with a returns schema fits. `integer` fits `number`.
+- Allowed values and limits are not compared between functions. The function's own schemas check them on every call.
+- A function that takes a function cannot be exported as a tool, because a model could then choose a function that is not exported.
+
+## JavaScript array methods
+
+The instance methods of `Array` work on JSON arrays. The menus use the names of the [JavaScript reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array).
+
+| Methods | Block |
+|---|---|
+| `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `toSorted` (sort), `Object.groupBy` | `[LIST] [METHOD] with [FUNCTION]` |
+| `some`, `every` | `[LIST] [METHOD] with [FUNCTION] ?` |
+| `reduce`, `reduceRight` | `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` |
+| `forEach` | `[LIST] forEach [FUNCTION]` |
+| `length`, `toReversed` (reverse), `toSorted` (sort) without a function, `keys`, `entries` | `[LIST] [METHOD]` |
+| `at`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` | `[LIST] [METHOD] [VALUE]` |
+| `includes` | `[LIST] includes [VALUE] ?` |
+| `slice`, `toSpliced` (splice), `with` | One block each |
+
+These methods have no block:
+
+| Methods | Use instead |
+|---|---|
+| `push`, `unshift` | `concat`, `splice` |
+| `pop`, `shift` | `at` for the item, `slice` for the rest |
+| `fill`, `copyWithin` | `map`, `splice` |
+| `values`, `toString`, `toLocaleString` | The array itself, `join` |
+
+Differences from JavaScript:
+
+- An array is a value, so the given array never changes. `sort`, `reverse`, and `splice` work as `toSorted`, `toReversed`, and `toSpliced`, which report a new array.
+- `includes`, `indexOf`, and `lastIndexOf` compare objects and arrays by their contents.
+- A function receives at most two arguments: the item and its number, or for `reduce` the result so far and the item. It does not receive the array.
+- A function that has to return true or false fails with any other value, and the function of `sort` must return a number.
+- `reduce` and `reduceRight` need an initial value.
+- `join` writes nested arrays and objects as JSON text.
+- "Not found" is empty text. Use `findIndex` to tell it from an item that is empty text.
+
+The earlier `map`, `filter`, and `reduce` blocks keep working. Only the new blocks accept a function value, so that saved projects keep their shape.
+
 ## Building a schema from blocks
 
 Schemas can be written as JSON text, as before, or built from blocks. A `define schema` hat with
@@ -474,6 +698,7 @@ working unchanged, and a name is resolved through the same `validateAgainstSchem
 | `property [NAME] type [TYPE] [PRESENCE]` | A property of that type; `required` adds it to `required`. |
 | `property [NAME] schema [SCHEMA] [PRESENCE]` | A property holding the named schema, inlined. |
 | `property [NAME] array of schema [SCHEMA] [PRESENCE]` | `{"type": "array", "items": <named schema>}`. |
+| `property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]` | A property with `x-function`. See [The type of a function](#the-type-of-a-function). |
 | `limit [KEYWORD] to (VALUE)` | `minimum`, `maximum`, `minLength`, `maxLength`, `minItems` or `maxItems` on the property above. |
 | `allowed values [VALUES]` | `enum`, from a JSON array or a comma-separated list. |
 | `allow undeclared properties [ALLOW]` | `additionalProperties`; left out, undeclared properties are accepted. |
@@ -669,7 +894,7 @@ The palette's `define my_function a b` is a definition hat with its arguments in
 
 The palette shows a `call` block for each function the edited sprite can call, with one input per argument. For a function `add` with `a` and `b` it is `call add a [ ] b [ ]`, and a variable or an operator can be plugged into each input. The other call blocks are unchanged.
 
-- A function gets a block when every argument is required and has one of the types number, integer, string, or boolean. For any other function, use `call function`.
+- A function gets a block when every argument is required and has one of the types number, integer, string, boolean, or function. The input for a function takes a function value or a name. For any other function, use `call function`.
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). When the arguments change in the definition, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. On stock TurboWarp, and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
 - An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.

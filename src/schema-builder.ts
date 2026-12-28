@@ -9,7 +9,7 @@
  */
 import {readLiteralInput, readMenuField, stackBelow} from './block-literals.js';
 import type {RuntimeTarget, SerializedBlock} from './runtime-types.js';
-import {validateAgainstSchema, validateSchemaDefinition} from './schema-validator.js';
+import {FUNCTION_TYPE_KEYWORD, validateAgainstSchema, validateSchemaDefinition} from './schema-validator.js';
 
 export const SCHEMA_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/u;
 
@@ -30,6 +30,8 @@ export interface SchemaBlockOpcodes {
   propertySchema: string;
   /** `property [NAME] array of schema [SCHEMA] [PRESENCE]` */
   propertyArraySchema: string;
+  /** `property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]`. Missing in older consumers. */
+  propertyFunction?: string;
   /** `limit [KEYWORD] to (VALUE)` */
   constraint: string;
   /** `allowed values [VALUES]` */
@@ -78,6 +80,9 @@ const CONSTRAINT_KEYWORDS = new Set(['minimum', 'maximum', 'minLength', 'maxLeng
 /** Keywords that describe the array itself rather than each of its items. */
 const ARRAY_LEVEL_KEYWORDS = new Set(['minItems', 'maxItems']);
 
+/** A type of the property menu, or the name of a schema. */
+type DraftType = {schema: Record<string, unknown>} | {reference: SchemaReference};
+
 interface DraftProperty {
   name: string;
   required: boolean;
@@ -86,6 +91,8 @@ interface DraftProperty {
   reference?: SchemaReference;
   /** True when the reference stands for an array of the referenced schema. */
   referenceIsArray?: boolean;
+  /** Set when the property holds a function. */
+  signature?: {args: DraftType[]; returns?: DraftType};
 }
 
 interface DraftSchema {
@@ -226,6 +233,8 @@ function readDraft(
       draft.properties.push(
         readReferenceProperty(block, blocks, declared, block.opcode === opcodes.propertyArraySchema)
       );
+    } else if (block.opcode === opcodes.propertyFunction) {
+      draft.properties.push(readFunctionProperty(block, blocks, declared));
     } else if (block.opcode === opcodes.constraint) {
       applyConstraint(block, blocks, draft);
     } else if (block.opcode === opcodes.allowedValues) {
@@ -266,6 +275,29 @@ function readReferenceProperty(
     `property "${name}" schema`
   );
   return {name, required: readPresence(block), reference, referenceIsArray: asArray};
+}
+
+function readFunctionProperty(
+  block: SerializedBlock,
+  blocks: Record<string, SerializedBlock>,
+  declared: Set<string>
+): DraftProperty {
+  const name = readPropertyName(block, blocks, declared);
+  const read = (text: string, label: string): DraftType => {
+    if (text === 'any') return {schema: {}};
+    const build = Object.hasOwn(PROPERTY_TYPES, text) ? PROPERTY_TYPES[text] : undefined;
+    return build ? {schema: build()} : {reference: parseSchemaReference(text, `${label} of function property "${name}"`)};
+  };
+  const args = readLiteralInput(block, blocks, 'ARGS').trim();
+  const returns = readLiteralInput(block, blocks, 'RETURNS').trim();
+  return {
+    name,
+    required: readPresence(block),
+    signature: {
+      args: args === '' ? [] : args.split(',').map((text, index) => read(text.trim(), `argument ${index + 1}`)),
+      ...(returns === '' ? {} : {returns: read(returns, 'the result')})
+    }
+  };
 }
 
 function readPropertyName(
@@ -336,7 +368,7 @@ function applyAllowedValues(
 function constraintTarget(draft: DraftSchema, label: string, keyword: string): Record<string, unknown> {
   const property = lastProperty(draft, label);
   if (!property.schema) {
-    throw new Error(`${label} cannot be used on property "${property.name}", which uses another schema`);
+    throw new Error(`${label} cannot be used on property "${property.name}", which ${property.signature ? 'holds a function' : 'uses another schema'}`);
   }
   const isArray = property.schema.type === 'array';
   if (!isArray) {
@@ -399,9 +431,21 @@ function lowerDraft(
   const properties: Record<string, unknown> = {};
   const required: string[] = [];
   for (const property of draft.properties) {
-    properties[property.name] = property.reference
-      ? lowerReference(property, draft, byKey, nextStack)
-      : (property.schema as Record<string, unknown>);
+    if (property.signature) {
+      const {args, returns} = property.signature;
+      const lower = (type: DraftType) =>
+        'schema' in type ? type.schema : lowerReference({...property, ...type}, draft, byKey, nextStack);
+      properties[property.name] = {
+        type: 'object',
+        properties: {$function: {type: 'string'}, sprite: {type: 'string'}},
+        required: ['$function'],
+        [FUNCTION_TYPE_KEYWORD]: {args: args.map(lower), ...(returns ? {returns: lower(returns)} : {})}
+      };
+    } else {
+      properties[property.name] = property.reference
+        ? lowerReference(property, draft, byKey, nextStack)
+        : (property.schema as Record<string, unknown>);
+    }
     if (property.required) required.push(property.name);
   }
 

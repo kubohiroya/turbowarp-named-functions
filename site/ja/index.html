@@ -425,7 +425,7 @@ functions.release();</code></pre>
         <div class="section-heading">
           <div>
             <p class="eyebrow">ブロック一覧</p>
-            <h2 id="reference-title">全27ブロック</h2>
+            <h2 id="reference-title">全39ブロック</h2>
           </div>
           <p>
             すべてのブロック・引数・既定値は、英語版の<a href="../#extension-block-reference">完全なブロックリファレンス</a>と、<a href="https://github.com/kubohiroya/turbowarp-named-functions/blob/main/README.ja.md#ブロックリファレンス">日本語のREADME</a>に載っています。
@@ -448,6 +448,7 @@ functions.release();</code></pre>
             <h3>呼び出し</h3>
             <ul>
               <li><strong>関数 add を呼び出す a ( ) b ( )</strong> 引数ごとに欄がある呼び出しです。</li>
+              <li><strong>関数 [FUNCTION]</strong> 関数を値として返します。変数に入れて、後で呼び出せます。</li>
               <li><strong>[FUNCTION] を引数 [ARGS] で呼び出す</strong> 呼べる関数をメニューから選びます。</li>
               <li><strong>関数 [NAME] を引数 [ARGS] で呼び出す</strong> 名前を入力して呼び出します。</li>
             </ul>
@@ -458,6 +459,9 @@ functions.release();</code></pre>
               <li><strong>[LIST] の各項目を [FUNCTION] で変換する</strong>（map）</li>
               <li><strong>[LIST] から [FUNCTION] が真になる項目を選ぶ</strong>（filter）</li>
               <li><strong>[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]</strong>（reduce）</li>
+              <li><strong>[LIST] の [METHOD] 関数 [FUNCTION]</strong> <code>find</code>・<code>sort</code>・<code>groupBy</code>など、関数を使うJavaScriptの配列メソッドです。</li>
+              <li><strong>[LIST] の [METHOD] 値 [VALUE]</strong> <code>indexOf</code>・<code>join</code>・<code>concat</code>などです。</li>
+              <li><strong>[LIST] に [VALUE] が含まれる（includes）</strong> ほかのメソッドは<a href="https://github.com/kubohiroya/turbowarp-named-functions/blob/main/README.ja.md#javascriptの配列メソッド">一覧</a>にあります。</li>
             </ul>
           </article>
           <article class="reference-card">
@@ -472,7 +476,7 @@ functions.release();</code></pre>
           <article class="reference-card optional">
             <h3>Schema</h3>
             <ul>
-              <li>名前の付いたSchemaを、ハット1つとプロパティなどのブロック6つで組み立てます。</li>
+              <li>名前の付いたSchemaを、ハット1つとプロパティなどのブロック7つで組み立てます。</li>
               <li><strong>許可する値 [VALUES]</strong> プロパティの値を、決まった選択肢に限ります。</li>
               <li><strong>Schema [NAME] の JSON</strong> 組み立てたSchemaを読みます。</li>
               <li><strong>Schema [NAME] が定義されている</strong> 有効なSchemaがあるかを確認します。</li>

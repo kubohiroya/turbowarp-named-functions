@@ -4,6 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {CALL_BLOCKS_PORT, type CallBlocksPort} from '../src/call-block-port.js';
 import {callBlockText, callShapeOf, collectArguments, readCallShape} from '../src/call-inputs.js';
 import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
+import type {FunctionRef} from '../src/function-reference.js';
 import type {RuntimeTarget} from '../src/runtime-types.js';
 import {FakeRuntime, targetWithFunctions} from './helpers/fake-runtime.js';
 
@@ -42,6 +43,7 @@ interface CallBlock {
   namedFunction: {name: string};
 }
 
+const reference = (name: string): FunctionRef => ({$function: name});
 const callBlocks = (extension: NamedFunctionsExtension) =>
   (extension.getInfo().blocks as CallBlock[]).filter((block) => block.opcode === OPCODE);
 
@@ -76,12 +78,19 @@ describe('the shape of a call block', () => {
       })
     })!;
     const args = {ARG1: '2', ARG2: '1e3', ARG3: 'abc', ARG4: '', ARG5: 5, ARG6: true};
-    expect(collectArguments(shape, args, Scratch.Cast)).toEqual({n: 2, i: 1000, bad: 'abc', empty: '', s: '5', yes: true, no: false});
+    expect(collectArguments(shape, args, Scratch.Cast, reference)).toEqual({n: 2, i: 1000, bad: 'abc', empty: '', s: '5', yes: true, no: false});
   });
 
   it('keeps an argument named __proto__ as an ordinary one', () => {
     const shape = {name: 'f', parameters: [{input: 'ARG1', name: '__proto__', type: 'number' as const}]};
-    expect(Object.keys(collectArguments(shape, {ARG1: 1}, Scratch.Cast))).toEqual(['__proto__']);
+    expect(Object.keys(collectArguments(shape, {ARG1: 1}, Scratch.Cast, reference))).toEqual(['__proto__']);
+  });
+
+  it('takes a function by its value or its name', () => {
+    const shape = callShapeOf({name: 'f', parameters: objectOf({f: {'x-function': {}}, g: {type: 'object', 'x-function': {}}})})!;
+    expect(shape.parameters.map(({type}) => type)).toEqual(['function', 'function']);
+    expect(collectArguments(shape, {ARG1: 'add', ARG2: '{"$function":"own","sprite":"A"}'}, Scratch.Cast, reference))
+      .toEqual({f: {$function: 'add'}, g: {$function: 'own', sprite: 'A'}});
   });
 
   it('ignores a mutation that does not describe a call', () => {

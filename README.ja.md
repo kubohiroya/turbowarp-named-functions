@@ -30,7 +30,8 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 - `define function`ハットで関数を定義する（名前、範囲〔このスプライトのみ／すべてのスプライト〕、説明、引数のJSON Schema）
 - 関数を名前で呼び出す、またはそのスプライトが呼べる関数の選択肢から選んで呼び出す
 - 名前で呼び出して結果を待つ（`call function`）、または開始してあとで待つ（`start function`、`await`、`await all`）
-- JSON配列の各項目に関数を適用する（`map`、`filter`、`reduce`）
+- 関数を値として変数に入れ、ほかの関数に渡す
+- JavaScriptの配列メソッド（`map`、`find`、`sort`、`groupBy`、`includes`など）をJSON配列に使う
 - 関数を実行する前に、引数をスキーマで検査する（コード生成を使わない）
 - TurboWarp Plusのランタイムでは、呼び出したブロックの中で関数を実行し、関数が自分自身を呼ぶ（再帰する）こともできる。素のTurboWarpでは、再帰を待ち続けずにエラーにする
 - ほかの拡張が自分のブロックと組み合わせて同じ機能を使えるよう、Composition APIを提供する
@@ -149,6 +150,19 @@ say (call function [add] with [{"a":1,"b":2}])
 | `SCHEMA` | 文字列, 既定値: `Item` |
 | `PRESENCE` | 文字列, 既定値: `optional`, 選択肢: `required`, `optional` |
 
+### `property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]`
+
+関数を値に持つプロパティを宣言します。ARGSには、呼び出すときに渡す引数の型を、順にカンマ区切りで書きます。RETURNSは戻り値の型で、何でもよいときは空欄にします。型には、`any`、`array of number`のような`property`ブロックの型、または`define schema`の名前を書けます。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `schemaPropertyFunction` |
+| `NAME` | 文字列, 既定値: `compare` |
+| `ARGS` | 文字列, 既定値: `number, number` |
+| `RETURNS` | 文字列, 既定値: `number` |
+| `PRESENCE` | 文字列, 既定値: `required`, 選択肢: `required`, `optional` |
+
 ### `limit [KEYWORD] to [VALUE]`
 
 すぐ上で宣言したプロパティに制約を加えます。`minItems`と`maxItems`は配列そのものに、その他の制約は配列の各項目に適用されます。
@@ -238,9 +252,19 @@ say (call function [add] with [{"a":1,"b":2}])
 | Opcode | `returnValue` |
 | `VALUE` | 文字列, 既定値: `0` |
 
+### `function [FUNCTION]`
+
+関数を呼び出さずに、{"$function":"add"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。「このスプライトのみ」の関数の値にはスプライト名も入り、そのスプライトだけが呼べます。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `functionReference` |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+
 ### `call function [NAME] with [ARGS]`
 
-名前で関数を呼び出し、結果を待って返します。名前は、このスプライト自身の関数、すべてのスプライト用の関数の順に探します。ARGSはJSONテキストで、args schemaで検査されます。TurboWarp Plusのランタイムでは待ちのない関数は呼び出しの中で終わり、素のTurboWarpでは少なくとも1フレームかかります。
+名前で関数を呼び出し、結果を待って返します。名前は、このスプライト自身の関数、すべてのスプライト用の関数の順に探します。NAMEには関数の値も使えます。ARGSはJSONテキストで、オブジェクトか、引数を順に並べた配列を書き、args schemaで検査されます。TurboWarp Plusのランタイムでは待ちのない関数は呼び出しの中で終わり、素のTurboWarpでは少なくとも1フレームかかります。
 
 | 項目 | 値 |
 |---|---|
@@ -262,7 +286,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `call add a [ARG1] b [ARG2]`
 
-引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。
+引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。
 
 | 項目 | 値 |
 |---|---|
@@ -304,6 +328,125 @@ JSON配列の項目を1つの値にまとめます。関数の1番目の引数�
 | `LIST` | 文字列, 既定値: `[1,2,3]` |
 | `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
 | `INITIAL` | 文字列, 既定値: `0` |
+
+### `[LIST] [METHOD] with [FUNCTION]`
+
+JavaScriptの同じ名前の配列メソッドを、名前付き関数をコールバックにして呼び出します。FUNCTIONはメニューから選ぶか、関数の値や関数名を返すブロックを差し込みます。関数には、項目と、0から数えた番号を渡します。`sort`では2つの項目を渡し、関数は負の数、0、正の数のどれかを返します。`filter`と`find`系の関数は、真か偽を返す必要があります。見つからないとき、`find`は空文字、`Index`の付くメソッドは-1を返します。`groupBy`は`Object.groupBy`と同じで、関数が返したキーごとに項目の配列をまとめたJSONオブジェクトを返します。元の配列は変わりません。配列は1000件までです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayWithFunction` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `METHOD` | 文字列, 既定値: `find`, 選択肢: `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `groupBy`, `toSorted` (sort) |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+
+### `[LIST] [METHOD] with [FUNCTION] ?`
+
+`some`は関数が真を返す項目が1つでもあるとき、`every`はすべての項目で真を返すときに真になります。JavaScriptと同じく、答えが決まったところで止まり、空の配列では`some`は偽、`every`は真です。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 真偽値ブロック |
+| Opcode | `arrayTest` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `METHOD` | 文字列, 既定値: `some`, 選択肢: `some`, `every` |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+
+### `[LIST] [METHOD] with [FUNCTION] from [INITIAL]`
+
+`reduce`ブロックと同じく、項目を1つの値にまとめます。`reduceRight`は最後の項目から始めます。FUNCTIONには、関数の値を返すブロックも差し込めます。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayReduce` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `METHOD` | 文字列, 既定値: `reduce`, 選択肢: `reduce`, `reduceRight` |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+| `INITIAL` | 文字列, 既定値: `0` |
+
+### `[LIST] forEach [FUNCTION]`
+
+項目ごとに関数を順に呼び出します。戻り値は使いません。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `arrayForEach` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+
+### `[LIST] [METHOD]`
+
+`length`は項目の数です。`sort`と`reverse`は、JavaScriptの`toSorted`・`toReversed`と同じく、新しい配列を返します。関数を使わない`sort`は項目を文字として比べるので、[10,9,1]は[1,10,9]になります。数の順に並べるには、関数を指定するブロックを使います。`keys`は項目の番号、`entries`は番号と項目の組を並べた配列を返します。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayPlain` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `METHOD` | 文字列, 既定値: `length`, 選択肢: `length`, `toReversed` (reverse), `toSorted` (sort), `keys`, `entries` |
+
+### `[LIST] [METHOD] [VALUE]`
+
+値を1つ取る配列メソッドを呼び出します。`at`は0から数えた番号の項目で、負の数は後ろから数えます。`indexOf`・`lastIndexOf`は、VALUEと等しい項目の番号か-1です。`concat`は、VALUEを後ろに加えた配列です（VALUEが配列なら、その項目を加えます）。`join`は、VALUEを間に挟んで項目をつないだ文字です。`flat`は、入れ子の配列をVALUE段まで開きます。VALUEはJSONとして読むので、1は数、"1"は文字です。JSONでなければ文字です。配列とオブジェクトは、中身が同じなら等しいとみなします。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayWithValue` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `METHOD` | 文字列, 既定値: `indexOf`, 選択肢: `at`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` |
+| `VALUE` | 文字列, 既定値: `2` |
+
+### `[LIST] includes [VALUE] ?`
+
+VALUEと等しい項目が配列にあるかを返します。比べ方は`indexOf`と同じです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 真偽値ブロック |
+| Opcode | `arrayIncludes` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `VALUE` | 文字列, 既定値: `2` |
+
+### `[LIST] slice from [START] to [END]`
+
+START番からEND番の手前までの項目を、配列で返します。番号は0から数え、負の数は後ろから数えます。ENDが空欄なら最後までです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arraySlice` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `START` | 文字列, 既定値: `0` |
+| `END` | 文字列, 既定値: `2` |
+
+### `[LIST] splice at [START] remove [COUNT] insert [ITEMS]`
+
+START番からCOUNT個の項目を、JSON配列ITEMSの項目で置き換えた新しい配列を返します。JavaScriptの`toSpliced`と同じです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arraySplice` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `START` | 文字列, 既定値: `1` |
+| `COUNT` | 文字列, 既定値: `1` |
+| `ITEMS` | 文字列, 既定値: `[]` |
+
+### `[LIST] with item [INDEX] as [VALUE]`
+
+0から数えたINDEX番の項目をVALUEに置き換えた新しい配列を返します。JavaScriptの`with`と同じです。範囲外の番号はエラーです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayReplace` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `INDEX` | 文字列, 既定値: `0` |
+| `VALUE` | 文字列, 既定値: `9` |
 
 ### `start function [NAME] with [ARGS]`
 
@@ -378,6 +521,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `property [NAME] type [TYPE] [PRESENCE]` | `プロパティ [NAME] 型 [TYPE] [PRESENCE]` |
 | `property [NAME] schema [SCHEMA] [PRESENCE]` | `プロパティ [NAME] Schema [SCHEMA] [PRESENCE]` |
 | `property [NAME] array of schema [SCHEMA] [PRESENCE]` | `プロパティ [NAME] Schema [SCHEMA] の配列 [PRESENCE]` |
+| `property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]` | `プロパティ [NAME] 関数 引数 [ARGS] 戻り値 [RETURNS] [PRESENCE]` |
 | `limit [KEYWORD] to [VALUE]` | `[KEYWORD] を [VALUE] に制限する` |
 | `allowed values [VALUES]` | `許可する値 [VALUES]` |
 | `allow undeclared properties [ALLOW]` | `宣言していないプロパティを許可する [ALLOW]` |
@@ -386,11 +530,22 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `function argument [PATH]` | `関数の引数 [PATH]` |
 | `function arguments JSON` | `関数の引数の JSON` |
 | `return [VALUE]` | `[VALUE] を返す` |
+| `function [FUNCTION]` | `関数 [FUNCTION]` |
 | `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
 | `call [FUNCTION] with [ARGS]` | `[FUNCTION] を引数 [ARGS] で呼び出す` |
 | `map [LIST] with [FUNCTION]` | `[LIST] の各項目を [FUNCTION] で変換する` |
 | `filter [LIST] with [FUNCTION]` | `[LIST] から [FUNCTION] が真になる項目を選ぶ` |
 | `reduce [LIST] with [FUNCTION] from [INITIAL]` | `[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]` |
+| `[LIST] [METHOD] with [FUNCTION]` | `[LIST] の [METHOD] 関数 [FUNCTION]` |
+| `[LIST] [METHOD] with [FUNCTION] ?` | `[LIST] の [METHOD] 関数 [FUNCTION]` |
+| `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` | `[LIST] の [METHOD] 関数 [FUNCTION] 初期値 [INITIAL]` |
+| `[LIST] forEach [FUNCTION]` | `[LIST] の各項目で [FUNCTION] を実行する（forEach）` |
+| `[LIST] [METHOD]` | `[LIST] の [METHOD]` |
+| `[LIST] [METHOD] [VALUE]` | `[LIST] の [METHOD] 値 [VALUE]` |
+| `[LIST] includes [VALUE] ?` | `[LIST] に [VALUE] が含まれる（includes）` |
+| `[LIST] slice from [START] to [END]` | `[LIST] の [START] 番から [END] 番の手前まで（slice）` |
+| `[LIST] splice at [START] remove [COUNT] insert [ITEMS]` | `[LIST] の [START] 番から [COUNT] 個を [ITEMS] で置き換える（splice）` |
+| `[LIST] with item [INDEX] as [VALUE]` | `[LIST] の [INDEX] 番を [VALUE] にする（with）` |
 | `define my_function [ARG1] [ARG2]` | `関数 my_function [ARG1] [ARG2] を定義する` |
 | `call add a [ARG1] b [ARG2]` | `関数 add を呼び出す a [ARG1] b [ARG2]` |
 | `start function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で開始する` |
@@ -448,6 +603,87 @@ for each in [numbers] at path [$] max [1000]
 - 入れ子のブロックが失敗したときなど、配列が空文字のときは、`last function error` にその前の関数のエラーも入ります。
 - 「画面を更新しながら」の関数と、素のTurboWarpでは、1項目ごとに1フレーム以上かかります。
 
+## 関数を値として使う
+
+`function [FUNCTION]`は、関数を呼び出さずに値として返します。値はJSON文字列なので、変数やリストに入れ、作品に保存できます。関数を呼び出すブロックには、関数名の代わりにこの値を差し込めます。
+
+```text
+set [compare] to (function [ascending])
+[[3,1,2]] [sort] with (compare)
+call function (compare) with [[1,2]]
+```
+
+| 関数の範囲 | 値 |
+|---|---|
+| すべてのスプライト | `{"$function":"ascending"}` |
+| このスプライトのみ | `{"$function":"ascending","sprite":"Cat"}` |
+
+- スプライト名が入るので、ほかのスプライトに渡しても、同じ名前の別の関数が呼ばれることはありません。その場合は、範囲を直すように伝えるエラーになります。スプライト名か関数名を変えたときは、値を作り直してください。
+- 引数は、`{"a":1,"b":2}`のほかに、定義の順に並べた`[1,2]`でも渡せます。受け取った関数の引数名を知らなくても呼び出せます。関数が受け取らない余分な引数は、JavaScriptと同じく捨てます。
+- 名前付きの関数だけが値になります。関数の中の変数を閉じ込めるクロージャはありません。
+
+### 関数の型
+
+JSON Schemaには関数の型がないため、独自のキーワード`x-function`で宣言します。ほかの検証器は知らないキーワードを無視するので、Schemaはそのまま使えます。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "compare": {
+      "x-function": {
+        "args": [{"type": "number"}, {"type": "number"}],
+        "returns": {"type": "number"}
+      }
+    }
+  },
+  "required": ["compare"]
+}
+```
+
+`define schema`では、`property [compare] function args [number, number] returns [number] [required]`と書きます。`args`と`returns`は省略でき、省略した側は検査しません。
+
+- **引数は位置で対応させます。** `compare(a, b)`も`compare(x, y)`も同じ型に合います。関数の引数のほうが少なくてもかまいません。必須の引数のほうが多いとエラーです。
+- **渡したときに検査します。** 関数があるか、受け取る側から呼べるか、引数の数、引数と戻り値の`type`を調べます。`returns`を宣言した型には、returns schemaを書いた関数だけを渡せます。`integer`は`number`に合います。
+- `enum`や範囲の制約は、関数どうしでは比べません。関数自身のSchemaが、呼び出しのたびに検査します。
+- 関数を引数に取る関数は、ツールとして公開できません。AIのモデルが、公開していない関数を選べてしまうためです。
+
+## JavaScriptの配列メソッド
+
+`Array`のインスタンスメソッドを、JSON配列に対して使えます。メニューの名前は[JavaScriptのリファレンス](https://developer.mozilla.org/ja/docs/Web/JavaScript/Reference/Global_Objects/Array)と同じです。
+
+| メソッド | ブロック |
+|---|---|
+| `map`、`flatMap`、`filter`、`find`、`findIndex`、`findLast`、`findLastIndex`、`toSorted`（sort）、`Object.groupBy` | `[LIST] [METHOD] with [FUNCTION]` |
+| `some`、`every` | `[LIST] [METHOD] with [FUNCTION] ?` |
+| `reduce`、`reduceRight` | `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` |
+| `forEach` | `[LIST] forEach [FUNCTION]` |
+| `length`、`toReversed`（reverse）、関数なしの`toSorted`（sort）、`keys`、`entries` | `[LIST] [METHOD]` |
+| `at`、`concat`、`flat`、`indexOf`、`join`、`lastIndexOf` | `[LIST] [METHOD] [VALUE]` |
+| `includes` | `[LIST] includes [VALUE] ?` |
+| `slice`、`toSpliced`（splice）、`with` | それぞれのブロック |
+
+次のメソッドにはブロックがありません。
+
+| メソッド | 代わりの書き方 |
+|---|---|
+| `push`、`unshift` | `concat`、`splice` |
+| `pop`、`shift` | 項目は`at`、残りは`slice` |
+| `fill`、`copyWithin` | `map`、`splice` |
+| `values`、`toString`、`toLocaleString` | 配列そのもの、`join` |
+
+JavaScriptと違う点は次のとおりです。
+
+- 配列は値なので、元の配列は変わりません。`sort`、`reverse`、`splice`は、新しい配列を返す`toSorted`、`toReversed`、`toSpliced`として働きます。
+- `includes`、`indexOf`、`lastIndexOf`は、オブジェクトと配列を中身で比べます。
+- 関数に渡すのは、項目と番号（`reduce`系はそれまでの結果と項目）の2つまでです。配列全体は渡しません。
+- 真か偽を返すべき関数がほかの値を返すと、エラーになります。`sort`の関数は、数を返す必要があります。
+- `reduce`と`reduceRight`には、初期値が必要です。
+- `join`は、中の配列とオブジェクトをJSON文字列にします。
+- 「見つからない」は空文字になります。空文字の項目と区別するには、`findIndex`を使ってください。
+
+これまでの`map`、`filter`、`reduce`ブロックも、そのまま使えます。関数の欄に値を差し込めるのは、新しいブロックだけです。保存済みの作品の形を変えないためです。
+
 ## ブロックでSchemaを組み立てる
 
 Schemaは従来どおりJSON文字列で書けますし、ブロックで組み立てることもできます。`define schema`ハットの下にpropertyブロックを積むと、名前付きSchemaを宣言できます。
@@ -489,6 +725,7 @@ define schema [Player] version [1.0.0]
 | `property [NAME] type [TYPE] [PRESENCE]` | その型のproperty。`required`なら`required`に追加します。 |
 | `property [NAME] schema [SCHEMA] [PRESENCE]` | 名前付きSchemaをそのまま展開したproperty。 |
 | `property [NAME] array of schema [SCHEMA] [PRESENCE]` | `{"type": "array", "items": <名前付きSchema>}`。 |
+| `property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]` | `x-function`を持つproperty。[関数の型](#関数の型)を参照してください。 |
 | `limit [KEYWORD] to (VALUE)` | すぐ上のpropertyへの`minimum`、`maximum`、`minLength`、`maxLength`、`minItems`、`maxItems`。 |
 | `allowed values [VALUES]` | JSON配列またはカンマ区切りの一覧からの`enum`。 |
 | `allow undeclared properties [ALLOW]` | `additionalProperties`。省略した場合は宣言していないpropertyを受け入れます。 |
@@ -591,7 +828,7 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 
 編集中のスプライトから呼べる関数ごとに、引数の差し込み口を持つ `call` ブロックがパレットに並びます。`a` と `b` を受け取る関数 `add` なら `call add a [ ] b [ ]` となり、変数や計算のブロックをそれぞれの差し込み口に入れられます。ほかの呼び出しブロックは、これまで通り使えます。
 
-- 並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。それ以外の関数には `call function` を使ってください。
+- 並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数の差し込み口には、関数の値か関数名を入れます。それ以外の関数には `call function` を使ってください。
 - 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。
 - 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。定義の側で引数を変えると、TurboWarp Plus Editor（code-viewsの`./named-call-alignment`）が、全スプライトの置いたブロックを作り直します。同じ名前の引数の中身は引き継ぎ、消えた引数に差し込んでいたブロックは呼び出しの横に残します。本家のTurboWarpで変えたときと、関数名を変えたときは、置いたブロックは変わりません。合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
 - エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。`renamedArguments(functionName, before, after)` は、引数の名前の一覧が`before`から`after`に変わったときに、改名された引数の古い名前と新しい名前の組を返します。

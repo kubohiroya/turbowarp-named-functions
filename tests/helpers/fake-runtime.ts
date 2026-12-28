@@ -117,6 +117,7 @@ export const testSchemaOpcodes: SchemaBlockOpcodes = {
   property: 'test_schemaProperty',
   propertySchema: 'test_schemaPropertySchema',
   propertyArraySchema: 'test_schemaPropertyArraySchema',
+  propertyFunction: 'test_schemaPropertyFunction',
   constraint: 'test_schemaConstraint',
   allowedValues: 'test_schemaAllowedValues',
   additionalProperties: 'test_schemaAdditionalProperties'
@@ -125,6 +126,7 @@ export const testSchemaOpcodes: SchemaBlockOpcodes = {
 export type SchemaBodySpec =
   | {kind: 'property'; name: string; type: string; presence?: 'required' | 'optional'}
   | {kind: 'schema'; name: string; schema: string; presence?: 'required' | 'optional'; asArray?: boolean}
+  | {kind: 'function'; name: string; args: string; returns: string; presence?: 'required' | 'optional'}
   | {kind: 'limit'; keyword: string; value: string}
   | {kind: 'allowedValues'; values: string}
   | {kind: 'allowUndeclared'; allow: 'yes' | 'no'}
@@ -186,6 +188,11 @@ export function targetWithSchemas(
         case 'schema':
           block.opcode = body.asArray ? opcodes.propertyArraySchema : opcodes.propertySchema;
           block.inputs = addLiterals(id, {NAME: body.name, SCHEMA: body.schema});
+          block.fields = {PRESENCE: {value: body.presence ?? 'required'}};
+          break;
+        case 'function':
+          block.opcode = opcodes.propertyFunction!;
+          block.inputs = addLiterals(id, {NAME: body.name, ARGS: body.args, RETURNS: body.returns});
           block.fields = {PRESENCE: {value: body.presence ?? 'required'}};
           break;
         case 'limit':

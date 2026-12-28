@@ -80,7 +80,9 @@ type FunctionInput = 'NAME' | 'FUNCTION';
 /** The function's name, or undefined when a reporter supplies it or the GUI does not report it. */
 function calledName(snapshot: BlockSnapshot, input: FunctionInput): string | undefined {
   const slot = snapshot.contextArguments?.[input];
-  return slot?.kind === 'literal' ? String(slot.value).trim() : undefined;
+  const name = slot?.kind === 'literal' ? String(slot.value).trim() : undefined;
+  // A function value is looked up when the block runs.
+  return name?.startsWith('{') ? undefined : name;
 }
 
 function calledFunction(snapshot: BlockSnapshot, input: FunctionInput, functions: FunctionLookup): FunctionDefinition | undefined {

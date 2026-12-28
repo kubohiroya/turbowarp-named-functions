@@ -8,13 +8,24 @@
 import {FunctionDispatcher, outcomeToPromise, type CallOutcome} from './function-dispatcher.js';
 import {
   resolveFunction,
+  sameSprite,
   scanFunctionDefinitions,
   toFunctionTools,
   visibleFunctions,
   type FunctionDefinition,
   type FunctionScan,
-  type FunctionTool
+  type FunctionTool,
+  type ResolvedFunction
 } from './function-registry.js';
+import {
+  checkFunctionValues,
+  hasFunctionType,
+  namedArguments,
+  readFunctionRef,
+  resolveFunctionRef,
+  toFunctionRef,
+  type FunctionRef
+} from './function-reference.js';
 import {
   resolveSchemaReference,
   scanSchemaDefinitions,
@@ -43,6 +54,8 @@ export {
   upgradeLegacyScopes,
   visibleFunctions
 } from './function-registry.js';
+export type {FunctionRef} from './function-reference.js';
+export {readFunctionRef, toFunctionRef} from './function-reference.js';
 export type {SchemaBlockOpcodes, SchemaDefinition, SchemaReference, SchemaScan} from './schema-builder.js';
 export {
   MAX_SCHEMA_REFERENCE_DEPTH,
@@ -109,19 +122,28 @@ export interface NamedFunctions {
   /** Functions a script running as `caller` can call, sprite functions first. */
   visible(caller?: RuntimeTarget): FunctionDefinition[];
 
-  /** Calls a function and waits for its result. Arguments are always validated against its schema. */
-  call(name: string, args: unknown, options?: CallOptions): Promise<unknown>;
+  /** The function a name, a function value, or its JSON text stands for, if `caller` can call it. */
+  resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined;
+  /** The value of a function that `caller` can call, to keep and call later. Throws for an unknown one. */
+  reference(name: string, caller?: RuntimeTarget): FunctionRef;
+
+  /**
+   * Calls a function and waits for its result. The function is given by its name, or as a function value
+   * or its JSON text. Arguments are an object, or a list in the order of the definition, and are always
+   * validated against its schema.
+   */
+  call(callee: string | FunctionRef, args: unknown, options?: CallOptions): Promise<unknown>;
   /**
    * Calls a function and reports at once whether it already settled. On the TurboWarp Plus VM, a
    * function that does not wait settles before this returns, so a block can report its result in
    * the same step. A function that runs `frames`, or that cannot be compiled and is called from the
    * interpreter, settles later.
    */
-  callNow(name: string, args: unknown, options?: CallOptions): CallOutcome;
+  callNow(callee: string | FunctionRef, args: unknown, options?: CallOptions): CallOutcome;
   /** True when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). */
   readonly runsSynchronously: boolean;
   /** Starts a function and returns a reference to await later. */
-  start(name: string, args: unknown, options?: CallOptions): PromiseRef;
+  start(callee: string | FunctionRef, args: unknown, options?: CallOptions): PromiseRef;
   await(ref: unknown): Promise<unknown>;
   /** Waits for every reference; failed ones become `{"$error": message}` in place. */
   awaitAll(refs: unknown): Promise<unknown[]>;
@@ -199,7 +221,18 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public isDefined(name: string, caller?: RuntimeTarget): boolean {
-    return resolveFunction(this.scan().functions, name.trim(), caller) !== undefined;
+    return this.resolve(name, caller) !== undefined;
+  }
+
+  public resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined {
+    return resolveCallee(this.scan().functions, callee, caller);
+  }
+
+  public reference(name: string, caller?: RuntimeTarget): FunctionRef {
+    const {functions} = this.scan();
+    const resolved = resolveCallee(functions, name, caller);
+    if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
+    return toFunctionRef(resolved.definition);
   }
 
   public visible(caller?: RuntimeTarget): FunctionDefinition[] {
@@ -214,38 +247,47 @@ class NamedFunctionsImpl implements NamedFunctions {
     return this.dispatcher.runsSynchronously;
   }
 
-  public call(name: string, args: unknown, options: CallOptions = {}): Promise<unknown> {
-    return outcomeToPromise(this.callNow(name, args, options));
+  public call(callee: string | FunctionRef, args: unknown, options: CallOptions = {}): Promise<unknown> {
+    return outcomeToPromise(this.callNow(callee, args, options));
   }
 
-  public callNow(name: string, args: unknown, options: CallOptions = {}): CallOutcome {
-    const trimmed = name.trim();
-    const scan = this.scan();
+  public callNow(callee: string | FunctionRef, given: unknown, options: CallOptions = {}): CallOutcome {
+    const {functions} = this.scan();
     const caller = options.caller?.target;
-    const resolved = resolveFunction(scan.functions, trimmed, caller);
-    if (!resolved) return rejected(unknownFunctionMessage(scan.functions, trimmed, caller));
+    const resolved = resolveCallee(functions, callee, caller);
+    if (!resolved) return rejected(unknownFunctionMessage(functions, callee, caller));
     const {definition, runAs} = resolved;
+    const {name} = definition;
     if (options.exportedOnly && definition.exportAs !== 'tool') {
-      return rejected(`Function ${trimmed} is not exported as a tool.`);
+      return rejected(`Function ${name} is not exported as a tool.`);
     }
+    const args = namedArguments(given, definition);
+    // The function receives the values, so it is the one that has to be able to call them.
+    const checkFunctions = (value: unknown, schema: Record<string, unknown>) =>
+      hasFunctionType(schema)
+        ? checkFunctionValues(value, schema, (ref) =>
+            resolveCallee(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions, ref, runAs))
+        : [];
     const errors = validateAgainstSchema(args, definition.parameters);
+    if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
     if (errors.length > 0) {
-      return rejected(`Invalid arguments for ${trimmed}: ${errors.join('; ')}`);
+      return rejected(`Invalid arguments for ${name}: ${errors.join('; ')}`);
     }
     return this.dispatcher.invokeNow({
-      name: trimmed,
+      name,
       args,
       caller: options.caller,
       returnSchema: definition.returns,
+      checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
       script: {target: runAs, blockId: definition.blockId},
       runMode: definition.runMode
     });
   }
 
-  public start(name: string, args: unknown, options: CallOptions = {}): PromiseRef {
+  public start(callee: string | FunctionRef, args: unknown, options: CallOptions = {}): PromiseRef {
     const id = `p_${this.nextPromiseId++}`;
     const promise = this.acquireSlot().then(() =>
-      this.call(name, args, options).finally(() => this.releaseSlot())
+      this.call(callee, args, options).finally(() => this.releaseSlot())
     );
     const entry: PromiseEntry = {promise, settled: false};
     promise.then(
@@ -329,13 +371,28 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 }
 
+function resolveCallee(
+  functions: readonly FunctionDefinition[],
+  callee: string | FunctionRef,
+  caller: RuntimeTarget | undefined
+): ResolvedFunction | undefined {
+  const ref = readFunctionRef(callee);
+  return ref ? resolveFunctionRef(functions, ref, caller) : resolveFunction(functions, String(callee).trim(), caller);
+}
+
 /** Names the sprite that owns a function the caller cannot see, so the fix is obvious. */
 function unknownFunctionMessage(
   functions: readonly FunctionDefinition[],
-  name: string,
+  callee: string | FunctionRef,
   caller: RuntimeTarget | undefined
 ): string {
-  const elsewhere = functions.find((definition) => definition.name === name);
+  const ref = readFunctionRef(callee);
+  const name = ref ? ref.$function : String(callee).trim();
+  const named = functions.filter((definition) => definition.name === name);
+  const elsewhere = (ref?.sprite === undefined ? undefined : named.find(({targetName}) => targetName === ref.sprite)) ?? named[0];
+  if (elsewhere && ref && caller && ref.sprite !== elsewhere.targetName && sameSprite(elsewhere.target, caller)) {
+    return `Function ${name} belongs to ${elsewhere.targetName}; a function value for it is ${JSON.stringify(toFunctionRef(elsewhere))}.`;
+  }
   if (!elsewhere) return `Unknown function: ${name}`;
   return caller
     ? `Function ${name} belongs to ${elsewhere.targetName}; make it for all sprites to call it from here.`

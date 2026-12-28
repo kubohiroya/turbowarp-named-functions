@@ -55,6 +55,8 @@ export interface InvokeRequest {
   /** Thread of the calling block, if any. */
   caller?: RuntimeThread | undefined;
   returnSchema?: unknown;
+  /** What is wrong with a returned value that the schema alone cannot tell. */
+  checkReturn?: ((value: unknown) => string[]) | undefined;
   script?: FunctionScript | undefined;
   /** Default `instant`. */
   runMode?: FunctionRunMode | undefined;
@@ -70,6 +72,7 @@ interface Invocation {
   name: string;
   args: unknown;
   returnSchema?: unknown;
+  checkReturn?: (value: unknown) => string[];
   chain: readonly string[];
   script?: FunctionScript;
   promise: Promise<unknown>;
@@ -272,6 +275,7 @@ export class FunctionDispatcher {
       name: request.name,
       args: request.args,
       ...(request.returnSchema === undefined ? {} : {returnSchema: request.returnSchema}),
+      ...(request.checkReturn ? {checkReturn: request.checkReturn} : {}),
       chain,
       ...(request.script ? {script: request.script} : {}),
       promise,
@@ -343,6 +347,7 @@ export class FunctionDispatcher {
   private settleWithValue(invocation: Invocation, value: unknown): void {
     if (invocation.returnSchema !== undefined) {
       const errors = validateAgainstSchema(value, invocation.returnSchema);
+      if (errors.length === 0) errors.push(...(invocation.checkReturn?.(value) ?? []));
       if (errors.length > 0) {
         this.settle(invocation, new Error(`Invalid return value for ${invocation.name}: ${errors.join('; ')}`));
         return;

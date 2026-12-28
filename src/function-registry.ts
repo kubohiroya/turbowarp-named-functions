@@ -1,5 +1,6 @@
 import {readLiteralInput, readOptionalLiteralInput} from './block-literals.js';
 import {readDefinitionValues} from './definition-block.js';
+import {hasFunctionType} from './function-reference.js';
 import type {RuntimeTarget, SerializedBlock} from './runtime-types.js';
 import {validateSchemaDefinition} from './schema-validator.js';
 
@@ -273,6 +274,10 @@ function readDefinition(
   const exportAs = exportValue === 'tool' ? 'tool' : 'none';
   if (exportAs === 'tool' && description.length === 0) {
     throw new Error('a function exported as a tool needs a description');
+  }
+  if (exportAs === 'tool' && hasFunctionType(parameters)) {
+    // A model would choose the function, and could name one that is not exported.
+    throw new Error('a function exported as a tool cannot take a function as an argument');
   }
   const {scope} = values;
   if (exportAs === 'tool' && scope !== 'global') {

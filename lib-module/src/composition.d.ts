@@ -6,11 +6,14 @@
  * TurboWarp extension and does not touch the `Scratch` global.
  */
 import { type CallOutcome } from './function-dispatcher.js';
-import { type FunctionDefinition, type FunctionScan, type FunctionTool } from './function-registry.js';
+import { type FunctionDefinition, type FunctionScan, type FunctionTool, type ResolvedFunction } from './function-registry.js';
+import { type FunctionRef } from './function-reference.js';
 import { type SchemaBlockOpcodes, type SchemaScan } from './schema-builder.js';
 import type { RuntimeLike, RuntimeTarget, RuntimeThread } from './runtime-types.js';
 export type { FunctionDefinition, FunctionScan, FunctionScanOptions, FunctionRunMode, FunctionScope, FunctionTool, ResolvedFunction } from './function-registry.js';
 export { FUNCTION_NAME_PATTERN, resolveFunction, sameSprite, scanFunctionDefinitions, toFunctionTools, upgradeLegacyRunModes, upgradeLegacyScopes, visibleFunctions } from './function-registry.js';
+export type { FunctionRef } from './function-reference.js';
+export { readFunctionRef, toFunctionRef } from './function-reference.js';
 export type { SchemaBlockOpcodes, SchemaDefinition, SchemaReference, SchemaScan } from './schema-builder.js';
 export { MAX_SCHEMA_REFERENCE_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, parseSchemaReference, resolveSchemaReference, scanSchemaDefinitions } from './schema-builder.js';
 export type { RuntimeLike, RuntimeThread, BlockUtilityLike, ThreadExecutionPort } from './runtime-types.js';
@@ -65,19 +68,27 @@ export interface NamedFunctions {
     isDefined(name: string, caller?: RuntimeTarget): boolean;
     /** Functions a script running as `caller` can call, sprite functions first. */
     visible(caller?: RuntimeTarget): FunctionDefinition[];
-    /** Calls a function and waits for its result. Arguments are always validated against its schema. */
-    call(name: string, args: unknown, options?: CallOptions): Promise<unknown>;
+    /** The function a name, a function value, or its JSON text stands for, if `caller` can call it. */
+    resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined;
+    /** The value of a function that `caller` can call, to keep and call later. Throws for an unknown one. */
+    reference(name: string, caller?: RuntimeTarget): FunctionRef;
+    /**
+     * Calls a function and waits for its result. The function is given by its name, or as a function value
+     * or its JSON text. Arguments are an object, or a list in the order of the definition, and are always
+     * validated against its schema.
+     */
+    call(callee: string | FunctionRef, args: unknown, options?: CallOptions): Promise<unknown>;
     /**
      * Calls a function and reports at once whether it already settled. On the TurboWarp Plus VM, a
      * function that does not wait settles before this returns, so a block can report its result in
      * the same step. A function that runs `frames`, or that cannot be compiled and is called from the
      * interpreter, settles later.
      */
-    callNow(name: string, args: unknown, options?: CallOptions): CallOutcome;
+    callNow(callee: string | FunctionRef, args: unknown, options?: CallOptions): CallOutcome;
     /** True when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). */
     readonly runsSynchronously: boolean;
     /** Starts a function and returns a reference to await later. */
-    start(name: string, args: unknown, options?: CallOptions): PromiseRef;
+    start(callee: string | FunctionRef, args: unknown, options?: CallOptions): PromiseRef;
     await(ref: unknown): Promise<unknown>;
     /** Waits for every reference; failed ones become `{"$error": message}` in place. */
     awaitAll(refs: unknown): Promise<unknown[]>;
