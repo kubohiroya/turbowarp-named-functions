@@ -431,7 +431,6 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   // ---- internals ----------------------------------------------------------------------------
 
-  /** Registers every data editor; the returned function removes them all. */
   /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
   private followLanguage(): void {
     if (this.disposed || this.fixedInputEditorsReleased || isJapanese(Scratch.translate) === this.formsInJapanese) return;
@@ -439,6 +438,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.unregisterFixedInputEditors = this.registerEditors();
   }
 
+  /** Registers every data editor; the returned function removes them all. */
   private registerEditors(): () => void {
     const scratch = typeof Scratch === 'undefined' ? {} : Scratch;
     this.formsInJapanese = isJapanese((scratch as Partial<typeof Scratch>).translate);

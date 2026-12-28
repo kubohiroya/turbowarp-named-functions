@@ -296,6 +296,22 @@ it('shows the form in Japanese and changes nothing that is saved', () => {
   });
 });
 
+it('names the form of define function after the function', () => {
+  const title = (japanese: boolean, name: object) => {
+    const [form, withArguments] = createFixedInputEditorDefinitions(conflicts, schemaNames, definitionBlock, japanese);
+    // That hat already shows its name and arguments in its labels.
+    expect(withArguments!.blockName).toBeUndefined();
+    return form!.blockName!({arguments: {NAME: name}} as never);
+  };
+  const subtract = {kind: 'literal', value: 'subtract'};
+  expect(title(true, subtract)).toBe('関数 subtract');
+  expect(title(false, subtract)).toBe('function subtract');
+  for (const unnamed of [{kind: 'literal', value: ' '}, {kind: 'reporter'}]) {
+    expect(title(true, unnamed)).toBe('関数の定義');
+    expect(title(false, unnamed)).toBe('function definition');
+  }
+});
+
 it('registers the forms again when the editor changes its language', () => {
   const runtime = new FakeRuntime();const live = new Set<typeof options>();
   const register = vi.fn((form: typeof options) => {live.add(form);return () => {live.delete(form);};});

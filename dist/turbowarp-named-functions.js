@@ -985,6 +985,11 @@ var nameBinding = (scope, conflicts) => ({
 		}] : [];
 	}
 });
+/** Names the hat by its function; its own labels are long and leave the name out. */
+var functionTitle = (name, japanese) => {
+	if (!name) return japanese ? "関数の定義" : "function definition";
+	return japanese ? `関数 ${name}` : `function ${name}`;
+};
 /** Changes only what the form shows; the saved values stay the same. */
 var inJapanese = (binding) => {
 	const { argument, control } = binding;
@@ -1054,7 +1059,10 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 			settings: null
 		})
 	});
-	return [dialog("defineFunction"), {
+	return [{
+		...dialog("defineFunction"),
+		blockName: (snapshot) => functionTitle(literalAt(snapshot, "NAME").trim(), japanese)
+	}, {
 		...dialog("defineFunctionWithArguments"),
 		store: {
 			read: (blockInfo) => {
@@ -2786,13 +2794,13 @@ var NamedFunctionsExtension = class {
 	lastError() {
 		return this.lastErrorMessage;
 	}
-	/** Registers every data editor; the returned function removes them all. */
 	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
 	followLanguage() {
 		if (this.disposed || this.fixedInputEditorsReleased || isJapanese(Scratch.translate) === this.formsInJapanese) return;
 		this.unregisterFixedInputEditors();
 		this.unregisterFixedInputEditors = this.registerEditors();
 	}
+	/** Registers every data editor; the returned function removes them all. */
 	registerEditors() {
 		const scratch = typeof Scratch === "undefined" ? {} : Scratch;
 		this.formsInJapanese = isJapanese(scratch.translate);
