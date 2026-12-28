@@ -51,7 +51,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.8.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.9.0
 ```
 
 ## クイックスタート
@@ -236,7 +236,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `call add a [ARG1] b [ARG2]`
 
-引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックを置いたときのまま残ります。定義の側で変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。
+引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。
 
 | 項目 | 値 |
 |---|---|
@@ -467,7 +467,8 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 
 - 並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。それ以外の関数には `call function` を使ってください。
 - 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。
-- 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。置いたブロックは、その後の定義の変更に追従しません。引数が合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
+- 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。定義の側で引数を変えると、TurboWarp Plus Editor（code-viewsの`./named-call-alignment`）が、全スプライトの置いたブロックを作り直します。同じ名前の引数の中身は引き継ぎ、消えた引数に差し込んでいたブロックは呼び出しの横に残します。本家のTurboWarpで変えたときと、関数名を変えたときは、置いたブロックは変わりません。合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
+- エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。
 - VMの動的ブロックを使うため、本家のTurboWarpでも動きます。どちらのエディターでも、このブロックには拡張のアイコンが付きません。
 
 ## 固定引数の編集フォーム（S3-4）

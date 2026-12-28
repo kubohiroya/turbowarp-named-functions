@@ -1,4 +1,5 @@
 import {callBlockText, callShapeOf, collectArguments, readCallShape, type CallShape} from './call-inputs.js';
+import {offerCallBlocks} from './call-block-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict} from './function-registry.js';
 import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
@@ -48,6 +49,9 @@ const menuDefinitions = definitions.menus as Record<string, MenuDefinition>;
 
 export const DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 export const DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
+/** Opcode of the call blocks with one input per argument. */
+export const CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
+const callBlockDefinition = blockDefinitions.find(({dynamic}) => dynamic)!;
 
 const PALETTE_REFRESH_DELAY_MS = 100;
 
@@ -89,6 +93,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => undefined);
     }, PALETTE_REFRESH_DELAY_MS);
   };
+  private readonly withdrawCallBlocks: () => void;
   private unregisterFixedInputEditors: () => void;
   /**
    * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -117,6 +122,13 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       this.unregisterFixedInputEditors();
       throw error;
     }
+    this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
+      opcode: CALL_WITH_INPUTS_OPCODE,
+      callBlocks: (targetId) => {
+        const target = this.runtime.getTargetById?.(targetId);
+        return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
+      }
+    });
     this.upgradeScopes();
     this.runtime.on('PROJECT_LOADED', this.upgradeScopes);
     this.runtime.on('PROJECT_CHANGED', this.upgradeScopes);
@@ -127,6 +139,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   public dispose(): void {
+    this.withdrawCallBlocks();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeScopes);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeScopes);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
@@ -403,11 +416,11 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     }
   }
 
-  /** The functions the edited sprite can call through a block with one input per argument. */
-  private callShapes(): CallShape[] {
+  /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */
+  private callShapes(target = this.runtime.getEditingTarget?.() ?? undefined): CallShape[] {
     try {
       return this.functions
-        .visible(this.runtime.getEditingTarget?.() ?? undefined)
+        .visible(target)
         .flatMap((definition) => callShapeOf(definition) ?? []);
     } catch {
       // A broken definition must not break the block palette.
@@ -420,7 +433,14 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
    * Without that, a project whose functions are not callable from the edited sprite could not run.
    */
   private toCallBlocks(block: BlockDefinition, shapes: readonly CallShape[]): Record<string, unknown>[] {
-    const toBlock = (shape: CallShape) => ({
+    return [
+      {...this.toCallBlock(block, {name: '', parameters: []}), hideFromPalette: true},
+      ...shapes.map((shape) => this.toCallBlock(block, shape))
+    ];
+  }
+
+  private toCallBlock(block: BlockDefinition, shape: CallShape): Record<string, unknown> {
+    return {
       opcode: block.opcode,
       blockType: Scratch.BlockType[block.blockType],
       isDynamic: true,
@@ -439,8 +459,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         ])
       ),
       namedFunction: shape
-    });
-    return [{...toBlock({name: '', parameters: []}), hideFromPalette: true}, ...shapes.map(toBlock)];
+    };
   }
 
   private toScratchBlock(block: BlockDefinition): Record<string, unknown> {

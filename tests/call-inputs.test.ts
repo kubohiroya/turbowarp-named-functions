@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {CALL_BLOCKS_PORT, type CallBlocksPort} from '../src/call-block-port.js';
 import {callBlockText, callShapeOf, collectArguments, readCallShape} from '../src/call-inputs.js';
 import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
 import type {RuntimeTarget} from '../src/runtime-types.js';
@@ -126,6 +127,24 @@ describe('the palette', () => {
       disableMonitor: true,
       arguments: {ARG1: {type: 'number', defaultValue: 0}, ARG2: {type: 'Boolean'}}
     });
+  });
+
+  it('tells an editor the blocks of every sprite, whichever is edited, until it is disposed', () => {
+    const {runtime, extension} = setup();
+    runtime.editing = runtime.targets[1];
+    runtime.targets.forEach((target, index) => {
+      target.id = `t${index}`;
+    });
+    const port = () => (runtime as unknown as Record<symbol, CallBlocksPort | undefined>)[CALL_BLOCKS_PORT];
+    const names = (targetId: string) =>
+      port()!.callBlocks(targetId).map((info) => (info as unknown as CallBlock).namedFunction.name).sort();
+    expect(port()!.opcode).toBe(`${ID}_${OPCODE}`);
+    expect(names('t0')).toEqual(['add', 'own']);
+    expect(names('t1')).toEqual(['add']);
+    expect(names('missing')).toEqual([]);
+    expect(port()!.callBlocks('t1')[0]).toEqual(callBlocks(extension)[1]);
+    extension.dispose();
+    expect(port()).toBeUndefined();
   });
 
   it('is Japanese in a Japanese editor, as listed in the README', () => {

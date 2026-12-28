@@ -55,7 +55,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.8.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.9.0
 ```
 
 Standalone bundle:
@@ -248,7 +248,7 @@ Calls a function chosen from the functions this sprite can call: its own functio
 
 ### `call add a [ARG1] b [ARG2]`
 
-Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with: after changing them in the definition, replace the block with a new one from the palette. Otherwise the same as `call function`.
+Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.
 
 | Property | Value |
 |---|---|
@@ -537,7 +537,8 @@ The palette shows a `call` block for each function the edited sprite can call, w
 
 - A function gets a block when every argument is required and has one of the types number, integer, string, or boolean. For any other function, use `call function`.
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
-- The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). A placed block does not follow later changes to the definition: a call with outdated arguments reports an error, and the block has to be replaced with a new one from the palette.
+- The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). When the arguments change in the definition, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. On stock TurboWarp, and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
+- An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 
 ## Fixed-input editing form
