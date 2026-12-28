@@ -508,11 +508,23 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 
 [Mozilla Public License 2.0](LICENSE) (SPDX: `MPL-2.0`).
 
+## Function argument form
+
+The icon of `call function`, `call [FUNCTION]`, and `start function` opens a form with one field for each argument of the function being called. The fields come from that function's `args schema`, including one given as the name of a `define schema`.
+
+- Required arguments, types, ranges, and choices are checked before saving. Keywords that calls do not check, such as `format`, are not used by the form either.
+- The function is looked up by name, among those the sprite can call, each time the form opens. After changing the function name, open the form again.
+- When a block is plugged in as the function name, there are no separate fields and the `ARGS` value stays as it is.
+- When no function has that name, there are no separate fields either, and saving reports "Unknown function". The `ARGS` value does not change.
+- The stored value is still the JSON text in `ARGS`.
+
+This needs a GUI that includes `@kubohiroya/turbowarp-extension-data-editor` 0.12.0 or later.
+
 ## Fixed-input editing form
 
-When the shared editor's `blockEditorFixedInputs` startup flag and Dialogs are both ON in the GUI, only the `EXPORT` input of `defineFunction` is registered as a fixed-input form. An older GUI, or a GUI with the flag OFF, registers nothing extra. The canonical Schema is `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties/EXPORT`; the codec and registration live in `src/fixed-input-editors.ts`. Existing raw values, unchanged aliases, and unknown enum values are not rewritten by a save without edits, and reporters are not evaluated. Only explicit changes are validated, and other arguments, block declarations, and the saved format are left unchanged.
+When the shared editor's `blockEditorFixedInputs` startup flag and Dialogs are both ON in the GUI, every input of `defineFunction` (`NAME`, `SCOPE`, `DESCRIPTION`, `SCHEMA`, `RETURNS`, and `EXPORT`) is registered as one fixed-input form. An older GUI, or a GUI with the flag OFF, registers nothing extra. The canonical Schema is `schemas/block-editor-fixed-inputs.schema.json#/$defs/defineFunction/properties`; the codec and registration live in `src/fixed-input-editors.ts`. Existing raw values, unchanged aliases, and unknown enum values are not rewritten by a save without edits, and reporters are not evaluated. Only explicit changes are validated, and other arguments, block declarations, and the saved format are left unchanged.
 
-The hat's inline EXPORT dropdown stores `none` or `tool`. The form does not edit or run NAME, DESCRIPTION, SCHEMA, or RETURNS, and its validation never scans functions, starts hats, or publishes tools.
+The hat's inline EXPORT dropdown stores `none` or `tool`. `NAME` is checked against the other `define function` hats in the chosen `SCOPE`. The form's validation never runs functions, starts hats, or publishes tools.
 
 Registration is limited to the optional API (`apiVersion: 1`) and is removed on `RUNTIME_DISPOSED` or an explicit dispose. Turning the startup flag OFF and reloading restores the previous path. To roll back the dependency, restore the manifest, the lockfile, and the actual resolution together. This does not include npm publishing or the dynamic candidates planned for later stages.
 

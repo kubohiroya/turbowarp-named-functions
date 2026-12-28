@@ -27,14 +27,14 @@ const SCHEMAS = {
 
 type SchemaKey = keyof typeof SCHEMAS;
 
-function bundle(key: SchemaKey): SchemaBundle {
+function bundle(key: SchemaKey, document: SchemaJsonObject = SCHEMAS[key]): SchemaBundle {
   const source = {repository: 'turbowarp-named-functions', path: 'src/json-input-editors.ts', symbol: `SCHEMAS.${key}`};
   return {
     identity: {ownerId: 'turbowarp-named-functions', contractId: `json-input.${key}`, revision: 'json-inputs-v1', variantId: 'default'},
     dialect: '2020-12',
     root: {
       retrievalUri: `https://kubohiroya.github.io/turbowarp-named-functions/schemas/json-input-${key}.schema.json`,
-      document: SCHEMAS[key],
+      document,
       artifact: {role: 'canonical-schema', source}
     },
     resources: [],
@@ -45,18 +45,58 @@ function bundle(key: SchemaKey): SchemaBundle {
 /** Lists the functions the sprite with this id can call. */
 export type FunctionLookup = (targetId: string) => readonly FunctionDefinition[];
 
-/** Checks call arguments against the schema of the function named by the block's NAME (or FUNCTION) literal. */
+/** Keywords whose value the form schema takes over as it is. */
+const COPIED_KEYWORDS = [
+  'title', 'description', 'type', 'enum', 'const', 'required', 'additionalProperties',
+  'minimum', 'maximum', 'minLength', 'maxLength', 'minItems', 'maxItems'
+] as const;
+
+/**
+ * The part of a function's args schema that calls are checked against, plus its labels. A call
+ * ignores every other keyword, such as `format` or `$ref`, so the form must not refuse a value, or
+ * fail to open, because of one.
+ */
+export function formSchema(rule: Record<string, unknown>): SchemaJsonObject {
+  const schema: Record<string, unknown> = {};
+  for (const keyword of COPIED_KEYWORDS) {
+    if (rule[keyword] === undefined) continue;
+    // Labels are not checked when the function is defined, so they may hold anything.
+    if ((keyword === 'title' || keyword === 'description') && typeof rule[keyword] !== 'string') continue;
+    const value = rule[keyword];
+    // JSON Schema refuses repeated names here, while a function definition accepts them.
+    schema[keyword] = (keyword === 'type' || keyword === 'required') && Array.isArray(value) ? [...new Set(value)] : value;
+  }
+  if (rule.properties !== undefined) {
+    schema.properties = Object.fromEntries(Object.entries(rule.properties as Record<string, Record<string, unknown>>)
+      .map(([name, child]) => [name, formSchema(child)]));
+  }
+  if (rule.items !== undefined) schema.items = formSchema(rule.items as Record<string, unknown>);
+  return schema as SchemaJsonObject;
+}
+
+/** The input naming the function to call. */
+type FunctionInput = 'NAME' | 'FUNCTION';
+
+/** The function's name, or undefined when a reporter supplies it or the GUI does not report it. */
+function calledName(snapshot: BlockSnapshot, input: FunctionInput): string | undefined {
+  const slot = snapshot.contextArguments?.[input];
+  return slot?.kind === 'literal' ? String(slot.value).trim() : undefined;
+}
+
+function calledFunction(snapshot: BlockSnapshot, input: FunctionInput, functions: FunctionLookup): FunctionDefinition | undefined {
+  const name = calledName(snapshot, input);
+  return name === undefined ? undefined : functions(snapshot.targetId).find((candidate) => candidate.name === name);
+}
+
+/** Checks call arguments against the schema of the function the block names in `input`. */
 export function validateCallArguments(
-  data: JsonValue, snapshot: BlockSnapshot, functions: FunctionLookup
+  data: JsonValue, snapshot: BlockSnapshot, input: FunctionInput, functions: FunctionLookup
 ): ValidationIssue[] {
-  const input = snapshot.arguments.FUNCTION ? 'FUNCTION' : 'NAME';
-  const slot = snapshot.arguments[input];
-  // A reporter in NAME is only known at run time.
-  if (!slot || slot.kind !== 'literal') return [];
-  const name = String(slot.value).trim();
-  const definition = functions(snapshot.targetId).find((candidate) => candidate.name === name);
-  if (!definition) return [{path: `/inputs/${input}`, message: `Unknown function: ${name}`}];
-  return validateAgainstSchema(data, definition.parameters).map((message) => ({path: '/inputs/ARGS', message}));
+  const name = calledName(snapshot, input);
+  if (name === undefined) return [];
+  const definition = calledFunction(snapshot, input, functions);
+  if (!definition) return [{message: `Unknown function: ${name}`}];
+  return validateAgainstSchema(data, definition.parameters).map((message) => ({message}));
 }
 
 export function jsonInputEditorDefinitions(functions: FunctionLookup): SchemaBundleEditorOptions[] {
@@ -67,15 +107,23 @@ export function jsonInputEditorDefinitions(functions: FunctionLookup): SchemaBun
     validationContext: () => ({consumerId: extensionConfig.id, nowMs: Date.now(), settings: null})
   };
   const id = (opcode: string) => `${extensionConfig.id}_${opcode}`;
-  return [
-    {
-      ...common,
-      editorId: 'call-arguments',
-      opcodes: [id('callFunction'), id('callFunctionFromMenu'), id('startFunction')],
-      argument: 'ARGS',
-      schemaBundle: bundle('args'),
-      validateData: (data, snapshot) => validateCallArguments(data, snapshot, functions)
+  const callArguments = (editorId: string, opcodes: string[], input: FunctionInput): SchemaBundleEditorOptions => ({
+    ...common,
+    editorId,
+    opcodes: opcodes.map(id),
+    argument: 'ARGS',
+    contextArguments: [input],
+    // Without a known function the form keeps to any object, and the stored value stays as it is.
+    schemaBundle: bundle('args'),
+    resolveSchemaBundle: (snapshot) => {
+      const definition = calledFunction(snapshot, input, functions);
+      return definition ? bundle('args', formSchema(definition.parameters)) : null;
     },
+    validateData: (data, snapshot) => validateCallArguments(data, snapshot, input, functions)
+  });
+  return [
+    callArguments('call-arguments', ['callFunction', 'startFunction'], 'NAME'),
+    callArguments('call-arguments-from-menu', ['callFunctionFromMenu'], 'FUNCTION'),
     {...common, editorId: 'promise-reference', opcodes: [id('awaitResult'), id('isSettled')], argument: 'PROMISE', schemaBundle: bundle('promise')},
     {...common, editorId: 'promise-references', opcodes: [id('awaitAll')], argument: 'PROMISES', schemaBundle: bundle('promises')}
   ];
