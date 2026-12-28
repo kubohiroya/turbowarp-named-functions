@@ -679,6 +679,46 @@ function registerFixedInputEditors(scratch, definitions, runtimeOverride) {
 	return dispose;
 }
 //#endregion
+//#region src/japanese-labels.ts
+/**
+* The Japanese labels, by opcode. They are chosen here rather than registered with
+* `Scratch.translate.setup`, which replaces every registered message: extensions bundled into one
+* share that function, and would erase each other's labels.
+*/
+var japaneseLabels = {
+	defineFunction: "関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT]",
+	defineSchema: "Schema [NAME] 版 [VERSION] を定義する",
+	schemaProperty: "プロパティ [NAME] 型 [TYPE] [PRESENCE]",
+	schemaPropertySchema: "プロパティ [NAME] Schema [SCHEMA] [PRESENCE]",
+	schemaPropertyArraySchema: "プロパティ [NAME] Schema [SCHEMA] の配列 [PRESENCE]",
+	schemaConstraint: "[KEYWORD] を [VALUE] に制限する",
+	schemaAllowedValues: "許可する値 [VALUES]",
+	schemaAdditionalProperties: "宣言していないプロパティを許可する [ALLOW]",
+	schemaJson: "Schema [NAME] の JSON",
+	isSchemaDefined: "Schema [NAME] が定義されている",
+	functionArgument: "関数の引数 [PATH]",
+	functionArgumentsJson: "関数の引数の JSON",
+	returnValue: "[VALUE] を返す",
+	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
+	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
+	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
+	awaitResult: "[PROMISE] の結果を待つ",
+	awaitAll: "[PROMISES] のすべての結果を待つ",
+	isSettled: "[PROMISE] が終わった",
+	isDefined: "関数 [NAME] が定義されている",
+	lastError: "最後の関数のエラー"
+};
+/** Menu texts whose saved value is separate, by their English text. */
+var japaneseMenuTexts = {
+	"all sprites": "すべてのスプライト",
+	"this sprite only": "このスプライトのみ",
+	"(no functions)": "（関数がありません）"
+};
+/** Whether the editor shows Japanese. Read on every call, because the language can change. */
+function isJapanese(translate) {
+	return /^ja(?:-|$)/iu.test(translate.language ?? "");
+}
+//#endregion
 //#region src/json-input-editors.ts
 /**
 * JSON editors for the inputs that hold JSON text, opened from the block's editor icon.
@@ -1993,7 +2033,7 @@ var NamedFunctionsExtension = class {
 			menus: Object.fromEntries(Object.entries(menuDefinitions).map(([id, menu]) => [id, {
 				acceptReporters: menu.acceptReporters,
 				items: typeof menu.items === "string" ? menu.items : menu.items.map((item) => typeof item === "string" ? item : {
-					text: Scratch.translate(item.text),
+					text: menuText(item.text),
 					value: item.value
 				})
 			}]))
@@ -2064,7 +2104,7 @@ var NamedFunctionsExtension = class {
 			names = this.functions.visible(target).map((definition) => definition.name);
 		} catch {}
 		if (names.length === 0) return [{
-			text: Scratch.translate("(no functions)"),
+			text: menuText("(no functions)"),
 			value: ""
 		}];
 		return names.map((name) => ({
@@ -2166,7 +2206,7 @@ var NamedFunctionsExtension = class {
 		const scratchBlock = {
 			opcode: block.opcode,
 			blockType: Scratch.BlockType[block.blockType],
-			text: Scratch.translate(block.text),
+			text: (isJapanese(Scratch.translate) ? japaneseLabels[block.opcode] : void 0) ?? Scratch.translate(block.text),
 			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
 				type: Scratch.ArgumentType[argument.type],
 				defaultValue: argument.defaultValue,
@@ -2177,6 +2217,9 @@ var NamedFunctionsExtension = class {
 		return scratchBlock;
 	}
 };
+function menuText(text) {
+	return (isJapanese(Scratch.translate) ? japaneseMenuTexts[text] : void 0) ?? Scratch.translate(text);
+}
 /** `Name`, or `Name@version` for every version of a name defined more than once. */
 function schemaNames(schemas) {
 	const counts = /* @__PURE__ */ new Map();

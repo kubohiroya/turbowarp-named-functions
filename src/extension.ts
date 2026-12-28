@@ -1,5 +1,6 @@
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict} from './function-registry.js';
+import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
 import {extensionConfig} from './config';
 import definitions from './block-definitions.json';
@@ -130,7 +131,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
               typeof menu.items === 'string'
                 ? menu.items
                 : menu.items.map((item) =>
-                    typeof item === 'string' ? item : {text: Scratch.translate(item.text), value: item.value}
+                    typeof item === 'string' ? item : {text: menuText(item.text), value: item.value}
                   )
           }
         ])
@@ -231,7 +232,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     } catch {
       // A broken definition must not break the block palette.
     }
-    if (names.length === 0) return [{text: Scratch.translate('(no functions)'), value: ''}];
+    if (names.length === 0) return [{text: menuText('(no functions)'), value: ''}];
     return names.map((name) => ({text: name, value: name}));
   }
 
@@ -357,7 +358,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const scratchBlock: Record<string, unknown> = {
       opcode: block.opcode,
       blockType: Scratch.BlockType[block.blockType],
-      text: Scratch.translate(block.text),
+      text: (isJapanese(Scratch.translate) ? japaneseLabels[block.opcode] : undefined) ?? Scratch.translate(block.text),
       arguments: Object.fromEntries(
         Object.entries(block.arguments).map(([name, argument]) => [
           name,
@@ -372,6 +373,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (block.blockType === 'HAT') scratchBlock.isEdgeActivated = false;
     return scratchBlock;
   }
+}
+
+function menuText(text: string): string {
+  return (isJapanese(Scratch.translate) ? japaneseMenuTexts[text] : undefined) ?? Scratch.translate(text);
 }
 
 /** `Name`, or `Name@version` for every version of a name defined more than once. */

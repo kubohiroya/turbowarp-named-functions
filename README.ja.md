@@ -51,7 +51,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.7.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.7.1
 ```
 
 ## クイックスタート
@@ -66,7 +66,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ## ブロックリファレンス
 
-ブロックリファレンスは[`src/block-definitions.json`](src/block-definitions.json)から生成しています。生成された部分は手で編集しないでください。ブロックの表示文言はTurboWarp上の英語表記のままです。
+ブロックリファレンスは[`src/block-definitions.json`](src/block-definitions.json)から生成しています。生成された部分は手で編集しないでください。見出しは英語の画面での表示です。日本語の画面での表示は[対応表](#日本語の画面での表示)にあります。
 
 <!-- BEGIN GENERATED BLOCKS -->
 
@@ -295,6 +295,34 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | Opcode | `lastError` |
 
 <!-- END GENERATED BLOCKS -->
+
+### 日本語の画面での表示
+
+エディターを日本語で使うと、ブロックは次の右列のように表示されます。この文書の例は英語の表示で書いています。
+
+| 英語の表示 | 日本語の表示 |
+|---|---|
+| `define function [NAME] for [SCOPE] description [DESCRIPTION] args schema [SCHEMA] returns schema [RETURNS] export as [EXPORT]` | `関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT]` |
+| `define schema [NAME] version [VERSION]` | `Schema [NAME] 版 [VERSION] を定義する` |
+| `property [NAME] type [TYPE] [PRESENCE]` | `プロパティ [NAME] 型 [TYPE] [PRESENCE]` |
+| `property [NAME] schema [SCHEMA] [PRESENCE]` | `プロパティ [NAME] Schema [SCHEMA] [PRESENCE]` |
+| `property [NAME] array of schema [SCHEMA] [PRESENCE]` | `プロパティ [NAME] Schema [SCHEMA] の配列 [PRESENCE]` |
+| `limit [KEYWORD] to [VALUE]` | `[KEYWORD] を [VALUE] に制限する` |
+| `allowed values [VALUES]` | `許可する値 [VALUES]` |
+| `allow undeclared properties [ALLOW]` | `宣言していないプロパティを許可する [ALLOW]` |
+| `schema [NAME] JSON` | `Schema [NAME] の JSON` |
+| `schema [NAME] defined?` | `Schema [NAME] が定義されている` |
+| `function argument [PATH]` | `関数の引数 [PATH]` |
+| `function arguments JSON` | `関数の引数の JSON` |
+| `return [VALUE]` | `[VALUE] を返す` |
+| `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
+| `call [FUNCTION] with [ARGS]` | `[FUNCTION] を引数 [ARGS] で呼び出す` |
+| `start function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で開始する` |
+| `await [PROMISE]` | `[PROMISE] の結果を待つ` |
+| `await all [PROMISES]` | `[PROMISES] のすべての結果を待つ` |
+| `[PROMISE] settled?` | `[PROMISE] が終わった` |
+| `function [NAME] defined?` | `関数 [NAME] が定義されている` |
+| `last function error` | `最後の関数のエラー` |
 
 ## 重要な動作
 
