@@ -5,6 +5,7 @@
  * in the block's own mutation (`mutation.blockInfo`), so a project keeps working and keeps its shape
  * without looking at the function definition.
  */
+import type {ScratchApi} from './runtime-api.js';
 import type {FunctionDefinition} from './function-registry.js';
 import type {BlockUtilityLike} from './runtime-types.js';
 
@@ -85,14 +86,18 @@ export function readCallShape(
 }
 
 /** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
-export function collectArguments(shape: CallShape, args: Record<string, unknown>): Record<string, unknown> {
+export function collectArguments(
+  shape: CallShape,
+  args: Record<string, unknown>,
+  cast: ScratchApi['Cast']
+): Record<string, unknown> {
   // fromEntries defines own properties, so a key such as `__proto__` stays an ordinary argument.
   return Object.fromEntries(
-    shape.parameters.map(({input, name, type}) => [name, convert(args[input], type)])
+    shape.parameters.map(({input, name, type}) => [name, convert(args[input], type, cast)])
   );
 }
 
-function convert(value: unknown, type: CallParameterType): unknown {
+function convert(value: unknown, type: CallParameterType, cast: ScratchApi['Cast']): unknown {
   switch (type) {
     case 'number':
     case 'integer':
@@ -102,9 +107,9 @@ function convert(value: unknown, type: CallParameterType): unknown {
         : value;
     case 'boolean':
       // An empty Boolean input is absent, and means false as in every other block.
-      return Scratch.Cast.toBoolean(value ?? false);
+      return cast.toBoolean(value ?? false);
     case 'string':
-      return Scratch.Cast.toString(value ?? '');
+      return cast.toString(value ?? '');
   }
 }
 

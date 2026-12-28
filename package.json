@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-named-functions",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Named, JSON-in/JSON-out functions for TurboWarp that can be called by name, synchronously or asynchronously, and exported as tools.",
   "author": {
     "name": "Hiroya Kubo",
@@ -30,6 +30,7 @@
   "files": [
     "assets/",
     "dist/",
+    "lib-module/",
     "src/",
     "README.md",
     "README.ja.md",
@@ -48,20 +49,22 @@
   "scripts": {
     "dev": "vite build --watch",
     "typecheck": "tsc --noEmit",
-    "build": "vite build && vite build --config vite.composition.config.ts && tsc --project tsconfig.build.json",
-    "lint": "eslint src tests scripts vite.config.ts vite.composition.config.ts eslint.config.ts",
+    "build": "vite build && vite build --config vite.composition.config.ts && tsc --project tsconfig.build.json && pnpm run build:module",
+    "lint": "eslint src tests scripts vite.config.ts vite.composition.config.ts vite.module.config.ts eslint.config.ts",
     "test": "vitest run",
     "docs": "node scripts/generate-readme.ts && node scripts/generate-fixed-input-docs.mjs",
     "docs:check": "node scripts/generate-readme.ts --check && node scripts/generate-fixed-input-docs.mjs --check",
     "repo:check": "node scripts/check-repo.ts",
     "site:check": "node scripts/check-site.ts",
     "pack:check": "npm pack --dry-run --ignore-scripts",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run docs:check && pnpm run site:check && pnpm run check:dist && pnpm run types:composition:check && pnpm run repo:check && pnpm run pack:check && pnpm run samples:check",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run docs:check && pnpm run site:check && pnpm run check:dist && pnpm run check:module && pnpm run types:composition:check && pnpm run repo:check && pnpm run pack:check && pnpm run samples:check",
     "check:dist": "pnpm run build && node scripts/check-dist.ts",
     "types:composition:check": "tsc --project tsconfig.composition-consumer.json",
     "samples:build": "node scripts/build-samples.mjs",
     "samples:check": "node scripts/build-samples.mjs --check && node --test scripts/verify-samples.mjs",
-    "pages:build": "node scripts/prepare-pages.mjs"
+    "pages:build": "node scripts/prepare-pages.mjs",
+    "build:module": "tsc --project tsconfig.module.json && vite build --config vite.module.config.ts",
+    "check:module": "node scripts/check-bundle-module.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
@@ -79,6 +82,10 @@
     "vitest": "^5.0.0"
   },
   "exports": {
+    "./bundle-module": {
+      "types": "./lib-module/src/bundle-module.d.ts",
+      "import": "./lib-module/src/bundle-module.js"
+    },
     "./composition": {
       "types": "./dist/types/composition.d.ts",
       "import": "./dist/composition.js"

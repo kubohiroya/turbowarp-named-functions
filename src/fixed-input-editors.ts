@@ -1,5 +1,4 @@
 import type {FixedInputBinding, FixedInputEditorOptions, JsonObject} from '@kubohiroya/turbowarp-extension-data-editor';
-import {projectOpcode} from './project-opcode.js';
 import {extensionConfig} from './config.js';
 import {FUNCTION_NAME_PATTERN, MAX_DESCRIPTION_LENGTH, parseSchema, type FunctionScope} from './function-registry.js';
 import {readDefinitionValues, type DefinitionValues} from './definition-block.js';
@@ -156,7 +155,7 @@ const inJapanese = (binding: FixedInputBinding): FixedInputBinding => {
  */
 export function createFixedInputEditorDefinitions(
   conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock,
-  japanese = false
+  japanese = false, inProject: (opcode: string) => string = (opcode) => opcode
 ): readonly FixedInputEditorOptions[] {
   const localize = japanese ? inJapanese : (binding: FixedInputBinding): FixedInputBinding => binding;
   const dialog = (hat: 'defineFunction' | 'defineFunctionWithArguments'): FixedInputEditorOptions => ({
@@ -199,7 +198,7 @@ export function createFixedInputEditorDefinitions(
           description: String(values.DESCRIPTION), schema: String(values.SCHEMA), returns: String(values.RETURNS),
           exportAs: values.EXPORT === 'tool' ? 'tool' : 'none', runMode: values.RUN === 'frames' ? 'frames' : 'instant'
         });
-        const opcode = projectOpcode(`${extensionConfig.id}_namedArgument`);
+        const opcode = inProject(`${extensionConfig.id}_namedArgument`);
         return {
           blockInfo: info as JsonObject,
           shadows: parameters.map((parameter) => ({input: parameter.input, opcode, blockInfo: parameter.info as JsonObject})),

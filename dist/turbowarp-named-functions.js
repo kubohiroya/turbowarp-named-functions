@@ -169,15 +169,15 @@ function readCallShape(args, util) {
 	};
 }
 /** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
-function collectArguments(shape, args) {
-	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, convert(args[input], type)]));
+function collectArguments(shape, args, cast) {
+	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, convert(args[input], type, cast)]));
 }
-function convert(value, type) {
+function convert(value, type, cast) {
 	switch (type) {
 		case "number":
 		case "integer": return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
-		case "boolean": return Scratch.Cast.toBoolean(value ?? false);
-		case "string": return Scratch.Cast.toString(value ?? "");
+		case "boolean": return cast.toBoolean(value ?? false);
+		case "string": return cast.toString(value ?? "");
 	}
 }
 function mutationOnStack(util) {
@@ -293,17 +293,6 @@ function offerDefinitionBlocks(runtime, port) {
 	return () => {
 		if (holder[DEFINITION_BLOCKS_PORT] === port) delete holder[DEFINITION_BLOCKS_PORT];
 	};
-}
-//#endregion
-//#region src/project-opcode.ts
-/**
-* The opcode a block of this extension has in the project. It differs from the one declared here when
-* the extension is bundled with others into one: sb3-toolchain then renames the blocks and offers
-* `projectOpcode`. Use it to find or compare saved blocks. `getInfo()` and the registration of block
-* editors keep the declared opcode, which the bundle renames itself.
-*/
-function projectOpcode(opcode) {
-	return (typeof Scratch === "undefined" ? void 0 : Scratch.extensions?.projectOpcode?.(opcode)) ?? opcode;
 }
 //#endregion
 //#region src/block-literals.ts
@@ -1013,7 +1002,7 @@ var inJapanese = (binding) => {
 * edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
 * its mutation, and `definitionBlock` makes that block from them.
 */
-function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false) {
+function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false, inProject = (opcode) => opcode) {
 	const localize = japanese ? inJapanese : (binding) => binding;
 	const dialog = (hat) => ({
 		apiVersion: 1,
@@ -1087,7 +1076,7 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 					exportAs: values.EXPORT === "tool" ? "tool" : "none",
 					runMode: values.RUN === "frames" ? "frames" : "instant"
 				});
-				const opcode = projectOpcode(`${extensionConfig.id}_namedArgument`);
+				const opcode = inProject(`${extensionConfig.id}_namedArgument`);
 				return {
 					blockInfo: info,
 					shadows: parameters.map((parameter) => ({
@@ -1127,6 +1116,17 @@ function registerFixedInputEditors(scratch, definitions, runtimeOverride) {
 		throw error;
 	}
 	return dispose;
+}
+//#endregion
+//#region src/project-opcode.ts
+/**
+* The opcode a block of this extension has in the project. It differs from the one declared here when
+* the extension is bundled with others into one: sb3-toolchain then renames the blocks and offers
+* `projectOpcode`. Use it to find or compare saved blocks. `getInfo()` and the registration of block
+* editors keep the declared opcode, which the bundle renames itself.
+*/
+function projectOpcode(opcode, scratch) {
+	return scratch.extensions?.projectOpcode?.(opcode) ?? opcode;
 }
 //#endregion
 //#region src/json-input-editors.ts
@@ -2363,6 +2363,7 @@ var NamedFunctionsImpl = class {
 		this.waiting = [];
 		this.inFlight = 0;
 		this.nextPromiseId = 1;
+		this.forgetPromises = () => this.promises.clear();
 		this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
 		this.maxRetained = Math.max(1, options.maxRetainedPromises ?? 256);
 		this.hatOpcodes = [options.functionHatOpcode, ...options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : []];
@@ -2375,7 +2376,7 @@ var NamedFunctionsImpl = class {
 			...options.clearTimer ? { clearTimer: options.clearTimer } : {}
 		};
 		this.dispatcher = new FunctionDispatcher(options.runtime, dispatcherOptions);
-		options.runtime.on("PROJECT_STOP_ALL", () => this.promises.clear());
+		options.runtime.on("PROJECT_STOP_ALL", this.forgetPromises);
 	}
 	scan() {
 		if (!this.options.schemaBlockOpcodes) return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes);
@@ -2467,6 +2468,7 @@ var NamedFunctionsImpl = class {
 	}
 	release() {
 		this.dispatcher.release();
+		this.options.runtime.off?.("PROJECT_STOP_ALL", this.forgetPromises);
 		this.promises.clear();
 	}
 	lookup(ref) {
@@ -2556,13 +2558,18 @@ var SCHEMA_BLOCK_OPCODES = {
 };
 /** Block surface over the named-functions composition. */
 var NamedFunctionsExtension = class {
-	constructor(deps) {
+	/** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
+	get scratch() {
+		return this.givenScratch ?? (typeof Scratch === "undefined" ? {} : Scratch);
+	}
+	constructor({ scratch, ...deps }) {
 		this.lastErrorMessage = "";
+		this.inProject = (opcode) => projectOpcode(opcode, this.scratch);
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
 		this.runModeChecked = /* @__PURE__ */ new WeakSet();
 		this.upgradeHats = () => {
-			upgradeLegacyScopes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
-			upgradeLegacyRunModes(this.runtime.targets, projectOpcode(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
+			upgradeLegacyScopes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
+			upgradeLegacyRunModes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
 		};
 		this.paletteShapes = "";
 		this.paletteTimer = null;
@@ -2585,29 +2592,30 @@ var NamedFunctionsExtension = class {
 			this.fixedInputEditorsReleased = false;
 			this.unregisterFixedInputEditors = this.registerEditors();
 		};
+		this.givenScratch = scratch;
 		this.runtime = deps.runtime;
 		this.unregisterFixedInputEditors = this.registerEditors();
 		try {
 			this.functions = createNamedFunctions({
 				...deps,
-				functionHatOpcode: projectOpcode(DEFINE_FUNCTION_OPCODE),
-				functionHatWithArgumentsOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
-				schemaBlockOpcodes: Object.fromEntries(Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, projectOpcode(opcode)]))
+				functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
+				functionHatWithArgumentsOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+				schemaBlockOpcodes: Object.fromEntries(Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, this.inProject(opcode)]))
 			});
 		} catch (error) {
 			this.unregisterFixedInputEditors();
 			throw error;
 		}
 		this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
-			opcode: projectOpcode(CALL_WITH_INPUTS_OPCODE),
+			opcode: this.inProject(CALL_WITH_INPUTS_OPCODE),
 			callBlocks: (targetId) => {
 				const target = this.runtime.getTargetById?.(targetId);
 				return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
 			}
 		});
 		this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
-			hatOpcode: projectOpcode(DEFINE_WITH_ARGUMENTS_OPCODE),
-			argumentOpcode: projectOpcode(NAMED_ARGUMENT_OPCODE),
+			hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+			argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
 			definitionBlock: (values) => this.definitionBlock(values)
 		});
 		this.upgradeHats();
@@ -2631,6 +2639,7 @@ var NamedFunctionsExtension = class {
 		this.runtime.off?.("PROJECT_LOADED", this.restoreFixedInputEditors);
 		this.fixedInputEditorsReleased = false;
 		this.unregisterFixedInputEditors();
+		this.functions.release();
 	}
 	getInfo() {
 		this.followLanguage();
@@ -2639,21 +2648,21 @@ var NamedFunctionsExtension = class {
 		this.paletteShapes = this.paletteKey(shapes, editedArguments);
 		return {
 			id: extensionConfig.id,
-			name: Scratch.translate(block_definitions_default.extensionName),
+			name: this.scratch.translate(block_definitions_default.extensionName),
 			docsURI: extensionConfig.docsURI,
 			blockIconURI: extensionConfig.blockIconURI,
 			blocks: blockDefinitions.flatMap((block) => !block.dynamic ? [this.toScratchBlock(block)] : block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments)),
 			menus: Object.fromEntries(Object.entries(menuDefinitions).map(([id, menu]) => [id, {
 				acceptReporters: menu.acceptReporters,
 				items: typeof menu.items === "string" ? menu.items : menu.items.map((item) => typeof item === "string" ? item : {
-					text: menuText(item.text),
+					text: this.menuText(item.text),
 					value: item.value
 				})
 			}]))
 		};
 	}
 	defineFunction(args, util) {
-		return this.functions.matchHat(Scratch.Cast.toString(args.NAME), util?.thread);
+		return this.functions.matchHat(this.scratch.Cast.toString(args.NAME), util?.thread);
 	}
 	/** The hat that shows its arguments. What it defines is in its mutation; see `definition-block.ts`. */
 	defineFunctionWithArguments(args, util) {
@@ -2688,7 +2697,7 @@ var NamedFunctionsExtension = class {
 		return this.guard("", () => {
 			const scan = this.functions.schemas();
 			try {
-				return JSON.stringify(resolveSchemaReference(scan.schemas, Scratch.Cast.toString(args.NAME), "schema name"));
+				return JSON.stringify(resolveSchemaReference(scan.schemas, this.scratch.Cast.toString(args.NAME), "schema name"));
 			} catch (error) {
 				if (scan.errors.length === 0) throw error;
 				throw new Error(`${messageOf(error)} (invalid schema definitions: ${scan.errors.join("; ")})`);
@@ -2697,21 +2706,21 @@ var NamedFunctionsExtension = class {
 	}
 	isSchemaDefined(args) {
 		try {
-			resolveSchemaReference(this.functions.schemas().schemas, Scratch.Cast.toString(args.NAME), "schema name");
+			resolveSchemaReference(this.functions.schemas().schemas, this.scratch.Cast.toString(args.NAME), "schema name");
 			return true;
 		} catch {
 			return false;
 		}
 	}
 	functionArgument(args, util) {
-		return this.guard("", () => toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), Scratch.Cast.toString(args.PATH))));
+		return this.guard("", () => toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), this.scratch.Cast.toString(args.PATH))));
 	}
 	functionArgumentsJson(_args, util) {
 		return this.guard("", () => JSON.stringify(this.functions.argumentsFor(util?.thread) ?? null));
 	}
 	returnValue(args, util) {
 		this.guard(void 0, () => {
-			this.functions.returnFrom(util?.thread, parseJsonOrText(Scratch.Cast.toString(args.VALUE)));
+			this.functions.returnFrom(util?.thread, parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
 			util?.stopThisScript?.();
 		});
 	}
@@ -2730,7 +2739,7 @@ var NamedFunctionsExtension = class {
 		return this.settleCall(() => {
 			const shape = readCallShape(args, util);
 			if (!shape) throw new Error("This call block does not say which function it calls.");
-			return this.functions.callNow(shape.name, collectArguments(shape, args), util?.thread ? { caller: util.thread } : {});
+			return this.functions.callNow(shape.name, collectArguments(shape, args, this.scratch.Cast), util?.thread ? { caller: util.thread } : {});
 		});
 	}
 	/** Applies a function to every item of an array. See `array-functions.ts`. */
@@ -2751,7 +2760,7 @@ var NamedFunctionsExtension = class {
 			names = this.functions.visible(target).map((definition) => definition.name);
 		} catch {}
 		if (names.length === 0) return [{
-			text: menuText("(no functions)"),
+			text: this.menuText("(no functions)"),
 			value: ""
 		}];
 		return names.map((name) => ({
@@ -2761,13 +2770,13 @@ var NamedFunctionsExtension = class {
 	}
 	startFunction(args, util) {
 		return this.guard("", () => {
-			const ref = this.functions.start(Scratch.Cast.toString(args.NAME), parseArguments(Scratch.Cast.toString(args.ARGS)), util?.thread ? { caller: util.thread } : {});
+			const ref = this.functions.start(this.scratch.Cast.toString(args.NAME), parseArguments(this.scratch.Cast.toString(args.ARGS)), util?.thread ? { caller: util.thread } : {});
 			return JSON.stringify(ref);
 		});
 	}
 	async awaitResult(args) {
 		try {
-			const result = await this.functions.await(parseJsonOrText(Scratch.Cast.toString(args.PROMISE)));
+			const result = await this.functions.await(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
 			this.lastErrorMessage = "";
 			return toScratchValue(result);
 		} catch (error) {
@@ -2777,7 +2786,7 @@ var NamedFunctionsExtension = class {
 	}
 	async awaitAll(args) {
 		try {
-			const results = await this.functions.awaitAll(parseJsonOrText(Scratch.Cast.toString(args.PROMISES)));
+			const results = await this.functions.awaitAll(parseJsonOrText(this.scratch.Cast.toString(args.PROMISES)));
 			this.lastErrorMessage = "";
 			return JSON.stringify(results);
 		} catch (error) {
@@ -2786,32 +2795,31 @@ var NamedFunctionsExtension = class {
 		}
 	}
 	isSettled(args) {
-		return this.functions.isSettled(parseJsonOrText(Scratch.Cast.toString(args.PROMISE)));
+		return this.functions.isSettled(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
 	}
 	isDefined(args, util) {
-		return this.functions.isDefined(Scratch.Cast.toString(args.NAME), util?.thread?.target);
+		return this.functions.isDefined(this.scratch.Cast.toString(args.NAME), util?.thread?.target);
 	}
 	lastError() {
 		return this.lastErrorMessage;
 	}
 	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
 	followLanguage() {
-		if (this.disposed || this.fixedInputEditorsReleased || isJapanese(Scratch.translate) === this.formsInJapanese) return;
+		if (this.disposed || this.fixedInputEditorsReleased || isJapanese(this.scratch.translate) === this.formsInJapanese) return;
 		this.unregisterFixedInputEditors();
 		this.unregisterFixedInputEditors = this.registerEditors();
 	}
 	/** Registers every data editor; the returned function removes them all. */
 	registerEditors() {
-		const scratch = typeof Scratch === "undefined" ? {} : Scratch;
-		this.formsInJapanese = isJapanese(scratch.translate);
+		this.formsInJapanese = isJapanese(this.scratch.translate);
 		const removers = [];
 		const unregister = () => {
 			for (const remove of removers.splice(0).reverse()) remove();
 		};
 		try {
-			removers.push(registerFixedInputEditors(scratch, createFixedInputEditorDefinitions((where, name, scope) => {
+			removers.push(registerFixedInputEditors(this.scratch, createFixedInputEditorDefinitions((where, name, scope) => {
 				const target = this.runtime.getTargetById?.(where.targetId);
-				return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(projectOpcode), {
+				return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {
 					target,
 					blockId: where.blockId,
 					name,
@@ -2820,8 +2828,8 @@ var NamedFunctionsExtension = class {
 			}, {
 				list: () => schemaNames(this.functions.schemas().schemas),
 				resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-			}, (values) => this.definitionBlock(values), this.formsInJapanese), this.runtime));
-			removers.push(registerJsonInputEditors(scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime));
+			}, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject), this.runtime));
+			removers.push(registerJsonInputEditors(this.scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime));
 		} catch (error) {
 			unregister();
 			throw error;
@@ -2829,19 +2837,19 @@ var NamedFunctionsExtension = class {
 		return unregister;
 	}
 	callByName(nameArg, argsArg, util) {
-		return this.settleCall(() => this.functions.callNow(Scratch.Cast.toString(nameArg), parseArguments(Scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
+		return this.settleCall(() => this.functions.callNow(this.scratch.Cast.toString(nameArg), parseArguments(this.scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
 	}
 	applyFunction(operation, args, util) {
 		return this.settleCall(() => {
-			const name = Scratch.Cast.toString(args.FUNCTION).trim();
+			const name = this.scratch.Cast.toString(args.FUNCTION).trim();
 			const caller = util?.thread;
 			const options = caller ? { caller } : {};
 			const definition = this.functions.visible(caller?.target).find((candidate) => candidate.name === name);
 			if (!definition) return this.functions.callNow(name, {}, options);
 			return applyToList({
 				operation,
-				list: Scratch.Cast.toString(args.LIST),
-				...operation === "reduce" ? { initial: parseJsonOrText(Scratch.Cast.toString(args.INITIAL)) } : {},
+				list: this.scratch.Cast.toString(args.LIST),
+				...operation === "reduce" ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
 				definition,
 				call: (callArguments) => this.functions.callNow(name, callArguments, options),
 				...caller ? { isCallerRunning: () => this.runtime.threads.includes(caller) } : {}
@@ -2900,15 +2908,15 @@ var NamedFunctionsExtension = class {
 	toCallBlock(block, shape) {
 		return {
 			opcode: block.opcode,
-			blockType: Scratch.BlockType[block.blockType],
+			blockType: this.scratch.BlockType[block.blockType],
 			isDynamic: true,
 			disableMonitor: true,
-			text: isJapanese(Scratch.translate) ? callBlockText(shape, "関数", "を呼び出す") : callBlockText(shape, Scratch.translate("call")),
-			arguments: Object.fromEntries(shape.parameters.map(({ input, type }) => [input, type === "boolean" ? { type: Scratch.ArgumentType.BOOLEAN } : type === "string" ? {
-				type: Scratch.ArgumentType.STRING,
+			text: isJapanese(this.scratch.translate) ? callBlockText(shape, "関数", "を呼び出す") : callBlockText(shape, this.scratch.translate("call")),
+			arguments: Object.fromEntries(shape.parameters.map(({ input, type }) => [input, type === "boolean" ? { type: this.scratch.ArgumentType.BOOLEAN } : type === "string" ? {
+				type: this.scratch.ArgumentType.STRING,
 				defaultValue: ""
 			} : {
-				type: Scratch.ArgumentType.NUMBER,
+				type: this.scratch.ArgumentType.NUMBER,
 				defaultValue: 0
 			}])),
 			namedFunction: shape
@@ -2920,20 +2928,20 @@ var NamedFunctionsExtension = class {
 		try {
 			parameters = definitionArguments(parseSchema(values.schema, "args schema", true, { resolveSchema: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label) }));
 		} catch {}
-		const japanese = isJapanese(Scratch.translate);
+		const japanese = isJapanese(this.scratch.translate);
 		return {
 			info: {
 				opcode: "defineFunctionWithArguments",
-				blockType: Scratch.BlockType.HAT,
+				blockType: this.scratch.BlockType.HAT,
 				isDynamic: true,
 				isEdgeActivated: false,
-				text: `[ICON] ${japanese ? definitionBlockText(values.name, parameters, "関数", "を定義する") : definitionBlockText(values.name, parameters, Scratch.translate("define"))}`,
+				text: `[ICON] ${japanese ? definitionBlockText(values.name, parameters, "関数", "を定義する") : definitionBlockText(values.name, parameters, this.scratch.translate("define"))}`,
 				arguments: {
 					ICON: {
-						type: Scratch.ArgumentType.IMAGE,
+						type: this.scratch.ArgumentType.IMAGE,
 						dataURI: extensionConfig.blockIconURI
 					},
-					...Object.fromEntries(parameters.map(({ input, boolean }) => [input, { type: boolean ? Scratch.ArgumentType.BOOLEAN : Scratch.ArgumentType.STRING }]))
+					...Object.fromEntries(parameters.map(({ input, boolean }) => [input, { type: boolean ? this.scratch.ArgumentType.BOOLEAN : this.scratch.ArgumentType.STRING }]))
 				},
 				namedDefinition: values
 			},
@@ -2951,7 +2959,7 @@ var NamedFunctionsExtension = class {
 	argumentInfo({ name, boolean }) {
 		return {
 			opcode: "namedArgument",
-			blockType: boolean ? Scratch.BlockType.BOOLEAN : Scratch.BlockType.REPORTER,
+			blockType: boolean ? this.scratch.BlockType.BOOLEAN : this.scratch.BlockType.REPORTER,
 			isDynamic: true,
 			disableMonitor: true,
 			text: label(name),
@@ -2994,7 +3002,7 @@ var NamedFunctionsExtension = class {
 			...info,
 			hideFromPalette: true
 		}, {
-			blockType: Scratch.BlockType.XML,
+			blockType: this.scratch.BlockType.XML,
 			xml: definitionBlockXml({
 				type: DEFINE_WITH_ARGUMENTS_OPCODE,
 				info
@@ -3008,10 +3016,10 @@ var NamedFunctionsExtension = class {
 	toScratchBlock(block) {
 		const scratchBlock = {
 			opcode: block.opcode,
-			blockType: Scratch.BlockType[block.blockType],
-			text: (isJapanese(Scratch.translate) ? japaneseLabels[block.opcode] : void 0) ?? Scratch.translate(block.text),
+			blockType: this.scratch.BlockType[block.blockType],
+			text: (isJapanese(this.scratch.translate) ? japaneseLabels[block.opcode] : void 0) ?? this.scratch.translate(block.text),
 			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
-				type: Scratch.ArgumentType[argument.type],
+				type: this.scratch.ArgumentType[argument.type],
 				defaultValue: argument.defaultValue,
 				...argument.menu ? { menu: argument.menu } : {}
 			}]))
@@ -3019,10 +3027,10 @@ var NamedFunctionsExtension = class {
 		if (block.blockType === "HAT") scratchBlock.isEdgeActivated = false;
 		return scratchBlock;
 	}
+	menuText(text) {
+		return (isJapanese(this.scratch.translate) ? japaneseMenuTexts[text] : void 0) ?? this.scratch.translate(text);
+	}
 };
-function menuText(text) {
-	return (isJapanese(Scratch.translate) ? japaneseMenuTexts[text] : void 0) ?? Scratch.translate(text);
-}
 /** `Name`, or `Name@version` for every version of a name defined more than once. */
 function schemaNames(schemas) {
 	const counts = /* @__PURE__ */ new Map();
@@ -3042,16 +3050,25 @@ function parseArguments(text) {
 function messageOf(error) {
 	return error instanceof Error ? error.message : String(error);
 }
+Object.freeze({
+	formatVersion: 1,
+	id: extensionConfig.id,
+	unsandboxed: extensionConfig.unsandboxed ? "required" : "not-needed"
+});
+/** The caller supplies the member host and owns registration and lifetime. */
+function createExtension(scratch) {
+	const runtime = scratch.vm?.runtime;
+	if (!runtime) throw new Error(`${extensionConfig.name} requires access to the TurboWarp VM runtime.`);
+	return new NamedFunctionsExtension({
+		runtime,
+		compileFunctions: !new URLSearchParams(globalThis.location?.search ?? "").has("named_functions_nocompile"),
+		scratch
+	});
+}
 //#endregion
 //#region src/index.ts
 if (extensionConfig.unsandboxed && !Scratch.extensions.unsandboxed) throw new Error(`${extensionConfig.name} must run unsandboxed.`);
-var runtime = Scratch.vm?.runtime;
-if (!runtime) throw new Error(`${extensionConfig.name} requires access to the TurboWarp VM runtime.`);
-var compileFunctions = !new URLSearchParams(globalThis.location?.search ?? "").has("named_functions_nocompile");
-Scratch.extensions.register(new NamedFunctionsExtension({
-	runtime,
-	compileFunctions
-}));
+Scratch.extensions.register(createExtension(Scratch));
 //#endregion
 
 })(Scratch);

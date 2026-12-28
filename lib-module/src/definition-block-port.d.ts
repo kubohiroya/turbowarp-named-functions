@@ -1,0 +1,25 @@
+import type { DefinitionValues } from './definition-block.js';
+import type { RuntimeLike } from './runtime-types.js';
+/**
+ * Where an editor finds, on the VM's runtime, how to make the hats that show their arguments as blocks.
+ * A placed hat keeps the shape it was made with, so changing what it defines means making it again.
+ */
+export declare const DEFINITION_BLOCKS_PORT: unique symbol;
+export interface DefinitionBlock {
+    /** `mutation.blockInfo` of the hat. Its `namedDefinition` holds the values. */
+    info: Record<string, unknown>;
+    /** For each input of the hat, the `mutation.blockInfo` of the argument block that is its shadow. */
+    arguments: {
+        input: string;
+        name: string;
+        info: Record<string, unknown>;
+    }[];
+}
+export interface DefinitionBlocksPort {
+    /** Opcodes as saved in a project, with the extension id. */
+    readonly hatOpcode: string;
+    readonly argumentOpcode: string;
+    definitionBlock(values: DefinitionValues): DefinitionBlock;
+}
+/** Offers the port on the runtime; the returned function withdraws it. */
+export declare function offerDefinitionBlocks(runtime: RuntimeLike, port: DefinitionBlocksPort): () => void;

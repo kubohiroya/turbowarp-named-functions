@@ -5,6 +5,7 @@
  * in the block's own mutation (`mutation.blockInfo`), so a project keeps working and keeps its shape
  * without looking at the function definition.
  */
+import type { ScratchApi } from './runtime-api.js';
 import type { FunctionDefinition } from './function-registry.js';
 import type { BlockUtilityLike } from './runtime-types.js';
 declare const PARAMETER_TYPES: readonly ["number", "integer", "string", "boolean"];
@@ -34,7 +35,7 @@ export declare function savedBlockInfo(args: Record<string, unknown>, util: Bloc
 /** Reads the shape of the running block, or null when the block carries none. */
 export declare function readCallShape(args: Record<string, unknown>, util: BlockUtilityLike | undefined): CallShape | null;
 /** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
-export declare function collectArguments(shape: CallShape, args: Record<string, unknown>): Record<string, unknown>;
+export declare function collectArguments(shape: CallShape, args: Record<string, unknown>, cast: ScratchApi['Cast']): Record<string, unknown>;
 /** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
 export declare function label(text: string): string;
 export {};

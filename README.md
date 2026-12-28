@@ -55,7 +55,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.14.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.15.0
 ```
 
 Standalone bundle:
@@ -570,6 +570,24 @@ const functions = createNamedFunctions({
 exported for consumers that resolve schemas themselves, and `scanFunctionDefinitions` takes a
 `resolveSchema` callback for any other schema catalog.
 
+## Bundling with other extensions
+
+`sb3-toolchain` can combine this extension with others into one, in either of its build modes. Use
+`sb3-toolchain` 0.41.0 or newer: the bundle renames the blocks, and older versions do not tell the
+extension the new names, so it would not find the functions of the project.
+
+- The default `classic` mode uses `dist/turbowarp-named-functions.js`.
+- The `module` mode uses the `./bundle-module` entry, so that the members share their common
+  dependencies. This extension has no runtime dependency of its own to share.
+
+```js
+import {bundleModuleMetadata, createExtension} from '@kubohiroya/turbowarp-named-functions/bundle-module';
+```
+
+Importing the entry creates and registers nothing. `createExtension(scratch)` returns a new instance that
+uses only the `scratch` it is given; the caller registers it, and calls `dispose()` to end it. The
+extension needs access to the VM, so `bundleModuleMetadata.unsandboxed` is `required`.
+
 ## Compatibility
 
 | Identifier | Value | Stability |
@@ -579,6 +597,7 @@ exported for consumers that resolve schemas themselves, and `scanFunctionDefinit
 | npm package | `@kubohiroya/turbowarp-named-functions` | Public package contract |
 | Extension ID | `kubohiroyanamedfunctions` | Stored in SB3; migration required to change |
 | Composition API | `@kubohiroya/turbowarp-named-functions/composition` | Public package contract |
+| Module for bundles | `@kubohiroya/turbowarp-named-functions/bundle-module` | Public package contract |
 
 ## Development
 

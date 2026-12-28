@@ -6,12 +6,12 @@ const execFileAsync = promisify(execFile);
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 const {stdout} = await execFileAsync(
   'git',
-  ['status', '--short', '--untracked-files=all', '--', 'dist'],
+  ['status', '--short', '--untracked-files=all', '--', 'dist', 'lib-module'],
   {cwd: repositoryRoot}
 );
 
 if (stdout.length > 0) {
-  process.stderr.write('Generated dist files are not up to date:\n');
+  process.stderr.write('Generated files are not up to date:\n');
   process.stderr.write(stdout);
   process.exitCode = 1;
 }

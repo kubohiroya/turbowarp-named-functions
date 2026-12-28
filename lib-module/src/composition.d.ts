@@ -1,0 +1,92 @@
+/**
+ * Composition API: named functions without TurboWarp block definitions.
+ *
+ * A consumer extension owns its `define function` hat (and its opcode) and forwards the hat
+ * predicate and the argument/return blocks here. Importing this module does not register a
+ * TurboWarp extension and does not touch the `Scratch` global.
+ */
+import { type CallOutcome } from './function-dispatcher.js';
+import { type FunctionDefinition, type FunctionScan, type FunctionTool } from './function-registry.js';
+import { type SchemaBlockOpcodes, type SchemaScan } from './schema-builder.js';
+import type { RuntimeLike, RuntimeTarget, RuntimeThread } from './runtime-types.js';
+export type { FunctionDefinition, FunctionScan, FunctionScanOptions, FunctionRunMode, FunctionScope, FunctionTool, ResolvedFunction } from './function-registry.js';
+export { FUNCTION_NAME_PATTERN, resolveFunction, sameSprite, scanFunctionDefinitions, toFunctionTools, upgradeLegacyRunModes, upgradeLegacyScopes, visibleFunctions } from './function-registry.js';
+export type { SchemaBlockOpcodes, SchemaDefinition, SchemaReference, SchemaScan } from './schema-builder.js';
+export { MAX_SCHEMA_REFERENCE_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, parseSchemaReference, resolveSchemaReference, scanSchemaDefinitions } from './schema-builder.js';
+export type { RuntimeLike, RuntimeThread, BlockUtilityLike, ThreadExecutionPort } from './runtime-types.js';
+export type { CallOutcome } from './function-dispatcher.js';
+export { MAX_SYNC_DEPTH } from './function-dispatcher.js';
+export { parseJsonOrText, readArgumentPath, toScratchValue } from './function-dispatcher.js';
+export { validateAgainstSchema, validateSchemaDefinition } from './schema-validator.js';
+export interface PromiseRef {
+    $promise: string;
+}
+export interface CallOptions {
+    /**
+     * Thread of the calling block. Its sprite decides which functions are visible: its own sprite
+     * functions and every global one. Without it, only global functions are visible. It also links
+     * nested calls and detects reentrant ones.
+     */
+    caller?: RuntimeThread;
+    /** Refuse functions that are not exported as tools (for calls chosen by a model). */
+    exportedOnly?: boolean;
+}
+export interface NamedFunctionsOptions {
+    runtime: RuntimeLike;
+    /** Opcode of the consumer extension's `define function` hat, e.g. `myextension_defineFunction`. */
+    functionHatOpcode: string;
+    /** Opcode of a hat that keeps its definition in its mutation and shows its arguments as blocks, if any. */
+    functionHatWithArgumentsOpcode?: string;
+    /**
+     * Opcodes of the consumer extension's visual schema-builder blocks. When omitted, SCHEMA and
+     * RETURNS accept JSON text only, exactly as before.
+     */
+    schemaBlockOpcodes?: SchemaBlockOpcodes;
+    /**
+     * Compiles a function the VM left to the interpreter, because the compiler is off, so that it can run
+     * inside the calling block. Default true. Applies to functions that run `instant`.
+     */
+    compileFunctions?: boolean;
+    timeoutMs?: number;
+    /** Maximum concurrently running `start`ed calls; further starts wait for a slot. Default 8. */
+    maxInFlight?: number;
+    /** Settled promise results kept for `await`; the oldest settled ones are dropped first. Default 256. */
+    maxRetainedPromises?: number;
+    setTimer?: (callback: () => void, ms: number) => unknown;
+    clearTimer?: (handle: unknown) => void;
+}
+export interface NamedFunctions {
+    scan(): FunctionScan;
+    /** `define schema` hats lowered to canonical JSON Schema. Empty without `schemaBlockOpcodes`. */
+    schemas(): SchemaScan;
+    /** Functions exported as tools, in OpenAI function-calling shape. Throws if any definition is invalid. */
+    tools(): FunctionTool[];
+    /** Whether a script running as `caller` can call `name`. Without a caller, global functions only. */
+    isDefined(name: string, caller?: RuntimeTarget): boolean;
+    /** Functions a script running as `caller` can call, sprite functions first. */
+    visible(caller?: RuntimeTarget): FunctionDefinition[];
+    /** Calls a function and waits for its result. Arguments are always validated against its schema. */
+    call(name: string, args: unknown, options?: CallOptions): Promise<unknown>;
+    /**
+     * Calls a function and reports at once whether it already settled. On the TurboWarp Plus VM, a
+     * function that does not wait settles before this returns, so a block can report its result in
+     * the same step. A function that runs `frames`, or that cannot be compiled and is called from the
+     * interpreter, settles later.
+     */
+    callNow(name: string, args: unknown, options?: CallOptions): CallOutcome;
+    /** True when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). */
+    readonly runsSynchronously: boolean;
+    /** Starts a function and returns a reference to await later. */
+    start(name: string, args: unknown, options?: CallOptions): PromiseRef;
+    await(ref: unknown): Promise<unknown>;
+    /** Waits for every reference; failed ones become `{"$error": message}` in place. */
+    awaitAll(refs: unknown): Promise<unknown[]>;
+    isSettled(ref: unknown): boolean;
+    /** Call from the `define function` hat predicate. */
+    matchHat(name: string, thread: RuntimeThread | undefined): boolean;
+    argumentsFor(thread: RuntimeThread | undefined): unknown;
+    returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
+    cancelAll(reason: string): void;
+    release(): void;
+}
+export declare function createNamedFunctions(options: NamedFunctionsOptions): NamedFunctions;

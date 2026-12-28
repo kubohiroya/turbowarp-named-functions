@@ -1,4 +1,5 @@
 import { type NamedFunctionsOptions, type SchemaBlockOpcodes } from './composition.js';
+import type { ScratchApi, TurboWarpExtension } from './runtime-api.js';
 import type { BlockUtilityLike } from './runtime-types.js';
 export declare const DEFINE_FUNCTION_OPCODE: string;
 export declare const DEFINE_SCHEMA_OPCODE: string;
@@ -12,7 +13,10 @@ export declare const NAMED_ARGUMENT_OPCODE: string;
 export declare const FUNCTION_HAT_OPCODES: readonly string[];
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export declare const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes;
-export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode' | 'functionHatWithArgumentsOpcode'>;
+export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode' | 'functionHatWithArgumentsOpcode'> & {
+    /** What the host gives this extension. Without it, the page's own `Scratch`. */
+    scratch?: ScratchApi;
+};
 type Args = Record<string, unknown>;
 type Util = BlockUtilityLike & {
     stopThisScript?: () => void;
@@ -20,6 +24,10 @@ type Util = BlockUtilityLike & {
 /** Block surface over the named-functions composition. */
 export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private lastErrorMessage;
+    private readonly givenScratch;
+    /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
+    private get scratch();
+    private readonly inProject;
     private readonly functions;
     private readonly runtime;
     private readonly scopeChecked;
@@ -44,7 +52,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private formsInJapanese;
     private readonly releaseFixedInputEditors;
     private readonly restoreFixedInputEditors;
-    constructor(deps: NamedFunctionsExtensionDependencies);
+    constructor({ scratch, ...deps }: NamedFunctionsExtensionDependencies);
     dispose(): void;
     getInfo(): Record<string, unknown>;
     defineFunction(args: Args, util?: Util): boolean;
@@ -120,5 +128,6 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      */
     private toDefinitionBlocks;
     private toScratchBlock;
+    private menuText;
 }
 export {};

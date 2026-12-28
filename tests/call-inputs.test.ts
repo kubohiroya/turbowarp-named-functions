@@ -76,12 +76,12 @@ describe('the shape of a call block', () => {
       })
     })!;
     const args = {ARG1: '2', ARG2: '1e3', ARG3: 'abc', ARG4: '', ARG5: 5, ARG6: true};
-    expect(collectArguments(shape, args)).toEqual({n: 2, i: 1000, bad: 'abc', empty: '', s: '5', yes: true, no: false});
+    expect(collectArguments(shape, args, Scratch.Cast)).toEqual({n: 2, i: 1000, bad: 'abc', empty: '', s: '5', yes: true, no: false});
   });
 
   it('keeps an argument named __proto__ as an ordinary one', () => {
     const shape = {name: 'f', parameters: [{input: 'ARG1', name: '__proto__', type: 'number' as const}]};
-    expect(Object.keys(collectArguments(shape, {ARG1: 1}))).toEqual(['__proto__']);
+    expect(Object.keys(collectArguments(shape, {ARG1: 1}, Scratch.Cast))).toEqual(['__proto__']);
   });
 
   it('ignores a mutation that does not describe a call', () => {
