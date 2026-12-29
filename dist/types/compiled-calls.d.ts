@@ -1,5 +1,10 @@
-import { type ResolvedFunction } from './function-registry.js';
+import { type ArrayOperation } from './array-functions.js';
+import type { ResolvedFunction } from './function-registry.js';
 import type { RuntimeLike, RuntimeTarget, SerializedBlock } from './runtime-types.js';
+/** The VM's `Blocks`: the blocks of a sprite and its clones, with the code compiled from them. */
+type BlockTable = RuntimeTarget['blocks'] & {
+    resetCache?(): void;
+};
 interface Script {
     arguments: string[];
     dependedProcedures: string[];
@@ -27,15 +32,19 @@ interface ScriptGenerator {
     walkStack(blockId: string): unknown;
 }
 interface IRGenerator {
-    thread: {
-        target: RuntimeTarget;
-    };
+    blocks: BlockTable;
     procedures: Record<string, Script>;
     compilingProcedures: Map<string, unknown>;
     proceduresToCompile: Map<string, unknown>;
     addProcedureDependencies(variants: string[]): void;
     analyzeScript(script: Script): boolean;
 }
+type Node = {
+    inputs: {
+        named?: CallNode | ArgumentNode;
+        arguments?: Node[];
+    };
+};
 type Factory = (target: RuntimeTarget, getProcedure: (variant: string) => unknown, setFunction: (fn: unknown) => void) => void;
 interface JSGenerator {
     script: Script;
@@ -43,14 +52,11 @@ interface JSGenerator {
         procedures: Record<string, Script>;
     };
     target: RuntimeTarget & {
-        runtime: RuntimeLike;
+        runtime?: RuntimeLike;
     };
     source: string;
-    descendInput(input: {
-        inputs: {
-            named?: CallNode;
-        };
-    }): string;
+    descendInput(input: Node): string;
+    descendStackedBlock(block: Node): void;
     evaluateOnce(source: string): string;
     stopScript(): void;
     stopScriptAndReturn(value: string): void;
@@ -71,18 +77,33 @@ export interface CompilerParts {
         PROCEDURE_ARGUMENT: string;
     };
     StackOpcode: {
+        PROCEDURE_CALL: string;
         PROCEDURE_RETURN: string;
     };
     InputType: {
         ANY: number;
     };
 }
-/** A call in the compiler's tree. */
+/** A block that calls a function, in the compiler's tree. */
 interface CallNode {
+    kind: 'call';
     variant: string;
-    convert: string[];
-    /** For `map`: the argument that gets the item, and the one that gets its number. */
-    map?: number[];
+    /** Block types of the arguments, for `call` with an input for each. */
+    types?: string[];
+    /** For a block that calls the function for items: what it does, and the place of each value it gives. */
+    each?: {
+        operation: ArrayOperation;
+        places: number[];
+        hasInitial: boolean;
+    };
+    /** What the block reports: the result, or whether it is true. */
+    test?: boolean;
+}
+/** A block that reads a part of an argument, or one that can be an object. */
+interface ArgumentNode {
+    kind: 'argument';
+    index: number;
+    path: string;
 }
 export interface CompiledCallsOptions {
     runtime: RuntimeLike;
@@ -90,10 +111,23 @@ export interface CompiledCallsOptions {
     /** Opcodes in the project. */
     opcodes: {
         callWithInputs: string;
-        map: string;
         returnValue: string;
         argumentPath: string;
         argumentNamed: string;
+        functionReference: string;
+        anonymousFunction: string;
+        /** Blocks that call the function in FUNCTION for the items of LIST. Without an operation, METHOD names it. */
+        each: Record<string, {
+            operation?: ArrayOperation;
+            test?: boolean;
+        }>;
+    };
+    /** Which of them are commands. */
+    commands: ReadonlySet<string>;
+    /** The menu of functions, as a block in the input it is in. */
+    functionMenu: {
+        opcode: string;
+        field: string;
     };
     resolve(name: string, caller: RuntimeTarget): ResolvedFunction | undefined;
     error: {

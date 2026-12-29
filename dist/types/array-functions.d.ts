@@ -28,6 +28,13 @@ export interface ArrayFunctionRequest {
     /** Asked after waiting for a call or a frame: false when the calling script is gone, so no further item runs. */
     isCallerRunning?(): boolean;
 }
+/** One call: its arguments in order, and what it is for, to name in an error. */
+interface Call {
+    values: [unknown, unknown];
+    where: string;
+}
+/** Yields each call it needs and is resumed with the result, now or later. */
+type Method = Generator<Call, unknown, unknown>;
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 export declare function applyToList(request: ArrayFunctionRequest): CallOutcome;
 /** Two values to compare with a function that returns true when they are the same. */
@@ -40,7 +47,13 @@ export type CompareRequest = Omit<ArrayFunctionRequest, 'operation' | 'list' | '
  * lengths, and an array and another value, differ without a call. Two other values are given as they are.
  */
 export declare function compareWith(request: CompareRequest): CallOutcome;
+export declare function methodFor(request: Pick<ArrayFunctionRequest, 'operation' | 'initial'> & {
+    definition: {
+        name: string;
+    };
+}, items: readonly unknown[]): Method;
 /** Reads a JSON array from block text. */
 export declare function parseList(text: string, previousError?: string): unknown[];
 /** The first two arguments of the function, in the order of its definition. */
 export declare function argumentNames(operation: ArrayOperation | 'equals', { name, parameters }: ArrayFunctionRequest['definition']): string[];
+export {};

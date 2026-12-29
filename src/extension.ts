@@ -118,6 +118,17 @@ const NEW_DEFINITION: DefinitionValues = {
   runMode: 'instant'
 };
 
+/** The blocks that call a function for items; without an operation, their METHOD names it. */
+const ITEM_CALLS: Record<string, {operation?: ArrayOperation; test?: boolean}> = {
+  mapList: {operation: 'map'},
+  filterList: {operation: 'filter'},
+  reduceList: {operation: 'reduce'},
+  arrayWithFunction: {},
+  arrayTest: {test: true},
+  arrayReduce: {},
+  arrayForEach: {operation: 'forEach'}
+};
+
 const PALETTE_REFRESH_DELAY_MS = 100;
 /** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
 const SQUARE_BLOCK_SHAPE = 3;
@@ -265,11 +276,15 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       parts: deps.compiler,
       opcodes: {
         callWithInputs: this.inProject(CALL_WITH_INPUTS_OPCODE),
-        map: this.inProject(`${extensionConfig.id}_mapList`),
         returnValue: this.inProject(`${extensionConfig.id}_returnValue`),
         argumentPath: this.inProject(`${extensionConfig.id}_functionArgument`),
-        argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE)
+        argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
+        functionReference: this.inProject(FUNCTION_REFERENCE_OPCODE),
+        anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
+        each: Object.fromEntries(Object.entries(ITEM_CALLS).map(([name, call]) => [this.inProject(`${extensionConfig.id}_${name}`), call]))
       },
+      commands: new Set([this.inProject(`${extensionConfig.id}_arrayForEach`)]),
+      functionMenu: {opcode: this.inProject(`${extensionConfig.id}_menu_functionValues`), field: 'functionValues'},
       resolve: (name, caller) => this.functions.resolve(name, caller),
       error: this.error
     });

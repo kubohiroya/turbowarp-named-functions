@@ -257,9 +257,9 @@ function readCallShape(args, util) {
 }
 /** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
 function collectArguments(shape, args, cast, reference) {
-	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, type === "function" ? readFunctionRef(args[input]) ?? reference(cast.toString(args[input] ?? "")) : convert(args[input], type, cast)]));
+	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, type === "function" ? readFunctionRef(args[input]) ?? reference(cast.toString(args[input] ?? "")) : convert$1(args[input], type, cast)]));
 }
-function convert(value, type, cast) {
+function convert$1(value, type, cast) {
 	switch (type) {
 		case "number":
 		case "integer": return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
@@ -1095,36 +1095,6 @@ function argumentNames(operation, { name, parameters }) {
 	if (missing.length > 0) throw new Error(`${operation} gives a function ${given}, but ${name} also needs ${missing.join(", ")}.`);
 	return names.slice(0, 2);
 }
-//#endregion
-//#region src/function-calls-port.ts
-/**
-* Where another extension finds, on the VM's runtime, the functions of the project: to read the script of
-* one and to call one when no script of the caller is running any more, such as when work that a script
-* started has finished.
-*/
-var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
-/** Reads `function argument [a]` with typed text, or a block that stands for one argument. */
-function readArgumentBlock(block, blocks, opcodes) {
-	if (block.opcode === opcodes.named) {
-		const info = block.mutation?.blockInfo;
-		return typeof info?.argumentName === "string" ? info.argumentName : void 0;
-	}
-	if (block.opcode !== opcodes.path) return void 0;
-	try {
-		const path = readLiteralInput(block, blocks, "PATH").trim();
-		return path === "" || path.includes(".") ? void 0 : path;
-	} catch {
-		return;
-	}
-}
-/** Offers the port on the runtime; the returned function withdraws it. */
-function offerFunctionCalls(runtime, port) {
-	const holder = runtime;
-	holder[FUNCTION_CALLS_PORT] = port;
-	return () => {
-		if (holder[FUNCTION_CALLS_PORT] === port) delete holder[FUNCTION_CALLS_PORT];
-	};
-}
 /** `Thread.STATUS_RUNNING` of the VM. */
 var RUNNING = 0;
 /** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
@@ -1389,15 +1359,19 @@ function parseJsonOrText(text) {
 * extended here, so the VM knows nothing about functions. Every other call goes through `FunctionDispatcher`,
 * and both ways give the same results and the same errors.
 *
-* A function is called this way when, for itself and for every function it can reach:
-* - it is defined in the calling sprite, runs `instant`, and takes only required numbers, integers, strings
-*   and Booleans;
+* A function is called this way when the block names it, or holds it as an anonymous function, and when, for
+* itself and for every function it can reach:
+* - it runs `instant`, and takes no function as an argument;
 * - its script holds only the blocks in `PLAIN_BLOCKS` and calls of other such functions. None of them waits,
 *   uses the thread, or belongs to another extension.
 *
 * Recursion does not use the JavaScript stack. A function that can call itself compiles to a generator that
 * hands each call to `drive`, which keeps the waiting ones in an array. So the depth has no limit but memory,
 * and a function that never stops calling itself still lets the stage redraw and the stop button work.
+*
+* A script keeps the code of every function it can reach, those of other sprites too. The VM drops the code
+* of a sprite when one of its blocks changes; `Blocks.resetCache` is extended to drop it in the sprites that
+* call its functions as well.
 */
 /** Blocks the compiler turns into JavaScript of their own, and that neither wait nor use the thread. */
 var PLAIN_BLOCKS = /* @__PURE__ */ new Set([
@@ -1468,10 +1442,12 @@ var Call = class {
 		this.args = args;
 	}
 };
-var PREFIX = "named:";
+var PREFIX = "Wnamed2:";
+/** Not a procedure: something the generated code uses, by its number. */
+var CONSTANT = "named2!";
 /** On the runtime, for each extension that calls functions this way: several can be loaded, each with its own opcodes. */
-var LINKS = "namedFunctionLinks";
-var PATCHED = Symbol.for("kubohiroya.turbowarp-named-functions.compiled-calls");
+var LINKS = "namedFunctionLinks2";
+var PATCHED = Symbol.for("kubohiroya.turbowarp-named-functions.compiled-calls.2");
 var linksOf = (runtime) => Object.values(runtime[LINKS] ?? {});
 /** Offers compiled calls to the scripts of a runtime. The returned function withdraws them. */
 function offerCompiledCalls(options) {
@@ -1485,10 +1461,83 @@ function offerCompiledCalls(options) {
 		calls.release();
 	};
 }
+/** Runs calls that can nest without end. */
+var drive = function* (runtime, fn, args) {
+	const waiting = [];
+	let running = fn(...args);
+	let value;
+	let calls = 0;
+	let deeper = 0;
+	for (;;) {
+		const step = running.next(value);
+		value = void 0;
+		if (step.done) {
+			value = step.value;
+			const caller = waiting.pop();
+			if (!caller) return value;
+			running = caller;
+		} else if (step.value instanceof Call) {
+			waiting.push(running);
+			running = step.value.fn(...step.value.args);
+			if (waiting.length > FREE_DEPTH && ++deeper >= DEPTH_PER_FRAME) {
+				deeper = 0;
+				nextFrame(runtime);
+				yield;
+			} else if (++calls >= CHECK_TIME_EVERY) {
+				calls = 0;
+				if (isLate(runtime)) yield;
+			}
+		} else yield step.value;
+	}
+};
+/** Calls the function as often as the operation needs. */
+var each = function* (runtime, fn, { how, name, error, operation, places, hasInitial }, list, initial) {
+	let where = "";
+	try {
+		const items = parseList(String(list), error.last);
+		const method = methodFor({
+			operation,
+			definition: { name },
+			...hasInitial ? { initial: parseJsonOrText(String(initial)) } : {}
+		}, items);
+		let calls = 0;
+		let step = method.next();
+		while (!step.done) {
+			const { values } = step.value;
+			({where} = step.value);
+			const args = [];
+			for (let at = 0; at < places.length; at++) args[places[at]] = values[at];
+			const result = how === "plain" ? fn(...args) : how === "yields" ? yield* fn(...args) : yield new Call(fn, args);
+			if (result instanceof Failure) throw new Error(result.message);
+			step = method.next(result);
+			if (++calls >= CHECK_TIME_EVERY) {
+				calls = 0;
+				if (isLate(runtime)) yield;
+			}
+		}
+		return step.value;
+	} catch (reason) {
+		if (!(reason instanceof Error)) throw reason;
+		return new Failure(where ? `${where}: ${reason.message}` : reason.message);
+	}
+};
+var readArgument = (value, path) => toScratchValue(readArgumentPath(value, path));
+var convert = {
+	number: (value) => typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value,
+	boolean: (value) => toBoolean(value ?? false),
+	string: (value) => String(value ?? "")
+};
+convert.integer = convert.number;
+var isLate = (runtime) => runtime.sequencer.timer.timeElapsed() > SLICE_MS;
+var nextFrame = (runtime) => {
+	const thread = runtime.sequencer.activeThread;
+	if (thread) thread.status = STATUS_YIELD_TICK;
+};
+var toBoolean = (value) => typeof value === "string" ? value !== "" && value !== "0" && value.toLowerCase() !== "false" : Boolean(value);
 var CompiledCalls = class {
 	constructor(options) {
 		this.options = options;
-		this.plans = /* @__PURE__ */ new WeakMap();
+		this.kept = null;
 		this.used = /* @__PURE__ */ new Map();
 		this.checking = false;
 		this.onChange = () => {
@@ -1508,149 +1557,153 @@ var CompiledCalls = class {
 			error.last = "";
 			return typeof value === "number" ? value : toScratchValue(value);
 		};
-		this.drive = function* (runtime, fn, args) {
-			const waiting = [];
-			let running = fn(...args);
-			let value;
-			let calls = 0;
-			let deeper = 0;
-			for (;;) {
-				const step = running.next(value);
-				value = void 0;
-				if (step.done) {
-					value = step.value;
-					const caller = waiting.pop();
-					if (!caller) return value;
-					running = caller;
-				} else if (step.value instanceof Call) {
-					waiting.push(running);
-					running = step.value.fn(...step.value.args);
-					if (waiting.length > FREE_DEPTH && ++deeper >= DEPTH_PER_FRAME) {
-						deeper = 0;
-						nextFrame(runtime);
-						yield;
-					} else if (++calls >= CHECK_TIME_EVERY) {
-						calls = 0;
-						if (isLate(runtime)) yield;
-					}
-				} else yield step.value;
-			}
-		};
-		this.map = function* (runtime, fn, how, places, list) {
-			let items;
-			try {
-				items = parseList(String(list), this.options.error.last);
-			} catch (error) {
-				return new Failure(error.message);
-			}
-			const results = [];
-			for (let index = 0; index < items.length; index++) {
-				const args = [];
-				args[places[0]] = items[index];
-				if (places.length > 1) args[places[1]] = index;
-				const result = how === "plain" ? fn(...args) : how === "yields" ? yield* fn(...args) : yield new Call(fn, args);
-				if (result instanceof Failure) return new Failure(`Item ${index} (from 0): ${result.message}`);
-				results.push(result);
-				if (index % CHECK_TIME_EVERY === 99 && isLate(runtime)) yield;
-			}
-			return results;
-		};
-		this.Call = Call;
-		this.convert = {
-			number: (value) => typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value,
-			boolean: (value) => toBoolean(value ?? false),
-			string: (value) => String(value ?? "")
-		};
 		this.id = options.opcodes.callWithInputs;
 		options.runtime.on("PROJECT_CHANGED", this.onChange);
 	}
 	release() {
 		this.options.runtime.off?.("PROJECT_CHANGED", this.onChange);
-		for (const { target } of this.used.values()) resetCode(target);
+		for (const { caller } of this.used.values()) caller.resetCache?.();
 		this.used.clear();
 	}
-	plan(blockId, target) {
-		return this.plansOf(target).get(blockId);
+	/** The plan a variant was made from. */
+	planOf(variant) {
+		const parts = readVariant(variant);
+		const target = parts && this.options.runtime.targets.find(({ id }) => id === parts.targetId);
+		return target ? this.plans().get(variant) ?? this.reach(parts.callee, target) : null;
+	}
+	/** Remembers that the code of a function is kept with the blocks of a caller. */
+	use(caller, { definition, variant }) {
+		const { target } = definition;
+		if (target.blocks !== caller) linkCode(target.blocks, caller);
+		const { callee } = readVariant(variant);
+		this.used.set(`${tableNumber(caller)} ${variant}`, {
+			caller,
+			target,
+			callee,
+			signature: signatureOf(definition)
+		});
 	}
 	/** The call a block makes, or null when it is left to the block itself. */
 	callOf(block, target) {
 		const { opcodes } = this.options;
-		if (block.opcode === opcodes.callWithInputs) {
+		const kind = Object.hasOwn(opcodes.each, block.opcode) ? opcodes.each[block.opcode] : void 0;
+		if (!kind && block.opcode !== opcodes.callWithInputs) return null;
+		const callee = this.calleeOf(block, target.blocks._blocks);
+		const plan = callee === null ? null : this.reach(callee, target);
+		if (!plan) return null;
+		const { variant } = plan;
+		if (!kind) {
 			const shape = readCallShape({ mutation: block.mutation }, void 0);
-			const plan = shape && this.reach(shape.name, target);
-			if (!plan || !fits(shape, plan)) return null;
-			return {
-				variant: variantOf(plan),
+			return fits(shape, plan) ? {
+				kind: "call",
+				variant,
 				inputs: shape.parameters.map(({ input }) => input),
-				convert: shape.parameters.map(({ type }) => type === "integer" ? "number" : type)
+				types: shape.parameters.map(({ type }) => type)
+			} : null;
+		}
+		const operation = kind.operation ?? String(block.fields?.METHOD?.value ?? "");
+		const hasInitial = Boolean(block.inputs?.INITIAL);
+		try {
+			const places = argumentNames(operation, plan.definition).map((name) => plan.parameters.indexOf(name));
+			return {
+				kind: "call",
+				variant,
+				inputs: hasInitial ? ["LIST", "INITIAL"] : ["LIST"],
+				each: {
+					operation,
+					places,
+					hasInitial
+				},
+				...kind.test ? { test: true } : {}
 			};
+		} catch {
+			return null;
 		}
-		if (block.opcode === opcodes.map) {
-			const plan = this.reach(String(block.fields?.FUNCTION?.value ?? "").trim(), target);
-			if (!plan) return null;
-			try {
-				const map = argumentNames("map", plan.definition).map((name) => plan.parameters.indexOf(name));
-				return map.length === plan.parameters.length ? {
-					variant: variantOf(plan),
-					inputs: ["LIST"],
-					convert: [],
-					map
-				} : null;
-			} catch {
-				return null;
-			}
-		}
-		return null;
 	}
+	/** The argument a block reads, and the part of it. Undefined for any other block, null when it cannot be told. */
 	argumentOf(block, blocks) {
-		const { argumentPath: path, argumentNamed: named } = this.options.opcodes;
-		return readArgumentBlock(block, blocks, {
-			path,
-			named
-		});
-	}
-	plansOf(target) {
-		const version = target.blocks._cache?.scripts;
-		let plans = version && this.plans.get(version);
-		if (!plans) {
-			plans = /* @__PURE__ */ new Map();
-			if (version) this.plans.set(version, plans);
+		const { argumentPath, argumentNamed } = this.options.opcodes;
+		if (block.opcode === argumentNamed) {
+			const name = block.mutation?.blockInfo?.argumentName;
+			return typeof name === "string" ? {
+				name,
+				path: ""
+			} : null;
 		}
-		return plans;
+		if (block.opcode !== argumentPath) return void 0;
+		try {
+			const [name, ...path] = readLiteralInput(block, blocks, "PATH").trim().split(".");
+			return {
+				name,
+				path: path.join(".")
+			};
+		} catch {
+			return null;
+		}
+	}
+	/** The function a block calls, by its name, or as `#` and the id of an anonymous function block. */
+	calleeOf(block, blocks) {
+		const { functionMenu: menu, opcodes } = this.options;
+		if (block.opcode === opcodes.callWithInputs) return readCallShape({ mutation: block.mutation }, void 0)?.name ?? null;
+		const named = ({ fields }, field) => {
+			const name = String(fields?.[field]?.value ?? "").trim();
+			return name === "" || name.startsWith("#") || name.startsWith("{") ? null : name;
+		};
+		if (block.fields?.FUNCTION) return named(block, "FUNCTION");
+		const id = block.inputs?.FUNCTION?.block;
+		const given = id ? blocks[id] : void 0;
+		if (given?.opcode === opcodes.anonymousFunction) return anonymousReferenceName(given.id);
+		if (given?.opcode === opcodes.functionReference) return named(given, "FUNCTION");
+		return given?.opcode === menu.opcode ? named(given, menu.field) : null;
+	}
+	plans() {
+		const versions = this.options.runtime.targets.flatMap((target) => target.isOriginal === false ? [] : [
+			target,
+			target.getName?.(),
+			target.blocks._cache?.scripts
+		]);
+		if (!this.kept || this.kept.versions.length !== versions.length || versions.some((version, at) => version !== this.kept.versions[at])) this.kept = {
+			versions,
+			plans: /* @__PURE__ */ new Map()
+		};
+		return this.kept.plans;
 	}
 	/** The function, when it and every function it can reach are called this way. */
 	reach(name, caller) {
 		if (!caller.blocks._cache?.scripts) return null;
-		const plans = this.plansOf(caller);
+		const plans = this.plans();
 		const found = /* @__PURE__ */ new Map();
 		const visit = (callee, from) => {
-			const definition = this.options.resolve(callee, from)?.definition;
-			if (!definition || !sameSprite(definition.target, caller)) return null;
-			const { blockId, target } = definition;
-			const known = plans.get(blockId) ?? found.get(blockId);
-			if (known !== void 0) return known;
-			if (plans.has(blockId)) return null;
-			const plan = this.read(definition);
+			const definition = this.find(callee, from);
+			if (!definition?.target.id) return null;
+			const variant = variantOf(definition, callee);
+			const known = plans.get(variant) ?? found.get(variant);
+			if (known) return known;
+			const plan = this.read(definition, variant);
 			if (!plan) return null;
-			found.set(blockId, plan);
-			this.used.set(`${target.id}/${callee}`, {
-				target,
-				name: callee,
-				signature: signatureOf(definition)
-			});
-			return this.calleesIn(definition, plan).every((next) => next !== null && visit(next, definition.target)) ? plan : null;
+			found.set(variant, plan);
+			return this.calleesIn(plan).every((next) => next !== null && visit(next, definition.target)) ? plan : null;
 		};
 		const plan = visit(name, caller);
-		if (plan) for (const [id, reached] of found) plans.set(id, reached);
+		if (plan) for (const [variant, reached] of found) plans.set(variant, reached);
 		return plan;
 	}
-	read(definition) {
-		const { parameters, returns, runMode, anonymous, name } = definition;
-		const { properties, required } = parameters;
-		const entries = Object.entries(properties ?? {});
-		if (anonymous || runMode !== "instant" || hasFunctionType(parameters) || returns && hasFunctionType(returns)) return null;
-		if (!entries.every(([key, rule]) => required?.includes(key) && isSimple(rule.type))) return null;
-		if (required?.some((key) => !Object.hasOwn(properties ?? {}, key))) return null;
+	find(callee, from) {
+		if (!callee.startsWith("#")) return this.options.resolve(callee, from)?.definition ?? null;
+		const block = from.blocks._blocks[callee.slice(1)];
+		const original = this.options.runtime.targets.find(({ isOriginal, blocks }) => isOriginal !== false && blocks === from.blocks);
+		try {
+			return block && original ? readAnonymousFunction(original, block) : null;
+		} catch {
+			return null;
+		}
+	}
+	read(definition, variant) {
+		const { parameters, returns, runMode, name } = definition;
+		const { properties = {}, required = [] } = parameters;
+		const entries = Object.entries(properties);
+		if (runMode !== "instant" || hasFunctionType(parameters) || returns && hasFunctionType(returns)) return null;
+		if (Object.keys(parameters).some((key) => !OBJECT_RULES.has(key)) || required.some((key) => !Object.hasOwn(properties, key))) return null;
 		const names = entries.map(([key]) => key);
 		const check = (value) => {
 			const errors = returns ? validateAgainstSchema(value, returns) : [];
@@ -1658,11 +1711,13 @@ var CompiledCalls = class {
 		};
 		return {
 			definition,
+			variant,
 			parameters: names,
+			scalar: entries.map(([key, rule]) => required.includes(key) && isScalar(rule.type)),
 			helpers: {
-				valid: entries.map(([, rule]) => validator(rule)),
+				valid: entries.map(([key, rule]) => validator(rule, required.includes(key))),
 				invalid: (values) => {
-					const given = Object.fromEntries(names.map((key, at) => [key, values[at]]));
+					const given = Object.fromEntries(names.flatMap((key, at) => values[at] === void 0 ? [] : [[key, values[at]]]));
 					return new Failure(`Invalid arguments for ${name}: ${validateAgainstSchema(given, parameters).join("; ")}`);
 				},
 				give: (value) => {
@@ -1674,36 +1729,44 @@ var CompiledCalls = class {
 		};
 	}
 	/** The functions a script calls; null for a block that keeps the function from being called this way. */
-	calleesIn({ blockId, target }, plan) {
-		const blocks = target.blocks._blocks;
+	calleesIn({ definition, parameters }) {
+		const blocks = definition.target.blocks._blocks;
 		const { opcodes } = this.options;
 		const callees = [];
 		const visit = (id) => {
 			for (let block = id ? blocks[id] : void 0; block; block = block.next ? blocks[block.next] : void 0) {
-				const name = this.argumentOf(block, blocks);
-				if (name !== void 0) {
-					if (!plan.parameters.includes(name)) callees.push(null);
+				const argument = this.argumentOf(block, blocks);
+				if (argument !== void 0) {
+					if (argument === null || !parameters.includes(argument.name)) callees.push(null);
 					continue;
 				}
-				if (block.opcode === opcodes.callWithInputs) callees.push(readCallShape({ mutation: block.mutation }, void 0)?.name ?? null);
-				else if (block.opcode === opcodes.map) callees.push(String(block.fields?.FUNCTION?.value ?? "").trim());
+				const calls = block.opcode === opcodes.callWithInputs || Object.hasOwn(opcodes.each, block.opcode);
+				if (calls) callees.push(this.calleeOf(block, blocks));
 				else if (block.opcode !== opcodes.returnValue && !PLAIN_BLOCKS.has(block.opcode)) callees.push(null);
-				for (const input of Object.values(block.inputs ?? {})) visit(input.block);
+				for (const [name, input] of Object.entries(block.inputs ?? {})) if (!calls || name !== "FUNCTION") visit(input.block);
 			}
 		};
-		visit(blocks[blockId]?.next);
+		visit(firstBlockOf(definition));
 		return callees;
 	}
 	/** A change in another sprite can give a name, or a schema given by its name, another meaning. */
 	dropOutdated() {
-		for (const [key, { target, name, signature }] of this.used) {
-			const resolved = this.options.runtime.targets.includes(target) ? this.options.resolve(name, target) : void 0;
-			if (resolved && signatureOf(resolved.definition) === signature) continue;
+		for (const [key, { caller, target, callee, signature }] of this.used) {
+			const definition = this.options.runtime.targets.includes(target) ? this.find(callee, target) : null;
+			if (definition && signatureOf(definition) === signature) continue;
 			this.used.delete(key);
-			resetCode(target);
+			caller.resetCache?.();
 		}
 	}
 };
+var OBJECT_RULES = /* @__PURE__ */ new Set([
+	"type",
+	"properties",
+	"required",
+	"additionalProperties",
+	"title",
+	"description"
+]);
 var signatureOf = ({ blockId, target, parameters, returns, scope, runMode }) => JSON.stringify([
 	target.id,
 	blockId,
@@ -1712,29 +1775,64 @@ var signatureOf = ({ blockId, target, parameters, returns, scope, runMode }) => 
 	parameters,
 	returns
 ]);
-var variantOf = ({ definition: { blockId } }) => `W${PREFIX}${blockId}`;
-var blockIdOf = (variant) => variant.startsWith(`W${PREFIX}`) ? variant.slice(7) : null;
-var resetCode = ({ blocks }) => blocks.resetCache?.();
-var isLate = (runtime) => runtime.sequencer.timer.timeElapsed() > SLICE_MS;
-var nextFrame = (runtime) => {
-	const thread = runtime.sequencer.activeThread;
-	if (thread) thread.status = STATUS_YIELD_TICK;
-};
-var toBoolean = (value) => typeof value === "string" ? value !== "" && value !== "0" && value.toLowerCase() !== "false" : Boolean(value);
-var isSimple = (type) => type === "number" || type === "integer" || type === "string" || type === "boolean";
+/** An anonymous function is a part of the script around it, so it is known by its block alone. */
+var variantOf = ({ target, blockId }, callee) => PREFIX + JSON.stringify([
+	target.id,
+	blockId,
+	callee
+]);
+function readVariant(variant) {
+	if (!variant.startsWith(PREFIX)) return null;
+	const [targetId, blockId, callee] = JSON.parse(variant.slice(8));
+	return {
+		targetId,
+		blockId,
+		callee
+	};
+}
+var firstBlockOf = ({ anonymous, blockId, target }) => anonymous ? anonymous.firstBlockId : target.blocks._blocks[blockId]?.next;
+var isScalar = (type) => type === "number" || type === "integer" || type === "string" || type === "boolean";
 /** A block placed before the definition changed keeps its own shape. */
-var fits = (shape, { parameters }) => shape.parameters.length === parameters.length && shape.parameters.every(({ name }, at) => name === parameters[at]);
-function validator(rule) {
-	if (Object.keys(rule).some((key) => ![
-		"type",
-		"title",
-		"description"
-	].includes(key))) return (value) => validateAgainstSchema(value, rule).length === 0;
+var fits = (shape, { parameters }) => shape.parameters.length === parameters.length && shape.parameters.every(({ name, type }, at) => name === parameters[at] && type !== "function");
+function validator(rule, required) {
+	const check = checker(rule);
+	return required ? check : (value) => value === void 0 || check(value);
+}
+function checker(rule) {
+	const rules = Object.keys(rule).filter((key) => key !== "title" && key !== "description");
+	if (rules.length === 0) return (value) => value !== void 0;
+	if (rules.length > 1 || rules[0] !== "type" || !isScalar(rule.type)) return (value) => value !== void 0 && validateAgainstSchema(value, rule).length === 0;
 	switch (rule.type) {
 		case "number": return (value) => typeof value === "number" && Number.isFinite(value);
 		case "integer": return Number.isInteger;
 		default: return (value) => typeof value === rule.type;
 	}
+}
+/** The block tables that keep code made from the blocks of another one. */
+var dependents = /* @__PURE__ */ new WeakMap();
+var extended = /* @__PURE__ */ new WeakSet();
+function linkCode(blocks, caller) {
+	const type = Object.getPrototypeOf(blocks);
+	if (!extended.has(type) && type.resetCache) {
+		extended.add(type);
+		const original = type.resetCache;
+		type.resetCache = function() {
+			original.call(this);
+			const callers = dependents.get(this);
+			dependents.delete(this);
+			for (const other of callers ?? []) other.resetCache?.();
+		};
+	}
+	let callers = dependents.get(blocks);
+	if (!callers) dependents.set(blocks, callers = /* @__PURE__ */ new Set());
+	callers.add(caller);
+}
+var numbers = /* @__PURE__ */ new WeakMap();
+var tables = 0;
+function tableNumber(table) {
+	let number = numbers.get(table);
+	if (number === void 0) numbers.set(table, number = tables += 1);
+	return number;
 }
 var recursive = /* @__PURE__ */ new WeakSet();
 var analyzed = /* @__PURE__ */ new WeakSet();
@@ -1756,12 +1854,11 @@ function override(type, methods) {
 		};
 	}
 }
-/** Finds the plan a function's variant was made from. */
-function findPlan(variant, target, runtime) {
-	const blockId = blockIdOf(variant);
-	if (blockId === null) return null;
+var isOwn = (variant) => variant.startsWith(PREFIX);
+function findPlan(variant, runtime) {
+	if (!isOwn(variant)) return null;
 	for (const calls of linksOf(runtime)) {
-		const plan = calls.plan(blockId, target);
+		const plan = calls.planOf(variant);
 		if (plan) return {
 			plan,
 			calls
@@ -1771,48 +1868,66 @@ function findPlan(variant, target, runtime) {
 }
 /** Blocks → tree. */
 function extendTree({ ScriptTreeGenerator, IntermediateInput, IntermediateStackBlock, InputOpcode, StackOpcode, InputType }) {
+	/** What a block that calls a function becomes, whether it is used for its result or not. */
+	const inputsOf = (self, block) => {
+		const { script, blocks, target, runtime } = self;
+		if (blocks !== target.blocks) return null;
+		for (const calls of linksOf(runtime)) {
+			const call = calls.callOf(block, target);
+			if (!call) continue;
+			const { inputs, ...named } = call;
+			if (!script.dependedProcedures.includes(named.variant)) script.dependedProcedures.push(named.variant);
+			if (named.each) script.yields = true;
+			return {
+				named,
+				arguments: inputs.map((input) => self.descendInputOfBlock(block, input, true))
+			};
+		}
+		return null;
+	};
 	override(ScriptTreeGenerator, {
 		descendInput(self, original, block, preserveStrings) {
-			const { script, blocks, target, runtime } = self;
-			if (blocks !== target.blocks) return original(block, preserveStrings);
-			for (const calls of linksOf(runtime)) {
-				if (blockIdOf(script.procedureVariant) !== null) {
-					const name = calls.argumentOf(block, blocks._blocks);
-					if (name !== void 0) return new IntermediateInput(InputOpcode.PROCEDURE_ARGUMENT, InputType.ANY, { index: script.arguments.indexOf(name) });
-				}
-				const call = calls.callOf(block, target);
-				if (!call) continue;
-				const { inputs, ...named } = call;
-				if (named.map) script.yields = true;
-				if (!script.dependedProcedures.includes(named.variant)) script.dependedProcedures.push(named.variant);
-				return new IntermediateInput(InputOpcode.PROCEDURE_CALL, InputType.ANY, {
-					named,
-					arguments: inputs.map((input) => self.descendInputOfBlock(block, input, true))
-				});
+			const { script, blocks, runtime } = self;
+			if (isOwn(script.procedureVariant)) for (const calls of linksOf(runtime)) {
+				const argument = calls.argumentOf(block, blocks._blocks);
+				if (!argument) continue;
+				const index = script.arguments.indexOf(argument.name);
+				const scalar = findPlan(script.procedureVariant, runtime).plan.scalar[index];
+				return new IntermediateInput(InputOpcode.PROCEDURE_ARGUMENT, InputType.ANY, scalar && argument.path === "" ? { index } : { named: {
+					kind: "argument",
+					index,
+					path: argument.path
+				} });
 			}
-			return original(block, preserveStrings);
+			const call = inputsOf(self, block);
+			return call ? new IntermediateInput(InputOpcode.PROCEDURE_CALL, InputType.ANY, call) : original(block, preserveStrings);
 		},
 		descendStackedBlock(self, original, block) {
-			if (blockIdOf(self.script.procedureVariant) !== null && linksOf(self.runtime).some(({ options }) => options.opcodes.returnValue === block.opcode)) return new IntermediateStackBlock(StackOpcode.PROCEDURE_RETURN, { value: self.descendInputOfBlock(block, "VALUE") });
-			return original(block);
+			if (isOwn(self.script.procedureVariant) && linksOf(self.runtime).some(({ options }) => options.opcodes.returnValue === block.opcode)) return new IntermediateStackBlock(StackOpcode.PROCEDURE_RETURN, { value: self.descendInputOfBlock(block, "VALUE") });
+			const call = linksOf(self.runtime).some(({ options }) => options.commands.has(block.opcode)) ? inputsOf(self, block) : null;
+			return call ? new IntermediateStackBlock(StackOpcode.PROCEDURE_CALL, call) : original(block);
 		},
 		setProcedureVariant(self, original, variant) {
-			const found = findPlan(variant, self.target, self.runtime);
+			const found = findPlan(variant, self.runtime);
 			if (!found) return original(variant);
+			const { definition: { name, target }, parameters } = found.plan;
+			self.target = target;
+			self.blocks = target.blocks;
 			Object.assign(self.script, {
 				procedureVariant: variant,
-				procedureCode: `${PREFIX}${found.plan.definition.name}`,
+				procedureCode: `named:${name}`,
 				isProcedure: true,
 				warpTimer: true,
-				arguments: found.plan.parameters
+				arguments: parameters
 			});
 		},
 		generate(self, original, topBlockId) {
-			const { script, blocks } = self;
-			if (blockIdOf(script.procedureVariant) === null) return original(topBlockId);
+			const { script, blocks, runtime } = self;
+			const found = findPlan(script.procedureVariant, runtime);
+			if (!found) return original(topBlockId);
 			blocks.populateProcedureCache();
 			script.topBlockId = topBlockId;
-			const first = blocks._blocks[topBlockId]?.next;
+			const first = firstBlockOf(found.plan.definition);
 			if (first) script.stack = self.walkStack(first);
 			return script;
 		}
@@ -1822,12 +1937,13 @@ function extendTree({ ScriptTreeGenerator, IntermediateInput, IntermediateStackB
 function extendDependencies({ IRGenerator }) {
 	override(IRGenerator, {
 		addProcedureDependencies(self, original, variants) {
-			for (const variant of variants) {
-				const blockId = blockIdOf(variant);
-				if (blockId === null || Object.hasOwn(self.procedures, variant) || self.compilingProcedures.has(variant)) continue;
-				self.proceduresToCompile.set(variant, blockId);
+			for (const variant of variants.filter(isOwn)) {
+				const { calls, plan } = findPlan(variant, runtimeOf(self.blocks));
+				calls.use(self.blocks, plan);
+				if (Object.hasOwn(self.procedures, variant) || self.compilingProcedures.has(variant)) continue;
+				self.proceduresToCompile.set(variant, plan.definition.blockId);
 			}
-			original(variants.filter((variant) => blockIdOf(variant) === null));
+			original(variants.filter((variant) => !isOwn(variant)));
 		},
 		analyzeScript(self, original, script) {
 			if (!analyzed.has(self)) {
@@ -1838,10 +1954,10 @@ function extendDependencies({ IRGenerator }) {
 		}
 	});
 }
+var runtimeOf = (holder) => holder.runtime;
 /** A function that can call itself, directly or through others, is a generator run by `drive`. */
 function markRecursive(procedures) {
-	const own = Object.keys(procedures).filter((variant) => blockIdOf(variant) !== null);
-	for (const start of own) {
+	for (const start of Object.keys(procedures).filter(isOwn)) {
 		const seen = /* @__PURE__ */ new Set();
 		const next = [...procedures[start].dependedProcedures];
 		for (let variant = next.pop(); variant !== void 0; variant = next.pop()) {
@@ -1856,57 +1972,79 @@ function markRecursive(procedures) {
 }
 /** Tree → JavaScript. */
 function extendCode({ JSGenerator }) {
-	const link = (self, calls, member) => self.evaluateOnce(`runtime.${LINKS}[${JSON.stringify(calls.id)}].${member}`);
-	/** `helpers` of the function being compiled. */
-	const helper = (self, member) => {
-		const found = findPlan(self.script.procedureVariant, self.target, self.target.runtime);
-		if (!found) return null;
-		const blockId = JSON.stringify(blockIdOf(self.script.procedureVariant));
-		return link(self, found.calls, `plan(${blockId}, target).helpers.${member}`);
+	/** What the code of each script uses. It asks for them as it asks for a procedure, once for each sprite and clone. */
+	const constants = /* @__PURE__ */ new WeakMap();
+	const use = (self, value) => {
+		let values = constants.get(self);
+		if (!values) constants.set(self, values = []);
+		if (!values.includes(value)) values.push(value);
+		return self.evaluateOnce(`getProcedure("${CONSTANT}${values.indexOf(value)}")`);
+	};
+	const planned = (self) => findPlan(self.script.procedureVariant, runtimeOf(self.target));
+	const call = (self, named, inputs) => {
+		const { calls, plan } = findPlan(named.variant, runtimeOf(self.target));
+		const callee = self.ir.procedures[named.variant];
+		const fn = self.evaluateOnce(`getProcedure(${JSON.stringify(named.variant)})`);
+		const finish = use(self, calls.finish);
+		const deep = recursive.has(callee);
+		const nested = recursive.has(self.script);
+		let source;
+		if (named.each) {
+			const how = deep ? "recursive" : callee.yields ? "yields" : "plain";
+			const values = [
+				"runtime",
+				fn,
+				use(self, {
+					...named.each,
+					how,
+					name: plan.definition.name,
+					error: calls.options.error
+				}),
+				...inputs.map((input) => self.descendInput(input))
+			].join(", ");
+			source = deep && !nested ? `(yield* ${use(self, drive)}(runtime, ${use(self, each)}, [${values}]))` : `(yield* ${use(self, each)}(${values}))`;
+		} else {
+			const values = inputs.map((input, at) => `${use(self, convert[named.types[at]])}(${self.descendInput(input)})`).join(", ");
+			if (deep) source = nested ? `(yield new ${use(self, Call)}(${fn}, [${values}]))` : `(yield* ${use(self, drive)}(runtime, ${fn}, [${values}]))`;
+			else source = callee.yields ? `(yield* ${fn}(${values}))` : `${fn}(${values})`;
+		}
+		return named.test ? `(${finish}(${source}) === true)` : `${finish}(${source})`;
 	};
 	override(JSGenerator, {
 		descendInput(self, original, input) {
-			const named = input.inputs.named;
+			const { named } = input.inputs;
 			if (!named) return original(input);
-			const { calls } = findPlan(named.variant, self.target, self.target.runtime);
-			const callee = self.ir.procedures[named.variant];
-			const fn = self.evaluateOnce(`getProcedure(${JSON.stringify(named.variant)})`);
-			const args = input.inputs.arguments.map((argument, at) => named.map ? self.descendInput(argument) : `${link(self, calls, `convert.${named.convert[at]}`)}(${self.descendInput(argument)})`);
-			const finish = link(self, calls, "finish");
-			const nested = recursive.has(self.script);
-			const deep = recursive.has(callee);
-			if (named.map) {
-				const how = deep ? "recursive" : callee.yields ? "yields" : "plain";
-				const map = self.evaluateOnce(`((c) => c.map.bind(c))(runtime.${LINKS}[${JSON.stringify(calls.id)}])`);
-				const values = `runtime, ${fn}, "${how}", ${JSON.stringify(named.map)}, ${args[0]}`;
-				return deep && !nested ? `${finish}((yield* ${link(self, calls, "drive")}(runtime, ${map}, [${values}])))` : `${finish}((yield* ${map}(${values})))`;
-			}
-			if (!deep) return callee.yields ? `${finish}((yield* ${fn}(${args.join(", ")})))` : `${finish}(${fn}(${args.join(", ")}))`;
-			return nested ? `${finish}((yield new ${link(self, calls, "Call")}(${fn}, [${args.join(", ")}])))` : `${finish}((yield* ${link(self, calls, "drive")}(runtime, ${fn}, [${args.join(", ")}])))`;
+			return named.kind === "argument" ? `${use(self, readArgument)}(p${named.index}, ${JSON.stringify(named.path)})` : call(self, named, input.inputs.arguments);
+		},
+		descendStackedBlock(self, original, block) {
+			const { named } = block.inputs;
+			if (named?.kind !== "call") return original(block);
+			self.source += `${call(self, named, block.inputs.arguments)};\n`;
 		},
 		stopScript(self, original) {
-			const end = helper(self, "end");
-			if (end === null) return original();
-			self.source += `return ${end}();\n`;
+			const found = planned(self);
+			if (!found) return original();
+			self.source += `return ${use(self, found.plan.helpers.end)}();\n`;
 		},
 		stopScriptAndReturn(self, original, value) {
-			const give = helper(self, "give");
-			if (give === null) return original(value);
-			self.source += `return ${give}(${value});\n`;
+			const found = planned(self);
+			if (!found) return original(value);
+			self.source += `return ${use(self, found.plan.helpers.give)}(${value});\n`;
 		},
 		compile(self, original) {
-			const found = findPlan(self.script.procedureVariant, self.target, self.target.runtime);
-			if (!found) return original();
-			const names = found.plan.parameters.map((_, at) => `p${at}`);
-			if (names.length > 0) {
-				const checks = names.map((name, at) => `${helper(self, `valid[${at}]`)}(${name})`);
-				self.source += `if (!(${checks.join(" && ")})) return ${helper(self, "invalid")}([${names.join(", ")}]);\n`;
+			const { compiledProcedures } = self.target.blocks._cache;
+			const plan = planned(self)?.plan;
+			if (plan) {
+				self.target = plan.definition.target;
+				const names = plan.parameters.map((_, at) => `p${at}`);
+				const checks = names.map((name, at) => `${use(self, plan.helpers.valid[at])}(${name})`);
+				if (names.length > 0) self.source += `if (!(${checks.join(" && ")})) return ${use(self, plan.helpers.invalid)}([${names.join(", ")}]);\n`;
 			}
 			const factory = original();
-			const { scope, target: home } = found.plan.definition;
-			if (scope === "sprite") return factory;
-			const compiled = self.target.blocks._cache.compiledProcedures;
-			return (_target, _getProcedure, setFunction) => factory(home, (variant) => compiled.get(variant).getFunction(home), setFunction);
+			const values = constants.get(self);
+			if (!values) return factory;
+			const home = plan?.definition.scope === "global" ? plan.definition.target : null;
+			return (target, getProcedure, setFunction) => factory(home ?? target, (name) => name.startsWith(CONSTANT) ? values[Number(name.slice(7))] : home ? compiledProcedures.get(name).getFunction(home) : getProcedure(name), setFunction);
 		}
 	});
 }
@@ -2105,6 +2243,36 @@ function offerDefinitionBlocks(runtime, port) {
 	holder[DEFINITION_BLOCKS_PORT] = port;
 	return () => {
 		if (holder[DEFINITION_BLOCKS_PORT] === port) delete holder[DEFINITION_BLOCKS_PORT];
+	};
+}
+//#endregion
+//#region src/function-calls-port.ts
+/**
+* Where another extension finds, on the VM's runtime, the functions of the project: to read the script of
+* one and to call one when no script of the caller is running any more, such as when work that a script
+* started has finished.
+*/
+var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+/** Reads `function argument [a]` with typed text, or a block that stands for one argument. */
+function readArgumentBlock(block, blocks, opcodes) {
+	if (block.opcode === opcodes.named) {
+		const info = block.mutation?.blockInfo;
+		return typeof info?.argumentName === "string" ? info.argumentName : void 0;
+	}
+	if (block.opcode !== opcodes.path) return void 0;
+	try {
+		const path = readLiteralInput(block, blocks, "PATH").trim();
+		return path === "" || path.includes(".") ? void 0 : path;
+	} catch {
+		return;
+	}
+}
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerFunctionCalls(runtime, port) {
+	const holder = runtime;
+	holder[FUNCTION_CALLS_PORT] = port;
+	return () => {
+		if (holder[FUNCTION_CALLS_PORT] === port) delete holder[FUNCTION_CALLS_PORT];
 	};
 }
 //#endregion
@@ -4524,6 +4692,16 @@ var NEW_DEFINITION = {
 	exportAs: "none",
 	runMode: "instant"
 };
+/** The blocks that call a function for items; without an operation, their METHOD names it. */
+var ITEM_CALLS = {
+	mapList: { operation: "map" },
+	filterList: { operation: "filter" },
+	reduceList: { operation: "reduce" },
+	arrayWithFunction: {},
+	arrayTest: { test: true },
+	arrayReduce: {},
+	arrayForEach: { operation: "forEach" }
+};
 var PALETTE_REFRESH_DELAY_MS = 100;
 /** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
 var SQUARE_BLOCK_SHAPE = 3;
@@ -4623,10 +4801,17 @@ var NamedFunctionsExtension = class {
 			parts: deps.compiler,
 			opcodes: {
 				callWithInputs: this.inProject(CALL_WITH_INPUTS_OPCODE),
-				map: this.inProject(`${extensionConfig.id}_mapList`),
 				returnValue: this.inProject(`${extensionConfig.id}_returnValue`),
 				argumentPath: this.inProject(`${extensionConfig.id}_functionArgument`),
-				argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE)
+				argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
+				functionReference: this.inProject(FUNCTION_REFERENCE_OPCODE),
+				anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
+				each: Object.fromEntries(Object.entries(ITEM_CALLS).map(([name, call]) => [this.inProject(`${extensionConfig.id}_${name}`), call]))
+			},
+			commands: /* @__PURE__ */ new Set([this.inProject(`${extensionConfig.id}_arrayForEach`)]),
+			functionMenu: {
+				opcode: this.inProject(`${extensionConfig.id}_menu_functionValues`),
+				field: "functionValues"
 			},
 			resolve: (name, caller) => this.functions.resolve(name, caller),
 			error: this.error
