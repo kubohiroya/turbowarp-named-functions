@@ -63,7 +63,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.24.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.24.2
 ```
 
 Standalone bundle:
@@ -675,7 +675,7 @@ Reports the most recent function error, or an empty string.
 | A sprite calls another sprite's function | The call fails with `Function f belongs to Cat; make it for all sprites to call it from here.` |
 | A call starts (TurboWarp Plus runtime) | The function's script starts directly and runs inside the calling block. |
 | A call starts (stock TurboWarp) | The function's script starts as a script of its own, and the calling block waits for its result. |
-| Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits or runs frame by frame, or a call nested deeper than 128 levels, settles on a later frame. |
+| Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits or runs frame by frame settles on a later frame. So does recursion deeper than 128 levels, which takes about one frame for every 128 levels. |
 | Timing (stock TurboWarp) | Each call takes at least one frame, because the function runs as its own script. Use custom blocks for tight loops. |
 | Run mode (TurboWarp Plus runtime) | `all at once` (the default, also for hats saved before run modes existed) runs the function inside the calling block. If the compiler is off, the function is compiled for this. `frame by frame` runs it as its own script: motion and other changes are drawn along the way, and the caller waits at least one frame for each call. On stock TurboWarp the setting has no effect. |
 | Several calls to the same function | Each call runs on its own, so they run concurrently. |

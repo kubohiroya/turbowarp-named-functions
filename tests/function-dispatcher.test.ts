@@ -3,7 +3,6 @@ import {
   FunctionDispatcher,
   MAX_DEPTH_PER_FRAME,
   MAX_SYNC_DEPTH,
-  type CallOutcome,
   parseJsonOrText,
   readArgumentPath,
   toScratchValue
@@ -14,10 +13,11 @@ import type {RuntimeTarget, RuntimeThread} from '../src/runtime-types.js';
 const target = {blocks: {_blocks: {}}} as RuntimeTarget;
 const script = (blockId: string) => ({target, blockId});
 
-function setup(timeoutMs?: number, runtime = new FakeRuntime()) {
+function setup(timeoutMs?: number, runtime = new FakeRuntime(), now?: () => number) {
   const timers: Array<{callback: () => void; ms: number; cleared: boolean}> = [];
   const dispatcher = new FunctionDispatcher(runtime, {
     ...(timeoutMs === undefined ? {} : {timeoutMs}),
+    ...(now ? {now} : {}),
     setTimer: (callback, ms) => {
       const timer = {callback, ms, cleared: false};
       timers.push(timer);
@@ -165,7 +165,7 @@ type Body = (thread: RuntimeThread) => 'done' | 'waiting';
  * Gives the fake runtime a thread execution port. `bodies` stands in for the function scripts: runNow
  * calls the body of the script the thread was started at.
  */
-function setupWithPort(bodies: Record<string, Body>, timeoutMs?: number) {
+function setupWithPort(bodies: Record<string, Body>, timeoutMs?: number, now?: () => number) {
   const runtime = new FakeRuntime();
   const scripts = new Map<RuntimeThread, string>();
   const ran: string[] = [];
@@ -186,7 +186,7 @@ function setupWithPort(bodies: Record<string, Body>, timeoutMs?: number) {
     }
   };
   Object.assign(runtime, {getThreadExecutionPort: () => port});
-  return {...setup(timeoutMs, runtime), ran};
+  return {...setup(timeoutMs, runtime, now), ran, port};
 }
 
 describe('FunctionDispatcher with the thread execution port', () => {
@@ -305,26 +305,112 @@ describe('FunctionDispatcher with the thread execution port', () => {
     await expect(outcome.promise).resolves.toBeNull();
   });
 
-  it('starts calls deeper than the synchronous limit without running them', () => {
-    // Every call waits, so each one becomes the caller of the next and the chain grows by one.
-    let caller: RuntimeThread | undefined;
-    const {runtime, dispatcher, ran} = setupWithPort({
-      fHat: (thread) => {
-        caller = thread;
-        return 'waiting';
+  /** `sum(n)` as the VM runs it: a script that waits for a promise is run again once the promise has settled. */
+  function setupSum(now?: () => number) {
+    const waits = new Map<RuntimeThread, number>();
+    let onStack = 0;
+    let deepest = 0;
+    const made = setupWithPort({
+      sumHat: (thread) => {
+        onStack += 1;
+        deepest = Math.max(deepest, onStack);
+        try {
+          const {n} = made.dispatcher.argumentsFor(thread) as {n: number};
+          let rest = waits.get(thread);
+          if (n > 0 && rest === undefined) {
+            const outcome = made.dispatcher.invokeNow({name: 'sum', args: {n: n - 1}, caller: thread, script: script('sumHat')});
+            if (outcome.state === 'pending') {
+              thread.status = 1;
+              void outcome.promise.then((value) => {
+                waits.set(thread, value as number);
+                thread.status = 0;
+              }, () => undefined);
+              return 'waiting';
+            }
+            rest = (outcome as {value: number}).value;
+          }
+          made.dispatcher.returnFrom(thread, n + (rest ?? 0));
+          return 'done';
+        } finally {
+          onStack -= 1;
+        }
       }
-    });
-    for (let depth = 1; depth <= MAX_SYNC_DEPTH; depth++) {
-      expect(dispatcher.invokeNow({name: 'f', args: {}, caller, script: script('fHat')}).state).toBe('pending');
-    }
+    }, undefined, now);
+    const sum = (n: number) => made.dispatcher.invokeNow({name: 'sum', args: {n}, script: script('sumHat')});
+    /** One frame of the sequencer: runs every script that is ready, then what follows in microtasks. */
+    const frame = async () => {
+      for (const thread of [...made.runtime.threads]) if ((thread.status ?? 0) === 0) made.port.runNow(thread);
+      made.runtime.step();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    return {...made, sum, frame, deepest: () => deepest};
+  }
+
+  it('starts a call in the next frame when too many are on the stack, and then nests again', async () => {
+    const {ran, sum, frame, deepest, dispatcher} = setupSum();
+    const outcome = sum(3 * MAX_SYNC_DEPTH);
+    expect(outcome.state).toBe('pending');
     expect(ran).toHaveLength(MAX_SYNC_DEPTH);
-    const deep: CallOutcome = dispatcher.invokeNow({name: 'f', args: {}, caller, script: script('fHat')});
-    expect(deep.state).toBe('pending');
+    await frame();
     expect(ran).toHaveLength(MAX_SYNC_DEPTH);
-    runtime.step();
-    expect(ran).toHaveLength(MAX_SYNC_DEPTH);
-    expect(runtime.threads).toHaveLength(MAX_SYNC_DEPTH + 1);
+    await frame();
+    // The script the sequencer runs, and the calls inside it.
+    expect(ran).toHaveLength(2 * MAX_SYNC_DEPTH + 1);
+    expect(deepest()).toBeLessThanOrEqual(MAX_SYNC_DEPTH + 1);
     dispatcher.cancelAll('stopped');
+    await expect((outcome as {promise: Promise<unknown>}).promise).rejects.toThrow('stopped');
+  });
+
+  it('lets all the functions that waited for a call go on in the same frame', async () => {
+    const {sum, frame, dispatcher, runtime} = setupSum(() => 0);
+    const n = MAX_SYNC_DEPTH + 10;
+    const outcome = sum(n) as {promise: Promise<unknown>};
+    await frame();
+    expect(dispatcher.pendingCount).toBe(MAX_SYNC_DEPTH + 1);
+    await frame();
+    expect(dispatcher.pendingCount).toBe(0);
+    await expect(outcome.promise).resolves.toBe(n * (n + 1) / 2);
+    expect(runtime.threads).toHaveLength(0);
+  });
+
+  it('leaves the functions that the time does not reach to the next frame', async () => {
+    let time = 0;
+    const {sum, frame, dispatcher} = setupSum(() => time++);
+    const n = MAX_SYNC_DEPTH + 10;
+    const outcome = sum(n) as {promise: Promise<unknown>};
+    await frame();
+    await frame();
+    const left = dispatcher.pendingCount;
+    expect(left).toBeGreaterThan(0);
+    expect(left).toBeLessThan(MAX_SYNC_DEPTH);
+    await frame();
+    expect(dispatcher.pendingCount).toBeLessThan(left);
+    for (let i = 0; i < 20 && dispatcher.pendingCount > 0; i++) await frame();
+    await expect(outcome.promise).resolves.toBe(n * (n + 1) / 2);
+  });
+
+  it('leaves a function alone that did not wait for its call', async () => {
+    const {dispatcher, ran, runtime} = setupWithPort({fHat: () => 'waiting', gHat: () => 'waiting'});
+    const outer = dispatcher.invokeNow({name: 'f', args: {}, script: script('fHat')}) as {promise: Promise<unknown>};
+    const caller = runtime.threads.at(-1) as RuntimeThread;
+    caller.status = 0;
+    dispatcher.invokeNow({name: 'g', args: {}, caller, script: script('gHat')});
+    dispatcher.returnFrom(runtime.threads.at(-1), 1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ran).toEqual(['fHat', 'gHat']);
+    dispatcher.returnFrom(caller, 2);
+    await expect(outer.promise).resolves.toBe(2);
+  });
+
+  it('does not go on while a debugger has paused the project', async () => {
+    const {sum, frame, dispatcher, runtime} = setupSum(() => 0);
+    const outcome = sum(MAX_SYNC_DEPTH + 10) as {promise: Promise<unknown>};
+    await frame();
+    Object.assign(runtime, {blockExecutionObserver: {paused: true}});
+    await frame();
+    expect(dispatcher.pendingCount).toBe(MAX_SYNC_DEPTH);
+    dispatcher.cancelAll('stopped');
+    await expect(outcome.promise).rejects.toThrow('stopped');
   });
 
   it('reports a script that cannot be started', () => {

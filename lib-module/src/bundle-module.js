@@ -364,6 +364,10 @@ function deepEqual$1(left, right) {
 function asRecord$3(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
+/** `Thread.STATUS_RUNNING` of the VM. */
+var RUNNING = 0;
+/** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
+var MICROTASKS_TO_WAKE = 10;
 function outcomeToPromise(outcome) {
 	if (outcome.state === "fulfilled") return Promise.resolve(outcome.value);
 	if (outcome.state === "rejected") return Promise.reject(outcome.error);
@@ -378,11 +382,15 @@ var FunctionDispatcher = class {
 		this.frame = 0;
 		this.byThread = /* @__PURE__ */ new Map();
 		this.interpretedCallers = 0;
+		this.callsOnStack = 0;
+		this.resumable = [];
+		this.resuming = false;
 		this.onAfterExecute = () => this.afterStep();
 		this.onStopAll = () => this.cancelAll("The project was stopped.");
 		this.timeoutMs = options.timeoutMs;
 		this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
 		this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
+		this.now = options.now ?? (() => performance.now());
 		const port = runtime.getThreadExecutionPort?.();
 		this.port = port?.version === 1 ? port : null;
 		runtime.on("AFTER_EXECUTE", this.onAfterExecute);
@@ -404,12 +412,11 @@ var FunctionDispatcher = class {
 	invokeNow(request) {
 		const { caller } = request;
 		const outer = caller && this.byThread.get(caller);
-		const depth = (outer?.depth ?? 0) + 1;
 		const depthInFrame = outer?.frame === this.frame ? outer.depthInFrame + 1 : 1;
-		const invocation = this.createInvocation(request, depth, depthInFrame);
+		const invocation = this.createInvocation(request, depthInFrame);
 		invocation.promise.catch(() => void 0);
 		this.running.add(invocation);
-		const runsInsideCall = this.port !== null && request.runMode !== "frames" && depth <= 128;
+		const runsInsideCall = this.port !== null && request.runMode !== "frames" && this.callsOnStack < 128;
 		if (!runsInsideCall && depthInFrame > 50) this.nextFrame.push({
 			invocation,
 			request
@@ -417,6 +424,7 @@ var FunctionDispatcher = class {
 		else this.run(invocation, request, runsInsideCall);
 		if (invocation.outcome) return invocation.outcome;
 		this.armTimer(invocation);
+		invocation.waitingCaller = caller;
 		return {
 			state: "pending",
 			promise: invocation.promise
@@ -469,14 +477,45 @@ var FunctionDispatcher = class {
 		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) thread.tryCompile?.();
 		const interpretedCaller = caller?.isCompiled === false;
 		if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
+		return this.runOnStack(port, thread, interpretedCaller);
+	}
+	runOnStack(port, thread, interpretedCaller) {
+		this.callsOnStack += 1;
 		if (interpretedCaller) this.interpretedCallers += 1;
 		try {
 			return port.runNow(thread);
 		} finally {
+			this.callsOnStack -= 1;
 			if (interpretedCaller) this.interpretedCallers -= 1;
 		}
 	}
-	createInvocation(request, depth, depthInFrame) {
+	/** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
+	wakeCaller({ waitingCaller }) {
+		if (!this.port || !waitingCaller || this.byThread.get(waitingCaller)?.runMode !== "instant") return;
+		if (waitingCaller.status === RUNNING) return;
+		this.resumable.push(waitingCaller);
+		if (!this.resuming) this.resumeCallers(this.port);
+	}
+	/**
+	* Runs in microtasks, so never inside a block or the sequencer. A function that is not ready, or that the
+	* time does not reach, is left to the sequencer, which goes on with it in the next frame.
+	*/
+	async resumeCallers(port) {
+		this.resuming = true;
+		const start = this.now();
+		for (let thread = this.resumable.shift(); thread; thread = this.resumable.shift()) {
+			for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING; i++) await Promise.resolve();
+			const invocation = this.byThread.get(thread);
+			if (!invocation || thread.status !== RUNNING || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
+			try {
+				if (this.runOnStack(port, thread, false) === "done") this.settleWithValue(invocation, null);
+			} catch (error) {
+				this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
+			}
+		}
+		this.resuming = false;
+	}
+	createInvocation(request, depthInFrame) {
 		let resolve = () => void 0;
 		let reject = () => void 0;
 		const promise = new Promise((resolvePromise, rejectPromise) => {
@@ -488,7 +527,8 @@ var FunctionDispatcher = class {
 			args: request.args,
 			...request.returnSchema === void 0 ? {} : { returnSchema: request.returnSchema },
 			...request.checkReturn ? { checkReturn: request.checkReturn } : {},
-			depth,
+			waitingCaller: void 0,
+			runMode: request.runMode ?? "instant",
 			promise,
 			resolve,
 			reject,
@@ -537,6 +577,7 @@ var FunctionDispatcher = class {
 			};
 			invocation.resolve(value);
 		}
+		this.wakeCaller(invocation);
 	}
 	settleWithValue(invocation, value) {
 		if (invocation.returnSchema !== void 0) {

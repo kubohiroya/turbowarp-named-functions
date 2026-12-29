@@ -71,6 +71,7 @@ const setVariable = (name: string, value: Node) =>
   node('data_setvariableto', {VALUE: value}, {fields: {VARIABLE: [name, `v-${name}`]}});
 
 const functions: Record<string, Node[]> = {
+  sum: [when('1', '0'), giveBack(add(n(), call('sum', minus('1'))))],
   fact: [when('2', '1'), giveBack(multiply(n(), call('fact', minus('1'))))],
   fib: [when('2', n()), giveBack(add(call('fib', minus('1')), call('fib', minus('2'))))],
   // Two functions that call each other, each with a value to keep during the call.
@@ -289,6 +290,16 @@ describe.skipIf(!vmPath).each(cases)(
       // Compiled code keeps values in local variables, so the result arrives in the same frame.
       if (port) expect(frames).toBe(1);
       else expect(frames).toBeGreaterThan(1);
+    });
+
+    it.each([
+      ['one deep recursion', call('sum', '500'), 125250, {}],
+      ['one after another', add(call('sum', '200'), call('sum', '200')), 40200, {}],
+      ['functions the VM cannot compile', call('sum', '200'), 20100, {uncompilable: ['sum']}]
+    ])('takes a few frames for deep recursion, not one for each level: %s', async (_name, expression, expected, options) => {
+      const {result, error, frames} = await run(expression, options);
+      expect({result: Number(result), error}).toEqual({result: expected, error: ''});
+      if (port) expect(frames).toBeLessThan(20);
     });
 
     it('goes on until it is stopped when a function never stops calling itself', async () => {
