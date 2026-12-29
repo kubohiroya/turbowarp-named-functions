@@ -20,8 +20,16 @@ export interface ScratchApi {
   };
   vm?: {
     runtime?: unknown;
+    on?(event: string, listener: () => void): unknown;
+    off?(event: string, listener: () => void): unknown;
     /** Only the TurboWarp Plus VM: the modules it is made of. */
     getHostParts?(): {compiler?: CompilerParts};
+  };
+  gui?: {
+    /** Only in the editor: resolves with ScratchBlocks when it opens. */
+    getBlockly?(): Promise<unknown>;
+    /** Read where the forms are registered. */
+    blockEditors?: unknown;
   };
   BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP' | 'XML', string>;
   ArgumentType: Record<'STRING' | 'NUMBER' | 'BOOLEAN' | 'IMAGE', string>;

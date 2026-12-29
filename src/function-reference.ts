@@ -25,6 +25,16 @@ export interface FunctionRef {
   $function: string;
   /** The sprite that defines the function, when only that sprite can call it. */
   sprite?: string;
+  /** What a function without a name keeps from the script that made it. */
+  with?: Captured;
+}
+
+/** Values from around a function without a name, as they were when its block ran. */
+export interface Captured {
+  /** Arguments of the functions around it, by name. */
+  args?: Record<string, unknown>;
+  /** `current item` and its number. */
+  item?: readonly [value: unknown, number: number];
 }
 
 export function toFunctionRef(
@@ -50,9 +60,17 @@ export function readFunctionRef(value: unknown): FunctionRef | null {
       return null;
     }
   }
-  const {$function: name, sprite} = asRecord(candidate) ?? {};
+  const {$function: name, sprite, with: kept} = asRecord(candidate) ?? {};
   if (typeof name !== 'string' || (sprite !== undefined && typeof sprite !== 'string')) return null;
-  return sprite === undefined ? {$function: name} : {$function: name, sprite};
+  const captured = readCaptured(kept);
+  return {$function: name, ...(sprite === undefined ? {} : {sprite}), ...(captured ? {with: captured} : {})};
+}
+
+function readCaptured(value: unknown): Captured | undefined {
+  const {args, item} = asRecord(value) ?? {};
+  const named = asRecord(args);
+  const loop = Array.isArray(item) && typeof item[1] === 'number' ? [item[0] as unknown, item[1]] as const : undefined;
+  return named || loop ? {...(named ? {args: named} : {}), ...(loop ? {item: loop} : {})} : undefined;
 }
 
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */

@@ -1,5 +1,7 @@
 import { type FunctionDefinition, type ResolvedFunction } from './function-registry.js';
 import type { BlockUtilityLike, RuntimeTarget, SerializedBlock } from './runtime-types.js';
+/** The input with the script of the function. */
+export declare const ANONYMOUS_BODY = "SUBSTACK";
 export declare const anonymousFunctionId: (name: string) => string | null;
 /** What `$function` holds in the value of the function in this block. */
 export declare const anonymousReferenceName: (blockId: string) => string;

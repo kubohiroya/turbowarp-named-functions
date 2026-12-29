@@ -74,14 +74,14 @@ function stackBelow(block, blocks) {
 */
 var FUNCTION_TYPE_KEYWORD = "x-function";
 function validateAgainstSchema(value, schema, path = "$") {
-	const rule = asRecord$3(schema);
+	const rule = asRecord$4(schema);
 	if (!rule) throw new Error(`${path} must be a JSON Schema object`);
 	assertSchemaNode(rule, path);
 	return validateValue(value, rule, path);
 }
 /** Reject malformed schemas before a function definition or call can use them. */
 function validateSchemaDefinition(schema, label = "schema") {
-	const rule = asRecord$3(schema);
+	const rule = asRecord$4(schema);
 	if (!rule) throw new Error(`${label} must be a JSON object`);
 	assertSchemaNode(rule, label);
 }
@@ -107,9 +107,9 @@ function validateValue(value, rule, path) {
 		if (typeof rule.maxItems === "number" && value.length > rule.maxItems) errors.push(`${path} must have at most ${rule.maxItems} items`);
 		if (rule.items !== void 0) value.forEach((item, index) => errors.push(...validateValue(item, rule.items, `${path}[${index}]`)));
 	}
-	const object = asRecord$3(value);
+	const object = asRecord$4(value);
 	if (object) {
-		const properties = asRecord$3(rule.properties) ?? {};
+		const properties = asRecord$4(rule.properties) ?? {};
 		if (Array.isArray(rule.required)) {
 			for (const name of rule.required) if (typeof name === "string" && !Object.hasOwn(object, name)) errors.push(`${path}.${name} is required`);
 		}
@@ -133,10 +133,10 @@ function assertSchemaNode(rule, path) {
 		if (types.length === 0 || types.some((type) => typeof type !== "string" || !validTypes.has(type))) throw new Error(`${path}.type must be a supported JSON Schema type or non-empty type array`);
 	}
 	if (rule.properties !== void 0) {
-		const properties = asRecord$3(rule.properties);
+		const properties = asRecord$4(rule.properties);
 		if (!properties) throw new Error(`${path}.properties must be an object`);
 		for (const [name, child] of Object.entries(properties)) {
-			const childRule = asRecord$3(child);
+			const childRule = asRecord$4(child);
 			if (!childRule) throw new Error(`${path}.properties.${name} must be a JSON Schema object`);
 			assertSchemaNode(childRule, `${path}.properties.${name}`);
 		}
@@ -144,14 +144,14 @@ function assertSchemaNode(rule, path) {
 	if (rule.required !== void 0 && (!Array.isArray(rule.required) || rule.required.some((name) => typeof name !== "string"))) throw new Error(`${path}.required must be an array of strings`);
 	if (rule.additionalProperties !== void 0 && typeof rule.additionalProperties !== "boolean") throw new Error(`${path}.additionalProperties must be a boolean`);
 	if (rule.items !== void 0) {
-		const items = asRecord$3(rule.items);
+		const items = asRecord$4(rule.items);
 		if (!items) throw new Error(`${path}.items must be a JSON Schema object`);
 		assertSchemaNode(items, `${path}.items`);
 	}
 	const functionType = rule[FUNCTION_TYPE_KEYWORD];
 	if (functionType !== void 0) {
 		const label = `${path}.${FUNCTION_TYPE_KEYWORD}`;
-		const signature = asRecord$3(functionType);
+		const signature = asRecord$4(functionType);
 		if (!signature) throw new Error(`${label} must be an object with args and returns`);
 		if (signature.args !== void 0 && !Array.isArray(signature.args)) throw new Error(`${label}.args must be an array of JSON Schema objects`);
 		const parts = [...(signature.args ?? []).map((part, index) => [`args[${index}]`, part]), ...signature.returns === void 0 ? [] : [["returns", signature.returns]]];
@@ -174,7 +174,7 @@ function assertSchemaNode(rule, path) {
 }
 function matchesType(value, type) {
 	switch (type) {
-		case "object": return asRecord$3(value) !== null;
+		case "object": return asRecord$4(value) !== null;
 		case "array": return Array.isArray(value);
 		case "string": return typeof value === "string";
 		case "number": return typeof value === "number" && Number.isFinite(value);
@@ -187,7 +187,7 @@ function matchesType(value, type) {
 function deepEqual$1(left, right) {
 	return JSON.stringify(left) === JSON.stringify(right);
 }
-function asRecord$3(value) {
+function asRecord$4(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 //#endregion
@@ -211,14 +211,14 @@ var PARAMETER_TYPES = [
 * be required and a function or of a single number, integer, string, or boolean type.
 */
 function callShapeOf(definition) {
-	const schema = asRecord$2(definition.parameters);
+	const schema = asRecord$3(definition.parameters);
 	if (!schema || schema.type !== "object") return null;
-	const properties = Object.entries(asRecord$2(schema.properties) ?? {});
+	const properties = Object.entries(asRecord$3(schema.properties) ?? {});
 	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
 	if (required.size !== properties.length) return null;
 	const parameters = [];
 	for (const [name, rule] of properties) {
-		const type = asRecord$2(rule)?.["x-function"] === void 0 ? asRecord$2(rule)?.type : "function";
+		const type = asRecord$3(rule)?.["x-function"] === void 0 ? asRecord$3(rule)?.type : "function";
 		if (!required.has(name) || !isParameterType(type)) return null;
 		parameters.push({
 			input: inputName(parameters.length),
@@ -243,15 +243,15 @@ function callBlockText(shape, before, after = "") {
 }
 /** The `mutation.blockInfo` of the running dynamic block. */
 function savedBlockInfo(args, util) {
-	return asRecord$2((asRecord$2(args.mutation) ?? mutationOnStack(util))?.blockInfo);
+	return asRecord$3((asRecord$3(args.mutation) ?? mutationOnStack(util))?.blockInfo);
 }
 /** Reads the shape of the running block, or null when the block carries none. */
 function readCallShape(args, util) {
-	const saved = asRecord$2(savedBlockInfo(args, util)?.namedFunction);
+	const saved = asRecord$3(savedBlockInfo(args, util)?.namedFunction);
 	if (!saved || typeof saved.name !== "string" || !Array.isArray(saved.parameters)) return null;
 	const parameters = [];
 	for (const entry of saved.parameters) {
-		const parameter = asRecord$2(entry);
+		const parameter = asRecord$3(entry);
 		if (typeof parameter?.input !== "string" || typeof parameter.name !== "string" || !isParameterType(parameter.type)) return null;
 		parameters.push({
 			input: parameter.input,
@@ -280,7 +280,7 @@ function mutationOnStack(util) {
 	const thread = util?.thread;
 	const blockId = thread?.peekStack?.();
 	const blocks = (thread?.blockContainer ?? thread?.target?.blocks)?._blocks;
-	return blockId ? asRecord$2(blocks?.[blockId]?.mutation) : null;
+	return blockId ? asRecord$3(blocks?.[blockId]?.mutation) : null;
 }
 /** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
 function label(text) {
@@ -289,7 +289,7 @@ function label(text) {
 function isParameterType(type) {
 	return PARAMETER_TYPES.includes(type);
 }
-function asRecord$2(value) {
+function asRecord$3(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 //#endregion
@@ -304,11 +304,11 @@ function asRecord$2(value) {
 */
 /** The arguments a hat shows: every property of the schema, whatever its type. */
 function definitionArguments(schema) {
-	const properties = asRecord$1(schema?.properties) ?? {};
+	const properties = asRecord$2(schema?.properties) ?? {};
 	return Object.entries(properties).map(([name, rule], index) => ({
 		input: inputName(index),
 		name,
-		boolean: asRecord$1(rule)?.type === "boolean"
+		boolean: asRecord$2(rule)?.type === "boolean"
 	}));
 }
 /**
@@ -352,7 +352,7 @@ function definitionBlockText(name, parameters, before, after = "") {
 }
 /** The definition values in a block's mutation, or null when it has none, such as a `define function` hat. */
 function readDefinitionValues(mutation) {
-	const saved = asRecord$1(asRecord$1(asRecord$1(mutation)?.blockInfo)?.namedDefinition);
+	const saved = asRecord$2(asRecord$2(asRecord$2(mutation)?.blockInfo)?.namedDefinition);
 	if (!saved) return null;
 	const text = (key) => typeof saved[key] === "string" ? saved[key] : "";
 	return {
@@ -367,7 +367,7 @@ function readDefinitionValues(mutation) {
 }
 /** The function the running hat defines. */
 function readRunningDefinition(args, util) {
-	const own = asRecord$1(savedBlockInfo(args, util)?.namedDefinition);
+	const own = asRecord$2(savedBlockInfo(args, util)?.namedDefinition);
 	if (typeof own?.name === "string") return own.name;
 	const thread = util?.thread;
 	return readDefinitionValues((thread?.topBlock ? thread.target?.blocks._blocks[thread.topBlock] : void 0)?.mutation)?.name ?? null;
@@ -386,7 +386,7 @@ function definitionBlockXml(hat, parameters) {
 function escapeXml(text) {
 	return text.replace(/[<>&'"]/gu, (character) => `&#${character.charCodeAt(0)};`);
 }
-function asRecord$1(value) {
+function asRecord$2(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 //#endregion
@@ -636,9 +636,11 @@ function resolveNamed(text, label, requireObjectType, resolveSchema) {
 * block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
 * so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
 * found again by its id on every call, and stops working when the block is deleted.
+* What the script reads from the functions around it is in the value too; see `closures.ts`.
 */
 var PREFIX$1 = "#";
-var BODY = "SUBSTACK";
+/** The input with the script of the function. */
+var ANONYMOUS_BODY = "SUBSTACK";
 /** Stands in messages where another function has its name. */
 var SHOWN_NAME = "anonymous function";
 var anonymousFunctionId = (name) => name.startsWith(PREFIX$1) ? name.slice(1) : null;
@@ -667,7 +669,7 @@ function readAnonymousFunction(target, block) {
 		targetName: target.getName?.() ?? (target.isStage ? "Stage" : "sprite"),
 		target,
 		blockId: block.id,
-		anonymous: { firstBlockId: block.inputs?.[BODY]?.block ?? null }
+		anonymous: { firstBlockId: block.inputs?.["SUBSTACK"]?.block ?? null }
 	};
 }
 /**
@@ -703,7 +705,7 @@ function runningAnonymousBlock(args, util, opcode) {
 		const block = id ? blocks[id] : void 0;
 		if (!block) return;
 		if (block.opcode === opcode) found.push(block);
-		for (const [name, input] of Object.entries(block.inputs ?? {})) if (!name.startsWith(BODY)) visit(input.block);
+		for (const [name, input] of Object.entries(block.inputs ?? {})) if (!name.startsWith("SUBSTACK")) visit(input.block);
 	};
 	visit(running);
 	if (found.length < 2 || blocks[running]?.opcode === opcode) return found[0];
@@ -749,12 +751,23 @@ function readFunctionRef(value) {
 			return null;
 		}
 	}
-	const { $function: name, sprite } = asRecord(candidate) ?? {};
+	const { $function: name, sprite, with: kept } = asRecord$1(candidate) ?? {};
 	if (typeof name !== "string" || sprite !== void 0 && typeof sprite !== "string") return null;
-	return sprite === void 0 ? { $function: name } : {
+	const captured = readCaptured(kept);
+	return {
 		$function: name,
-		sprite
+		...sprite === void 0 ? {} : { sprite },
+		...captured ? { with: captured } : {}
 	};
+}
+function readCaptured(value) {
+	const { args, item } = asRecord$1(value) ?? {};
+	const named = asRecord$1(args);
+	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
+	return named || loop ? {
+		...named ? { args: named } : {},
+		...loop ? { item: loop } : {}
+	} : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
 function resolveFunctionRef(functions, ref, caller) {
@@ -770,22 +783,22 @@ function resolveFunctionRef(functions, ref, caller) {
 }
 /** Turns arguments given as a list into named ones, in the order of the definition. Extra ones are dropped. */
 function namedArguments(args, { parameters }) {
-	const names = Object.keys(asRecord(parameters.properties) ?? {});
+	const names = Object.keys(asRecord$1(parameters.properties) ?? {});
 	if (!Array.isArray(args) || names.length === 0 && args.length > 0) return args;
 	return Object.fromEntries(names.slice(0, args.length).map((name, index) => [name, args[index]]));
 }
 /** Whether a schema asks for a function anywhere. */
 function hasFunctionType(schema) {
-	const rule = asRecord(schema);
+	const rule = asRecord$1(schema);
 	if (!rule) return false;
-	return rule["x-function"] !== void 0 || hasFunctionType(rule.items) || Object.values(asRecord(rule.properties) ?? {}).some(hasFunctionType);
+	return rule["x-function"] !== void 0 || hasFunctionType(rule.items) || Object.values(asRecord$1(rule.properties) ?? {}).some(hasFunctionType);
 }
 /**
 * Checks every function inside a value against the signature its schema asks for. `resolve` finds a
 * function as the script that receives the value would.
 */
 function checkFunctionValues(value, schema, resolve, path = "$") {
-	const expected = asRecord(schema[FUNCTION_TYPE_KEYWORD]);
+	const expected = asRecord$1(schema[FUNCTION_TYPE_KEYWORD]);
 	if (expected) {
 		const ref = readFunctionRef(typeof value === "string" ? null : value);
 		if (!ref) return [`${path} must be a function, such as {"$function":"add"}`];
@@ -795,18 +808,18 @@ function checkFunctionValues(value, schema, resolve, path = "$") {
 		return issue ? [`${path}: function ${definition.name} does not fit: ${issue}`] : [];
 	}
 	if (Array.isArray(value)) {
-		const items = asRecord(schema.items);
+		const items = asRecord$1(schema.items);
 		return items ? value.flatMap((item, index) => checkFunctionValues(item, items, resolve, `${path}[${index}]`)) : [];
 	}
-	const object = asRecord(value);
-	const properties = asRecord(schema.properties);
+	const object = asRecord$1(value);
+	const properties = asRecord$1(schema.properties);
 	if (!object || !properties) return [];
 	return Object.entries(properties).flatMap(([name, rule]) => Object.hasOwn(object, name) ? checkFunctionValues(object[name], rule, resolve, `${path}.${name}`) : []);
 }
 function signatureOf$1({ parameters, returns, anonymous }) {
 	const required = Array.isArray(parameters.required) ? parameters.required : [];
 	return {
-		parameters: Object.entries(asRecord(parameters.properties) ?? {}).map(([name, schema]) => ({
+		parameters: Object.entries(asRecord$1(parameters.properties) ?? {}).map(([name, schema]) => ({
 			name,
 			schema,
 			required: required.includes(name)
@@ -822,7 +835,7 @@ function signatureOfType(type) {
 			schema,
 			required: true
 		})),
-		returns: asRecord(type.returns) ?? void 0
+		returns: asRecord$1(type.returns) ?? void 0
 	};
 }
 /** Why a function cannot be used where `expected` is asked for, or null when nothing speaks against it. */
@@ -836,7 +849,7 @@ function signatureIssue(actual, expected) {
 			if (issue) return issue;
 		}
 	}
-	const returns = asRecord(expected.returns);
+	const returns = asRecord$1(expected.returns);
 	return returns && !actual.undeclared ? typeIssue(actual.returns ?? {}, returns, "its result", true) : null;
 }
 /**
@@ -844,8 +857,8 @@ function signatureIssue(actual, expected) {
 * With `strict`, a type that `from` leaves out is an issue too, because nothing checks it later.
 */
 function typeIssue(from, to, what, strict) {
-	const wanted = asRecord(to[FUNCTION_TYPE_KEYWORD]);
-	const offered = asRecord(from[FUNCTION_TYPE_KEYWORD]);
+	const wanted = asRecord$1(to[FUNCTION_TYPE_KEYWORD]);
+	const offered = asRecord$1(from[FUNCTION_TYPE_KEYWORD]);
 	if (wanted) {
 		if (offered) {
 			const issue = signatureIssue(signatureOfType(offered), wanted);
@@ -859,16 +872,16 @@ function typeIssue(from, to, what, strict) {
 	const accepted = typesOf(to);
 	const refused = fromTypes.filter((type) => !accepted.includes(type) && !(type === "integer" && accepted.includes("number")));
 	if (refused.length > 0) return `${what} is ${refused.join(" or ")}, but must be ${accepted.join(" or ")}`;
-	const items = asRecord(to.items);
+	const items = asRecord$1(to.items);
 	if (items && fromTypes.includes("array")) {
-		const issue = typeIssue(asRecord(from.items) ?? {}, items, `an item of ${what}`, strict);
+		const issue = typeIssue(asRecord$1(from.items) ?? {}, items, `an item of ${what}`, strict);
 		if (issue) return issue;
 	}
 	if (!fromTypes.includes("object") || offered) return null;
-	const properties = asRecord(from.properties) ?? {};
+	const properties = asRecord$1(from.properties) ?? {};
 	const always = Array.isArray(from.required) ? from.required : [];
 	for (const name of strict && Array.isArray(to.required) ? to.required : []) if (!always.includes(name)) return `${what} may lack ${name}`;
-	for (const [name, rule] of Object.entries(asRecord(to.properties) ?? {})) {
+	for (const [name, rule] of Object.entries(asRecord$1(to.properties) ?? {})) {
 		if (!Object.hasOwn(properties, name)) continue;
 		const issue = typeIssue(properties[name], rule, `${name} of ${what}`, strict);
 		if (issue) return issue;
@@ -878,7 +891,7 @@ function typeIssue(from, to, what, strict) {
 function typesOf({ type }) {
 	return type === void 0 ? [] : Array.isArray(type) ? type : [type];
 }
-function asRecord(value) {
+function asRecord$1(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
@@ -1179,6 +1192,10 @@ var FunctionDispatcher = class {
 		if (!invocation) throw new Error("This block can only be used inside a running function.");
 		return invocation.args;
 	}
+	/** What the running function kept from the script that made it, if anything. */
+	capturedFor(thread) {
+		return thread && this.byThread.get(thread)?.captured;
+	}
 	returnFrom(thread, value) {
 		const invocation = thread ? this.byThread.get(thread) : void 0;
 		if (!invocation) throw new Error("return can only be used inside a running function.");
@@ -1265,6 +1282,7 @@ var FunctionDispatcher = class {
 		return {
 			name: request.name,
 			args: request.args,
+			captured: request.captured,
 			...request.returnSchema === void 0 ? {} : { returnSchema: request.returnSchema },
 			...request.checkReturn ? { checkReturn: request.checkReturn } : {},
 			waitingCaller: void 0,
@@ -3255,8 +3273,8 @@ var block_definitions_default = {
 			"branchCount": 1,
 			"shape": "square",
 			"text": "anonymous function [PARAMETERS]",
-			"description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It cannot read the arguments of a function around it. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
-			"descriptionJa": "名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数は読めません。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。",
+			"description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, and `current item`, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
+			"descriptionJa": "名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数と`current item`も、このブロックを実行した時点の値で読めます。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。",
 			"arguments": { "PARAMETERS": {
 				"type": "STRING",
 				"defaultValue": "x"
@@ -4496,10 +4514,13 @@ var NamedFunctionsImpl = class {
 		if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
 		return toFunctionRef(resolved.definition);
 	}
-	anonymousReference(blockId, target) {
+	anonymousReference(blockId, target, captured) {
 		const block = target.blocks._blocks[blockId];
 		if (!block || block.opcode !== this.options.anonymousFunctionOpcode) throw new Error("This block is not an anonymous function.");
-		return toFunctionRef(readAnonymousFunction(target, block));
+		return {
+			...toFunctionRef(readAnonymousFunction(target, block)),
+			...captured ? { with: captured } : {}
+		};
 	}
 	visible(caller) {
 		const functions = visibleFunctions(this.catalog.current().functions.functions, caller).map(copyDefinition);
@@ -4511,7 +4532,9 @@ var NamedFunctionsImpl = class {
 	call(callee, args, options = {}) {
 		return outcomeToPromise(this.callNow(callee, args, options));
 	}
-	callNow(callee, given, options = {}) {
+	callNow(given, givenArgs, options = {}) {
+		const ref = readFunctionRef(given);
+		const callee = ref ?? given;
 		const caller = options.caller ? options.caller.target : options.target;
 		let resolved;
 		try {
@@ -4523,7 +4546,7 @@ var NamedFunctionsImpl = class {
 		const { definition, runAs } = resolved;
 		const { name } = definition;
 		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${name} is not exported as a tool.`);
-		const args = namedArguments(given, definition);
+		const args = namedArguments(givenArgs, definition);
 		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => this.find(ref, runAs)?.definition ?? unknownFunctionMessage(this.named(ref), ref, runAs)) : [];
 		const errors = validateAgainstSchema(args, definition.parameters);
 		if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
@@ -4537,6 +4560,7 @@ var NamedFunctionsImpl = class {
 			name,
 			anonymous: anonymous !== void 0,
 			args,
+			captured: ref?.with,
 			caller: options.caller,
 			returnSchema: definition.returns,
 			checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
@@ -4578,6 +4602,9 @@ var NamedFunctionsImpl = class {
 	}
 	argumentsFor(thread) {
 		return this.dispatcher.argumentsFor(thread);
+	}
+	capturedFor(thread) {
+		return this.dispatcher.capturedFor(thread);
 	}
 	returnFrom(thread, value) {
 		this.dispatcher.returnFrom(thread, value);
@@ -4663,6 +4690,221 @@ function rejected(message) {
 }
 function messageOf$1(error) {
 	return error instanceof Error ? error.message : String(error);
+}
+//#endregion
+//#region src/block-warnings.ts
+/** Keeps the warnings of this extension apart from those of others on the same block. */
+var WARNING_ID = "kubohiroyanamedfunctions";
+var DELAY_MS = 100;
+/** `read` gives the texts for the sprite that is edited, by block id. */
+function showBlockWarnings(blockly, read) {
+	const workspace = () => blockly?.getMainWorkspace?.();
+	/** The blocks themselves: the editor makes new ones when it shows another sprite. */
+	let shown = /* @__PURE__ */ new Map();
+	let listening = null;
+	let timer = null;
+	const schedule = () => {
+		if (timer !== null) clearTimeout(timer);
+		timer = setTimeout(() => {
+			timer = null;
+			refresh();
+		}, DELAY_MS);
+	};
+	const refresh = () => {
+		const main = workspace();
+		if (!main) return;
+		if (main !== listening) {
+			listening?.removeChangeListener?.(schedule);
+			main.addChangeListener?.(schedule);
+			listening = main;
+		}
+		if (main.isDragging?.()) return schedule();
+		const next = /* @__PURE__ */ new Map();
+		for (const [id, text] of read()) {
+			const block = main.getBlockById(id);
+			if (block?.setWarningText) next.set(block, text);
+		}
+		for (const block of shown.keys()) if (!next.has(block)) setText(block, null);
+		for (const [block, text] of next) if (shown.get(block) !== text) setText(block, text);
+		shown = next;
+	};
+	schedule();
+	return {
+		schedule,
+		dispose() {
+			if (timer !== null) clearTimeout(timer);
+			listening?.removeChangeListener?.(schedule);
+			for (const block of shown.keys()) setText(block, null);
+			shown.clear();
+		}
+	};
+}
+function setText(block, text) {
+	block.bumpNeighbours_ = () => void 0;
+	try {
+		const before = block.warning;
+		block.setWarningText(text, WARNING_ID);
+		if (block.warning && block.warning !== before) openWithoutRunning(block.warning);
+	} catch {} finally {
+		delete block.bumpNeighbours_;
+	}
+}
+/** A click on the icon is also a click on the block, which would run the script. */
+function openWithoutRunning(icon) {
+	const group = icon.iconGroup_;
+	if (!group) return;
+	for (const event of [
+		"mousedown",
+		"pointerdown",
+		"touchstart"
+	]) group.addEventListener(event, (given) => given.stopPropagation());
+	group.addEventListener("click", () => icon.setVisible(!icon.isVisible()));
+}
+//#endregion
+//#region src/closures.ts
+/**
+* What a function without a name keeps from the script around it.
+*
+* An anonymous function runs as a script of its own, later and maybe in another sprite. So its value
+* carries a copy of what its blocks read from outside: the arguments of the functions around it, and
+* `current item`. No block can change those, so a copy cannot be told from the original. The value is still
+* JSON text, and nothing has to be freed.
+*
+* The script that runs the block is the one written around it, so its arguments, and what it captured
+* itself, are what the blocks inside mean by those names.
+*/
+/** What the blocks inside an anonymous function read from outside it, at any depth. */
+function freeReads(block, blocks, opcodes) {
+	const names = /* @__PURE__ */ new Set();
+	let any = false;
+	let item = false;
+	const visit = (id, bound, inLoop) => {
+		for (let at = id ? blocks[id] : void 0; at; at = at.next ? blocks[at.next] : void 0) {
+			const { opcode } = at;
+			if (opcode === opcodes.argumentPath || opcode === opcodes.argumentNamed) {
+				const name = opcode === opcodes.argumentNamed ? shownName(at) : literalName(at, blocks);
+				if (name === void 0) any = true;
+				else if (name !== "" && !bound.has(name)) names.add(name);
+			} else if (!inLoop && (opcode === opcodes.currentItem || opcode === opcodes.currentItemNumber)) item = true;
+			const inner = opcode === opcodes.anonymousFunction ? /* @__PURE__ */ new Set([...bound, ...parametersOf(at, blocks)]) : bound;
+			for (const [name, input] of Object.entries(at.inputs ?? {})) {
+				const body = name === ANONYMOUS_BODY;
+				visit(input.block, body ? inner : bound, inLoop || body && opcode === opcodes.forEachItem);
+			}
+		}
+	};
+	visit(block.inputs?.[ANONYMOUS_BODY]?.block, new Set(parametersOf(block, blocks)), false);
+	return {
+		names,
+		any,
+		item
+	};
+}
+/** Picks what is read out of what is there. Undefined when that is nothing. */
+function capture({ names, any, item }, around) {
+	const outer = asRecord(around.captured?.args);
+	const own = asRecord(around.args);
+	const args = [...any ? /* @__PURE__ */ new Set([
+		...names,
+		...Object.keys(outer),
+		...Object.keys(own)
+	]) : names].flatMap((name) => {
+		const holder = Object.hasOwn(own, name) ? own : outer;
+		const value = Object.hasOwn(holder, name) ? holder[name] : void 0;
+		return value === void 0 ? [] : [[name, readFunctionRef(value) ?? value]];
+	});
+	const loop = item ? around.item ?? around.captured?.item : void 0;
+	if (args.length === 0 && !loop) return void 0;
+	return {
+		...args.length > 0 ? { args: Object.fromEntries(args) } : {},
+		...loop ? { item: [loop[0] ?? null, loop[1]] } : {}
+	};
+}
+/** Reads an argument of the function, or one it captured. Its own ones hide the others. */
+function readVisibleArgument(args, captured, path) {
+	const name = path.trim().split(".")[0];
+	const outer = asRecord(captured?.args);
+	return readArgumentPath(Object.hasOwn(outer, name) && !Object.hasOwn(asRecord(args), name) ? outer : args, path);
+}
+/** The argument that a `function argument` block names; undefined when another block chooses it. */
+function literalName(block, blocks) {
+	try {
+		return readLiteralInput(block, blocks, "PATH").trim().split(".")[0];
+	} catch {
+		return;
+	}
+}
+/** The argument that a block of its own stands for. */
+function shownName(block) {
+	const name = block.mutation?.blockInfo?.argumentName;
+	return typeof name === "string" ? name : "";
+}
+/** No arguments while they cannot be read, such as during an edit. */
+function parametersOf(block, blocks) {
+	try {
+		return anonymousParameters(block, blocks);
+	} catch {
+		return [];
+	}
+}
+function asRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+//#endregion
+//#region src/closure-issues.ts
+/**
+* Two things that look as if an anonymous function could do them, found by reading its blocks.
+*
+* - It cannot read the arguments of a custom block around it: it runs as a script of its own, where Scratch
+*   reports 0 for them. This is always a mistake.
+* - It cannot keep a value of its own that it changes, such as a counter. No block changes an argument, so
+*   what is written instead is a variable named like one. That changes the variable, which every call
+*   shares, and may be meant. A variable with any other name cannot be told from ordinary use.
+*/
+/** Names that report something else outside a custom block, by the VM, in lower case. */
+var OTHER_REPORTS = /* @__PURE__ */ new Set([
+	"last key pressed",
+	"is compiled?",
+	"is turbowarp?"
+]);
+/** `argumentsOf` gives the arguments that a hat defines. */
+function closureIssues(blocks, anonymousFunctionOpcode, argumentsOf) {
+	const issues = [];
+	/** `names` are the arguments of the functions around these blocks; `inside` is whether one has no name. */
+	const visit = (id, names, inside) => {
+		for (let block = id ? blocks[id] : void 0; block; block = block.next ? blocks[block.next] : void 0) {
+			const { opcode } = block;
+			if (inside && (opcode === "argument_reporter_string_number" || opcode === "argument_reporter_boolean")) {
+				const name = fieldOf(block, "VALUE");
+				if (!OTHER_REPORTS.has(name.toLowerCase())) issues.push({
+					kind: "custom-block-argument",
+					blockId: block.id,
+					name
+				});
+			} else if (inside && (opcode === "data_setvariableto" || opcode === "data_changevariableby")) {
+				const name = fieldOf(block, "VARIABLE");
+				if (names.has(name)) issues.push({
+					kind: "assigned-argument",
+					blockId: block.id,
+					name
+				});
+			}
+			const anonymous = opcode === anonymousFunctionOpcode;
+			const inner = anonymous ? /* @__PURE__ */ new Set([...names, ...parametersOf(block, blocks)]) : names;
+			for (const [name, input] of Object.entries(block.inputs ?? {})) {
+				const body = anonymous && name === "SUBSTACK";
+				visit(input.block, body ? inner : names, inside || body);
+			}
+		}
+	};
+	for (const block of Object.values(blocks)) if (block.topLevel) visit(block.id, new Set(argumentsOf(block)), false);
+	return issues;
+}
+var fieldOf = (block, name) => String(block.fields?.[name]?.value ?? "");
+/** Lines, as the bubble of a block does not wrap its text. */
+function closureIssueText({ kind, name }, japanese) {
+	if (kind === "custom-block-argument") return japanese ? `エラー: 無名関数の中では、ブロック定義の引数「${name}」を読めません。\n値は0になります。先に変数へ入れるか、「関数を定義する」の引数を使ってください。` : `Error: an anonymous function cannot read "${name}", an argument of a custom block.\nIt is 0 here. Keep it in a variable first, or use an argument of "define function".`;
+	return japanese ? `警告: 変数「${name}」を変えても、引数「${name}」は変わりません。\n変数はすべての呼び出しで共有され、関数ごとの状態にはなりません。` : `Warning: this changes the variable "${name}", not the argument "${name}".\nEvery call shares the variable; a function has no state of its own.`;
 }
 //#endregion
 //#region src/extension.ts
@@ -4756,6 +4998,7 @@ var NamedFunctionsExtension = class {
 		this.fixedInputEditorsReleased = false;
 		this.argumentRenames = new ArgumentRenames();
 		this.formsInJapanese = false;
+		this.refreshWarnings = () => this.warnings?.schedule();
 		this.releaseFixedInputEditors = () => {
 			this.fixedInputEditorsReleased = true;
 		};
@@ -4832,6 +5075,7 @@ var NamedFunctionsExtension = class {
 		this.runtime.on("PROJECT_CHANGED", this.schedulePaletteRefresh);
 		this.runtime.on("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
 		this.runtime.on("PROJECT_LOADED", this.restoreFixedInputEditors);
+		this.showWarnings();
 	}
 	dispose() {
 		this.disposed = true;
@@ -4848,12 +5092,17 @@ var NamedFunctionsExtension = class {
 		if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
 		this.runtime.off?.("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
 		this.runtime.off?.("PROJECT_LOADED", this.restoreFixedInputEditors);
+		this.runtime.off?.("PROJECT_LOADED", this.refreshWarnings);
+		this.runtime.off?.("PROJECT_CHANGED", this.refreshWarnings);
+		this.givenVm?.off?.("workspaceUpdate", this.refreshWarnings);
+		this.warnings?.dispose();
 		this.fixedInputEditorsReleased = false;
 		this.unregisterFixedInputEditors();
 		this.functions.release();
 	}
 	getInfo() {
 		this.followLanguage();
+		this.refreshWarnings();
 		const shapes = this.callShapes();
 		const editedArguments = this.editedArguments();
 		this.paletteShapes = this.paletteKey(shapes, editedArguments);
@@ -4889,7 +5138,9 @@ var NamedFunctionsExtension = class {
 		} catch {
 			return "";
 		}
-		return name !== null && typeof values === "object" && values !== null && Object.hasOwn(values, name) ? toScratchValue(values[name]) : "";
+		const has = (holder) => name !== null && typeof holder === "object" && holder !== null && Object.hasOwn(holder, name);
+		const holder = [values, this.functions.capturedFor(util?.thread)?.args].find(has);
+		return holder ? toScratchValue(holder[name]) : "";
 	}
 	/**
 	* A `define schema` stack is a declaration, not a script: the hat never activates, and the blocks
@@ -4927,7 +5178,7 @@ var NamedFunctionsExtension = class {
 		}
 	}
 	functionArgument(args, util) {
-		return this.guard("", () => toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), this.scratch.Cast.toString(args.PATH))));
+		return this.guard("", () => toScratchValue(readVisibleArgument(this.functions.argumentsFor(util?.thread), this.functions.capturedFor(util?.thread), this.scratch.Cast.toString(args.PATH))));
 	}
 	functionArgumentsJson(_args, util) {
 		return this.guard("", () => JSON.stringify(this.functions.argumentsFor(util?.thread) ?? null));
@@ -4991,14 +5242,15 @@ var NamedFunctionsExtension = class {
 		} else delete stackFrame[ITEM_LOOP];
 	}
 	currentItem(_args, util) {
-		const loop = this.innermostLoop(util);
-		return loop ? toScratchValue(loop.items[loop.index]) : "";
+		return toScratchValue(this.itemAround(util?.thread)?.[0]);
 	}
 	currentItemNumber(_args, util) {
-		return this.innermostLoop(util)?.index ?? "";
+		return this.itemAround(util?.thread)?.[1] ?? "";
 	}
-	innermostLoop(util) {
-		return util?.thread && this.itemLoops.get(util.thread)?.at(-1);
+	/** The item of the innermost loop of the script, or the one its function captured, and its number. */
+	itemAround(thread) {
+		const loop = thread && this.itemLoops.get(thread)?.at(-1);
+		return loop ? [loop.items[loop.index], loop.index] : this.functions.capturedFor(thread)?.item;
 	}
 	arrayWithFunction(args, util) {
 		return this.applyFunction(this.scratch.Cast.toString(args.METHOD), args, util);
@@ -5095,8 +5347,34 @@ var NamedFunctionsExtension = class {
 			const target = util?.thread?.target;
 			const block = runningAnonymousBlock(args, util, this.inProject(ANONYMOUS_FUNCTION_OPCODE));
 			if (!target || !block) throw new Error("Drag the anonymous function out of the palette to use it.");
-			return JSON.stringify(this.functions.anonymousReference(block.id, target));
+			const { thread } = util;
+			const around = {
+				args: this.argumentsAround(thread),
+				captured: this.functions.capturedFor(thread),
+				item: this.itemAround(thread)
+			};
+			const captured = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+			return JSON.stringify(this.functions.anonymousReference(block.id, target, captured));
 		});
+	}
+	/** Undefined for a script that is not a function. */
+	argumentsAround(thread) {
+		try {
+			return this.functions.argumentsFor(thread);
+		} catch {
+			return;
+		}
+	}
+	closureOpcodes() {
+		const own = (name) => this.inProject(`${extensionConfig.id}_${name}`);
+		return {
+			anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
+			argumentPath: own("functionArgument"),
+			argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
+			forEachItem: own("forEachItem"),
+			currentItem: own("currentItem"),
+			currentItemNumber: own("currentItemNumber")
+		};
 	}
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
 	functionMenu(targetId) {
@@ -5178,6 +5456,26 @@ var NamedFunctionsExtension = class {
 			adopt: (promise) => this.functions.adopt(promise)
 		});
 	}
+	/** In an editor, marks the blocks that ask an anonymous function for what it cannot do. */
+	showWarnings() {
+		const { gui, vm } = this.scratch;
+		this.givenVm = vm;
+		gui?.getBlockly?.().then((blockly) => {
+			if (this.disposed) return;
+			this.warnings = showBlockWarnings(blockly, () => this.warningTexts());
+			this.runtime.on("PROJECT_LOADED", this.refreshWarnings);
+			this.runtime.on("PROJECT_CHANGED", this.refreshWarnings);
+			vm?.on?.("workspaceUpdate", this.refreshWarnings);
+		}).catch(() => void 0);
+	}
+	/** By the block, for the sprite that is edited. */
+	warningTexts() {
+		const target = this.runtime.getEditingTarget?.();
+		if (!target) return /* @__PURE__ */ new Map();
+		const japanese = isJapanese(this.scratch.translate);
+		const named = new Map(this.functions.scan().functions.filter((definition) => sameSprite(definition.target, target)).map(({ blockId, parameters }) => [blockId, Object.keys(parameters.properties ?? {})]));
+		return new Map(closureIssues(target.blocks._blocks, this.inProject(ANONYMOUS_FUNCTION_OPCODE), ({ id }) => named.get(id) ?? []).map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
+	}
 	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
 	followLanguage() {
 		if (this.disposed || this.fixedInputEditorsReleased || isJapanese(this.scratch.translate) === this.formsInJapanese) return;
@@ -5226,7 +5524,8 @@ var NamedFunctionsExtension = class {
 	/** Runs a block that calls the function in its input FUNCTION once or more. */
 	withFunction(args, util, start) {
 		return this.settleCall(() => {
-			const name = this.scratch.Cast.toString(args.FUNCTION).trim();
+			const text = this.scratch.Cast.toString(args.FUNCTION).trim();
+			const name = readFunctionRef(text) ?? text;
 			const caller = util?.thread;
 			const options = caller ? { caller } : {};
 			const definition = this.functions.resolve(name, caller?.target)?.definition;
@@ -5380,7 +5679,7 @@ var NamedFunctionsExtension = class {
 			const opcode = this.inProject(ANONYMOUS_FUNCTION_OPCODE);
 			for (const block of Object.values(blocks)) {
 				if (block.opcode !== opcode) continue;
-				for (const name of readParameters(block, blocks)) shown.set(JSON.stringify([name, false]), {
+				for (const name of parametersOf(block, blocks)) shown.set(JSON.stringify([name, false]), {
 					name,
 					boolean: false
 				});
@@ -5453,14 +5752,6 @@ function parseArguments(text) {
 		return JSON.parse(text);
 	} catch {
 		throw new Error("ARGS must be JSON text, for example {\"a\":1}.");
-	}
-}
-/** No arguments while they cannot be read, such as during an edit. */
-function readParameters(block, blocks) {
-	try {
-		return anonymousParameters(block, blocks);
-	} catch {
-		return [];
 	}
 }
 function messageOf(error) {

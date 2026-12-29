@@ -207,12 +207,23 @@ function readFunctionRef(value) {
 			return null;
 		}
 	}
-	const { $function: name, sprite } = asRecord$1(candidate) ?? {};
+	const { $function: name, sprite, with: kept } = asRecord$1(candidate) ?? {};
 	if (typeof name !== "string" || sprite !== void 0 && typeof sprite !== "string") return null;
-	return sprite === void 0 ? { $function: name } : {
+	const captured = readCaptured(kept);
+	return {
 		$function: name,
-		sprite
+		...sprite === void 0 ? {} : { sprite },
+		...captured ? { with: captured } : {}
 	};
+}
+function readCaptured(value) {
+	const { args, item } = asRecord$1(value) ?? {};
+	const named = asRecord$1(args);
+	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
+	return named || loop ? {
+		...named ? { args: named } : {},
+		...loop ? { item: loop } : {}
+	} : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
 function resolveFunctionRef(functions, ref, caller) {
@@ -579,9 +590,9 @@ function resolveNamed(text, label, requireObjectType, resolveSchema) {
 * block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
 * so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
 * found again by its id on every call, and stops working when the block is deleted.
+* What the script reads from the functions around it is in the value too; see `closures.ts`.
 */
 var PREFIX = "#";
-var BODY = "SUBSTACK";
 /** Stands in messages where another function has its name. */
 var SHOWN_NAME = "anonymous function";
 var anonymousFunctionId = (name) => name.startsWith(PREFIX) ? name.slice(1) : null;
@@ -610,7 +621,7 @@ function readAnonymousFunction(target, block) {
 		targetName: target.getName?.() ?? (target.isStage ? "Stage" : "sprite"),
 		target,
 		blockId: block.id,
-		anonymous: { firstBlockId: block.inputs?.[BODY]?.block ?? null }
+		anonymous: { firstBlockId: block.inputs?.["SUBSTACK"]?.block ?? null }
 	};
 }
 /**
@@ -1143,6 +1154,10 @@ var FunctionDispatcher = class {
 		if (!invocation) throw new Error("This block can only be used inside a running function.");
 		return invocation.args;
 	}
+	/** What the running function kept from the script that made it, if anything. */
+	capturedFor(thread) {
+		return thread && this.byThread.get(thread)?.captured;
+	}
 	returnFrom(thread, value) {
 		const invocation = thread ? this.byThread.get(thread) : void 0;
 		if (!invocation) throw new Error("return can only be used inside a running function.");
@@ -1229,6 +1244,7 @@ var FunctionDispatcher = class {
 		return {
 			name: request.name,
 			args: request.args,
+			captured: request.captured,
 			...request.returnSchema === void 0 ? {} : { returnSchema: request.returnSchema },
 			...request.checkReturn ? { checkReturn: request.checkReturn } : {},
 			waitingCaller: void 0,
@@ -1398,10 +1414,13 @@ var NamedFunctionsImpl = class {
 		if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
 		return toFunctionRef(resolved.definition);
 	}
-	anonymousReference(blockId, target) {
+	anonymousReference(blockId, target, captured) {
 		const block = target.blocks._blocks[blockId];
 		if (!block || block.opcode !== this.options.anonymousFunctionOpcode) throw new Error("This block is not an anonymous function.");
-		return toFunctionRef(readAnonymousFunction(target, block));
+		return {
+			...toFunctionRef(readAnonymousFunction(target, block)),
+			...captured ? { with: captured } : {}
+		};
 	}
 	visible(caller) {
 		const functions = visibleFunctions(this.catalog.current().functions.functions, caller).map(copyDefinition);
@@ -1413,7 +1432,9 @@ var NamedFunctionsImpl = class {
 	call(callee, args, options = {}) {
 		return outcomeToPromise(this.callNow(callee, args, options));
 	}
-	callNow(callee, given, options = {}) {
+	callNow(given, givenArgs, options = {}) {
+		const ref = readFunctionRef(given);
+		const callee = ref ?? given;
 		const caller = options.caller ? options.caller.target : options.target;
 		let resolved;
 		try {
@@ -1425,7 +1446,7 @@ var NamedFunctionsImpl = class {
 		const { definition, runAs } = resolved;
 		const { name } = definition;
 		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${name} is not exported as a tool.`);
-		const args = namedArguments(given, definition);
+		const args = namedArguments(givenArgs, definition);
 		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => this.find(ref, runAs)?.definition ?? unknownFunctionMessage(this.named(ref), ref, runAs)) : [];
 		const errors = validateAgainstSchema(args, definition.parameters);
 		if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
@@ -1439,6 +1460,7 @@ var NamedFunctionsImpl = class {
 			name,
 			anonymous: anonymous !== void 0,
 			args,
+			captured: ref?.with,
 			caller: options.caller,
 			returnSchema: definition.returns,
 			checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
@@ -1480,6 +1502,9 @@ var NamedFunctionsImpl = class {
 	}
 	argumentsFor(thread) {
 		return this.dispatcher.argumentsFor(thread);
+	}
+	capturedFor(thread) {
+		return this.dispatcher.capturedFor(thread);
 	}
 	returnFrom(thread, value) {
 		this.dispatcher.returnFrom(thread, value);

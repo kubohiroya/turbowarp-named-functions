@@ -25,6 +25,7 @@ import {
   readFunctionRef,
   resolveFunctionRef,
   toFunctionRef,
+  type Captured,
   type FunctionRef
 } from './function-reference.js';
 import type {SchemaBlockOpcodes, SchemaScan} from './schema-builder.js';
@@ -50,7 +51,7 @@ export {
   upgradeLegacyScopes,
   visibleFunctions
 } from './function-registry.js';
-export type {FunctionRef} from './function-reference.js';
+export type {Captured, FunctionRef} from './function-reference.js';
 export {readFunctionRef, toFunctionRef} from './function-reference.js';
 export type {SchemaBlockOpcodes, SchemaDefinition, SchemaReference, SchemaScan} from './schema-builder.js';
 export {
@@ -137,8 +138,11 @@ export interface NamedFunctions {
   resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined;
   /** The value of a function that `caller` can call, to keep and call later. Throws for an unknown one. */
   reference(name: string, caller?: RuntimeTarget): FunctionRef;
-  /** The value of the function in an `anonymousFunctionOpcode` block of this sprite. Throws for a broken one. */
-  anonymousReference(blockId: string, target: RuntimeTarget): FunctionRef;
+  /**
+   * The value of the function in an `anonymousFunctionOpcode` block of this sprite. Throws for a broken one.
+   * `captured` is kept in the value, and `capturedFor` gives it back while the function runs.
+   */
+  anonymousReference(blockId: string, target: RuntimeTarget, captured?: Captured): FunctionRef;
 
   /**
    * Calls a function and waits for its result. The function is given by its name, or as a function value
@@ -167,6 +171,8 @@ export interface NamedFunctions {
   /** Call from the `define function` hat predicate. */
   matchHat(name: string, thread: RuntimeThread | undefined): boolean;
   argumentsFor(thread: RuntimeThread | undefined): unknown;
+  /** What the running function kept from the script that made it. */
+  capturedFor(thread: RuntimeThread | undefined): Captured | undefined;
   returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
 
   cancelAll(reason: string): void;
@@ -248,10 +254,10 @@ class NamedFunctionsImpl implements NamedFunctions {
     return toFunctionRef(resolved.definition);
   }
 
-  public anonymousReference(blockId: string, target: RuntimeTarget): FunctionRef {
+  public anonymousReference(blockId: string, target: RuntimeTarget, captured?: Captured): FunctionRef {
     const block = target.blocks._blocks[blockId];
     if (!block || block.opcode !== this.options.anonymousFunctionOpcode) throw new Error('This block is not an anonymous function.');
-    return toFunctionRef(readAnonymousFunction(target, block));
+    return {...toFunctionRef(readAnonymousFunction(target, block)), ...(captured ? {with: captured} : {})};
   }
 
   public visible(caller?: RuntimeTarget): FunctionDefinition[] {
@@ -270,7 +276,10 @@ class NamedFunctionsImpl implements NamedFunctions {
     return outcomeToPromise(this.callNow(callee, args, options));
   }
 
-  public callNow(callee: string | FunctionRef, given: unknown, options: CallOptions = {}): CallOutcome {
+  public callNow(given: string | FunctionRef, givenArgs: unknown, options: CallOptions = {}): CallOutcome {
+    // Its text can be long, and is read only once.
+    const ref = readFunctionRef(given);
+    const callee = ref ?? given;
     const caller = options.caller ? options.caller.target : options.target;
     let resolved: ResolvedFunction | undefined;
     try {
@@ -284,7 +293,7 @@ class NamedFunctionsImpl implements NamedFunctions {
     if (options.exportedOnly && definition.exportAs !== 'tool') {
       return rejected(`Function ${name} is not exported as a tool.`);
     }
-    const args = namedArguments(given, definition);
+    const args = namedArguments(givenArgs, definition);
     // The function receives the values, so it is the one that has to be able to call them.
     const checkFunctions = (value: unknown, schema: Record<string, unknown>) =>
       hasFunctionType(schema)
@@ -302,6 +311,7 @@ class NamedFunctionsImpl implements NamedFunctions {
       name,
       anonymous: anonymous !== undefined,
       args,
+      captured: ref?.with,
       caller: options.caller,
       returnSchema: definition.returns,
       checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
@@ -354,6 +364,10 @@ class NamedFunctionsImpl implements NamedFunctions {
 
   public argumentsFor(thread: RuntimeThread | undefined): unknown {
     return this.dispatcher.argumentsFor(thread);
+  }
+
+  public capturedFor(thread: RuntimeThread | undefined): Captured | undefined {
+    return this.dispatcher.capturedFor(thread);
   }
 
   public returnFrom(thread: RuntimeThread | undefined, value: unknown): void {

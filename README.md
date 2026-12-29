@@ -278,7 +278,7 @@ Reports a function as a value, such as {"$function":"add"}, without calling it. 
 
 ### `anonymous function [PARAMETERS]`
 
-A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It cannot read the arguments of a function around it. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.
+A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, and `current item`, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.
 
 | Property | Value |
 |---|---|
@@ -751,7 +751,7 @@ call function (compare) with [[1,2]]
 - Because the value names the sprite, passing it to another sprite never calls a different function of the same name. The call fails instead, and the error says to change the scope. Make the value again after renaming the sprite or the function.
 - Arguments can be `{"a":1,"b":2}` or a list in the order of the definition, `[1,2]`. A script can therefore call a function it was given without knowing its argument names. Extra arguments are dropped, as in JavaScript.
 - A constant can hold one too: plug this block into `define constant [NAME] as [VALUE]` of [Named Values](https://github.com/kubohiroya/turbowarp-named-values).
-- Only named functions are values. There are no closures that capture variables.
+- A named function keeps nothing from the script that uses it. An [anonymous function](#functions-without-a-name) keeps the arguments around it.
 
 ### Functions without a name
 
@@ -766,9 +766,37 @@ call function (compare) with [[1,2]]
 - It fits wherever a function value does: the array blocks, `call function`, a variable, or an argument declared as a function.
 - The value is `{"$function":"#<block id>","sprite":"Cat"}`. It stands for the block, so editing the blocks inside changes what the value does, and deleting the block or renaming the sprite makes it unusable. Saving gives blocks new ids, so a value left in a variable stops working when the project is reopened; run the block again to make a new one.
 - Arguments have no declared types, and a call may leave some out. Where a function type asks for a result type, an anonymous function is accepted without a check of its result.
-- The blocks inside run as their own script. They cannot read the arguments of a function around them, or `current item`; keep such a value in a variable first.
+- The blocks inside run as their own script. What they can read from around them is described under [closures](#closures).
 - Except in a [compiled call](#compiled-calls), the VM cannot compile a script that holds this block, so that script runs in the interpreter, which is slower, and the editor shows a script error (`IR: Unknown input`) although the result is right. The blocks inside are compiled. For heavy loops around the block, make the function value once, keep it in a variable, and loop in another script.
 - It also runs on stock TurboWarp, where every call takes at least one frame.
+
+### Closures
+
+An anonymous function can read the arguments of the functions around it, also after those have ended:
+
+```text
+define function adder with n
+  return (anonymous function [x]
+    return ((function argument [x]) + (function argument [n]))
+  )
+
+set [add ten] to (call adder with [[10]])
+call function (add ten) with [[5]]   → 15
+```
+
+- The value keeps a copy of what the blocks inside read, from the moment the block runs: `{"$function":"#<block id>","sprite":"Cat","with":{"args":{"n":10}}}`. No block changes an argument, so the copy is never out of date. A long list or text makes the value as long.
+- `current item` and `current item number` are kept in the same way, as `with.item`.
+- An argument of the function itself hides one of the same name around it, also when the call leaves it out. `function arguments` and `function argument` without a name give only its own.
+- Variables and lists are not kept. The function reads them as they are when it runs.
+- Such a call is not [compiled together](#compiled-calls) with its script. It runs as before, with the same result.
+- [TurboWarp-Compute](https://github.com/kubohiroya/turbowarp-compute) cannot run a function that reads an argument from around it.
+
+In the editor, a warning icon marks blocks inside an anonymous function that ask for what it cannot do. Click the icon to read why. The project still runs.
+
+| Marked block | What happens |
+|---|---|
+| Error: an argument of a custom block (`define` of Scratch) | It is always 0. Keep it in a variable first, or use an argument of `define function` |
+| Warning: `set` or `change` of a variable with the name of an argument that can be read there | The variable changes, not the argument. Every call shares it, so it is not a state of the function, such as a counter. A variable with another name gets no warning |
 
 ### The type of a function
 
