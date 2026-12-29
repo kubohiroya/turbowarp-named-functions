@@ -14,6 +14,7 @@
  * `args` is a list because functions are matched by position: `compare(a, b)` and `compare(x, y)` fit
  * the same signature.
  */
+import {anonymousReferenceName} from './anonymous-functions.js';
 import {resolveFunction, sameSprite, type FunctionDefinition, type ResolvedFunction} from './function-registry.js';
 import type {RuntimeTarget} from './runtime-types.js';
 import {FUNCTION_TYPE_KEYWORD} from './schema-validator.js';
@@ -26,7 +27,12 @@ export interface FunctionRef {
   sprite?: string;
 }
 
-export function toFunctionRef(definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'>): FunctionRef {
+export function toFunctionRef(
+  definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId'>>
+): FunctionRef {
+  if (definition.anonymous && definition.blockId !== undefined) {
+    return {$function: anonymousReferenceName(definition.blockId), sprite: definition.targetName};
+  }
   return definition.scope === 'global'
     ? {$function: definition.name}
     : {$function: definition.name, sprite: definition.targetName};
@@ -118,14 +124,17 @@ export function checkFunctionValues(
 interface Signature {
   parameters: {name: string; schema: Schema; required: boolean}[];
   returns: Schema | undefined;
+  /** Set where the result cannot be declared, so that lacking a declaration says nothing. */
+  undeclared?: boolean;
 }
 
-function signatureOf({parameters, returns}: Pick<FunctionDefinition, 'parameters' | 'returns'>): Signature {
+function signatureOf({parameters, returns, anonymous}: Pick<FunctionDefinition, 'parameters' | 'returns' | 'anonymous'>): Signature {
   const required = Array.isArray(parameters.required) ? parameters.required : [];
   return {
     parameters: Object.entries(asRecord(parameters.properties) ?? {})
       .map(([name, schema]) => ({name, schema: schema as Schema, required: required.includes(name)})),
-    returns
+    returns,
+    undeclared: anonymous !== undefined
   };
 }
 
@@ -152,7 +161,7 @@ function signatureIssue(actual: Signature, expected: Schema): string | null {
     }
   }
   const returns = asRecord(expected.returns);
-  return returns ? typeIssue(actual.returns ?? {}, returns, 'its result', true) : null;
+  return returns && !actual.undeclared ? typeIssue(actual.returns ?? {}, returns, 'its result', true) : null;
 }
 
 /**

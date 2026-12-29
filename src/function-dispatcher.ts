@@ -27,6 +27,9 @@ import {validateAgainstSchema} from './schema-validator.js';
  * step). Inside a step, the hats that failed their predicate and the script that just returned still
  * count as running threads, so starting hats there would silently skip them.
  *
+ * A function without a name has no hat: its script is inside a block. It always starts as a thread of its
+ * own, so without the port it only runs later, and nothing is queued.
+ *
  * Each invocation records the chain of function names that led to it. Without the port, calling a name
  * that is already in the chain would wait for itself in the per-name queue, so it fails immediately as
  * reentrant.
@@ -58,6 +61,8 @@ export interface InvokeRequest {
   /** What is wrong with a returned value that the schema alone cannot tell. */
   checkReturn?: ((value: unknown) => string[]) | undefined;
   script?: FunctionScript | undefined;
+  /** The function has no hat, and `script` is where its blocks start. */
+  anonymous?: boolean | undefined;
   /** Default `instant`. */
   runMode?: FunctionRunMode | undefined;
 }
@@ -149,12 +154,12 @@ export class FunctionDispatcher {
    */
   public invokeNow(request: InvokeRequest): CallOutcome {
     const {name, caller} = request;
-    if (!this.options.knownNames().has(name)) {
+    if (!request.anonymous && !this.options.knownNames().has(name)) {
       return {state: 'rejected', error: new Error(`Unknown function: ${name}`)};
     }
     const parentChain = caller ? (this.byThread.get(caller)?.chain ?? []) : [];
     const chain = [...parentChain, name];
-    if (this.port && request.script) {
+    if (request.script && (this.port || request.anonymous)) {
       return this.runDirect(this.port, request, chain);
     }
     if (parentChain.includes(name)) {
@@ -221,18 +226,18 @@ export class FunctionDispatcher {
     this.runtime.off?.('PROJECT_STOP_ALL', this.onStopAll);
   }
 
-  private runDirect(port: ThreadExecutionPort, request: InvokeRequest, chain: readonly string[]): CallOutcome {
+  private runDirect(port: ThreadExecutionPort | null, request: InvokeRequest, chain: readonly string[]): CallOutcome {
     const invocation = this.createInvocation(request, chain);
     // A call that settles now is reported through the returned outcome, not the promise.
     invocation.promise.catch(() => undefined);
     const script = request.script as FunctionScript;
     try {
-      const thread = port.startScript(script.blockId, script.target);
+      const thread = this.startThread(port, script, request.anonymous === true);
       invocation.thread = thread;
       this.byThread.set(thread, invocation);
       this.direct.add(invocation);
       const runsInsideCall = request.runMode !== 'frames' && chain.length <= MAX_SYNC_DEPTH;
-      if (runsInsideCall && this.runInsideCall(port, thread, request.caller) === 'done') {
+      if (port && runsInsideCall && this.runInsideCall(port, thread, request.caller) === 'done') {
         // The script ended without `return`.
         this.settleWithValue(invocation, null);
       }
@@ -242,6 +247,13 @@ export class FunctionDispatcher {
     if (invocation.outcome) return invocation.outcome;
     this.armTimer(invocation);
     return {state: 'pending', promise: invocation.promise};
+  }
+
+  private startThread(port: ThreadExecutionPort | null, {blockId, target}: FunctionScript, anonymous: boolean): RuntimeThread {
+    if (port && !anonymous) return port.startScript(blockId, target);
+    const thread = this.runtime._pushThread?.(blockId, target);
+    if (!thread) throw new Error('This runtime cannot run an anonymous function.');
+    return thread;
   }
 
   /** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */

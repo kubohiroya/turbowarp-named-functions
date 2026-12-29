@@ -5,6 +5,7 @@
  * predicate and the argument/return blocks here. Importing this module does not register a
  * TurboWarp extension and does not touch the `Scratch` global.
  */
+import {anonymousFunctionId, readAnonymousFunction, resolveAnonymousFunction} from './anonymous-functions.js';
 import {FunctionDispatcher, outcomeToPromise, type CallOutcome} from './function-dispatcher.js';
 import {
   resolveFunction,
@@ -93,6 +94,11 @@ export interface NamedFunctionsOptions {
   /** Opcode of a hat that keeps its definition in its mutation and shows its arguments as blocks, if any. */
   functionHatWithArgumentsOpcode?: string;
   /**
+   * Opcode of a block that reports a function without a name, if any. Its input PARAMETERS lists the
+   * arguments, as literal text, and its branch SUBSTACK is the script.
+   */
+  anonymousFunctionOpcode?: string;
+  /**
    * Opcodes of the consumer extension's visual schema-builder blocks. When omitted, SCHEMA and
    * RETURNS accept JSON text only, exactly as before.
    */
@@ -126,6 +132,8 @@ export interface NamedFunctions {
   resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined;
   /** The value of a function that `caller` can call, to keep and call later. Throws for an unknown one. */
   reference(name: string, caller?: RuntimeTarget): FunctionRef;
+  /** The value of the function in an `anonymousFunctionOpcode` block of this sprite. Throws for a broken one. */
+  anonymousReference(blockId: string, target: RuntimeTarget): FunctionRef;
 
   /**
    * Calls a function and waits for its result. The function is given by its name, or as a function value
@@ -225,7 +233,7 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined {
-    return resolveCallee(this.scan().functions, callee, caller);
+    return this.find(() => this.scan().functions, callee, caller);
   }
 
   public reference(name: string, caller?: RuntimeTarget): FunctionRef {
@@ -233,6 +241,12 @@ class NamedFunctionsImpl implements NamedFunctions {
     const resolved = resolveCallee(functions, name, caller);
     if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
     return toFunctionRef(resolved.definition);
+  }
+
+  public anonymousReference(blockId: string, target: RuntimeTarget): FunctionRef {
+    const block = target.blocks._blocks[blockId];
+    if (!block || block.opcode !== this.options.anonymousFunctionOpcode) throw new Error('This block is not an anonymous function.');
+    return toFunctionRef(readAnonymousFunction(target, block));
   }
 
   public visible(caller?: RuntimeTarget): FunctionDefinition[] {
@@ -252,10 +266,16 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public callNow(callee: string | FunctionRef, given: unknown, options: CallOptions = {}): CallOutcome {
-    const {functions} = this.scan();
+    let scanned: readonly FunctionDefinition[] | undefined;
+    const functions = () => (scanned ??= this.scan().functions);
     const caller = options.caller?.target;
-    const resolved = resolveCallee(functions, callee, caller);
-    if (!resolved) return rejected(unknownFunctionMessage(functions, callee, caller));
+    let resolved: ResolvedFunction | undefined;
+    try {
+      resolved = this.find(functions, callee, caller);
+    } catch (error) {
+      return rejected(messageOf(error));
+    }
+    if (!resolved) return rejected(unknownFunctionMessage(functions(), callee, caller));
     const {definition, runAs} = resolved;
     const {name} = definition;
     if (options.exportedOnly && definition.exportAs !== 'tool') {
@@ -266,20 +286,23 @@ class NamedFunctionsImpl implements NamedFunctions {
     const checkFunctions = (value: unknown, schema: Record<string, unknown>) =>
       hasFunctionType(schema)
         ? checkFunctionValues(value, schema, (ref) =>
-            resolveCallee(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions, ref, runAs))
+            this.find(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions(), ref, runAs))
         : [];
     const errors = validateAgainstSchema(args, definition.parameters);
     if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
     if (errors.length > 0) {
       return rejected(`Invalid arguments for ${name}: ${errors.join('; ')}`);
     }
+    const {anonymous} = definition;
+    if (anonymous && anonymous.firstBlockId === null) return {state: 'fulfilled', value: null};
     return this.dispatcher.invokeNow({
       name,
+      anonymous: anonymous !== undefined,
       args,
       caller: options.caller,
       returnSchema: definition.returns,
       checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
-      script: {target: runAs, blockId: definition.blockId},
+      script: {target: runAs, blockId: anonymous?.firstBlockId ?? definition.blockId},
       runMode: definition.runMode
     });
   }
@@ -338,6 +361,19 @@ class NamedFunctionsImpl implements NamedFunctions {
     this.promises.clear();
   }
 
+  /** `functions` is only asked for a function with a name, because reading them all takes a while. */
+  private find(
+    functions: () => readonly FunctionDefinition[],
+    callee: string | FunctionRef,
+    caller: RuntimeTarget | undefined
+  ): ResolvedFunction | undefined {
+    const ref = readFunctionRef(callee);
+    const blockId = ref && anonymousFunctionId(ref.$function);
+    if (!ref || blockId === null) return resolveCallee(functions(), callee, caller);
+    const {anonymousFunctionOpcode: opcode, runtime} = this.options;
+    return opcode === undefined ? undefined : resolveAnonymousFunction(runtime.targets, opcode, blockId, ref.sprite, caller);
+  }
+
   private lookup(ref: unknown): PromiseEntry | undefined {
     const id =
       typeof ref === 'object' && ref !== null && typeof (ref as PromiseRef).$promise === 'string'
@@ -387,6 +423,9 @@ function unknownFunctionMessage(
   caller: RuntimeTarget | undefined
 ): string {
   const ref = readFunctionRef(callee);
+  if (ref && anonymousFunctionId(ref.$function) !== null) {
+    return 'The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.';
+  }
   const name = ref ? ref.$function : String(callee).trim();
   const named = functions.filter((definition) => definition.name === name);
   const elsewhere = (ref?.sprite === undefined ? undefined : named.find(({targetName}) => targetName === ref.sprite)) ?? named[0];

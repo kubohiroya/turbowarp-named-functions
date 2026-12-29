@@ -27,6 +27,7 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   currentItem: '現在の項目',
   currentItemNumber: '現在の番号',
   functionReference: '関数 [FUNCTION]',
+  anonymousFunction: '無名関数 引数 [PARAMETERS]',
   arrayWithFunction: '[LIST] の [METHOD] 関数 [FUNCTION]',
   arrayTest: '[LIST] の [METHOD] 関数 [FUNCTION]',
   arrayReduce: '[LIST] の [METHOD] 関数 [FUNCTION] 初期値 [INITIAL]',

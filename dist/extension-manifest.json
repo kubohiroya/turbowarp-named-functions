@@ -3,6 +3,16 @@
   "id": "kubohiroyanamedfunctions",
   "blocks": [
     {
+      "opcode": "anonymousFunction",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "PARAMETERS",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "arrayCopyWithin",
       "blockType": "REPORTER",
       "arguments": [

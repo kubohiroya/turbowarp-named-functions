@@ -32,6 +32,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 - Calls a function by typing its name, or by choosing it from the functions the sprite can call.
 - Calls a function by name and waits for its result (`call function`), or starts it and awaits it later (`start function`, `await`, `await all`).
 - Keep functions in variables as values, and pass them to other functions
+- Write a function without a name where it is used, such as inside the block that applies it to a list
 - Use the array methods of JavaScript, such as `map`, `find`, `sort`, `groupBy`, and `includes`, on JSON arrays
 - Checks arguments against the schema before the function runs, without generating code.
 - Optionally checks returned values against the same JSON Schema subset.
@@ -61,7 +62,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.20.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.21.0
 ```
 
 Standalone bundle:
@@ -273,6 +274,16 @@ Reports a function as a value, such as {"$function":"add"}, without calling it. 
 | Type | Reporter |
 | Opcode | `functionReference` |
 | `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
+### `anonymous function [PARAMETERS]`
+
+A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It cannot read the arguments of a function around it. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `anonymousFunction` |
+| `PARAMETERS` | String, default: `x` |
 
 ### `call function [NAME] with [ARGS]`
 
@@ -684,6 +695,23 @@ call function (compare) with [[1,2]]
 - Arguments can be `{"a":1,"b":2}` or a list in the order of the definition, `[1,2]`. A script can therefore call a function it was given without knowing its argument names. Extra arguments are dropped, as in JavaScript.
 - A constant can hold one too: plug this block into `define constant [NAME] as [VALUE]` of [Named Values](https://github.com/kubohiroya/turbowarp-named-values).
 - Only named functions are values. There are no closures that capture variables.
+
+### Functions without a name
+
+`anonymous function [PARAMETERS]` holds the blocks of a function and reports it as a value:
+
+```text
+[1,2,3] map with (anonymous function [x]
+  return ((function argument [x]) * 2)
+)
+```
+
+- It fits wherever a function value does: the array blocks, `call function`, a variable, or an argument declared as a function.
+- The value is `{"$function":"#<block id>","sprite":"Cat"}`. It stands for the block, so editing the blocks inside changes what the value does, and deleting the block or renaming the sprite makes it unusable. Saving gives blocks new ids, so a value left in a variable stops working when the project is reopened; run the block again to make a new one.
+- Arguments have no declared types, and a call may leave some out. Where a function type asks for a result type, an anonymous function is accepted without a check of its result.
+- The blocks inside run as their own script. They cannot read the arguments of a function around them, or `current item`; keep such a value in a variable first.
+- The VM cannot compile a script that holds this block, so that script runs in the interpreter, which is slower, and the editor shows a script error (`IR: Unknown input`) although the result is right. The blocks inside are compiled. For heavy loops around the block, make the function value once, keep it in a variable, and loop in another script.
+- It also runs on stock TurboWarp, where every call takes at least one frame.
 
 ### The type of a function
 

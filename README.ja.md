@@ -31,6 +31,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 - 関数を名前で呼び出す、またはそのスプライトが呼べる関数の選択肢から選んで呼び出す
 - 名前で呼び出して結果を待つ（`call function`）、または開始してあとで待つ（`start function`、`await`、`await all`）
 - 関数を値として変数に入れ、ほかの関数に渡す
+- 名前を付けずに、使う場所で関数を書く（配列に関数を適用するブロックの中など）
 - JavaScriptの配列メソッド（`map`、`find`、`sort`、`groupBy`、`includes`など）をJSON配列に使う
 - 関数を実行する前に、引数をスキーマで検査する（コード生成を使わない）
 - TurboWarp Plusのランタイムでは、呼び出したブロックの中で関数を実行し、関数が自分自身を呼ぶ（再帰する）こともできる。素のTurboWarpでは、再帰を待ち続けずにエラーにする
@@ -57,7 +58,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.20.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.21.0
 ```
 
 ## クイックスタート
@@ -261,6 +262,16 @@ say (call function [add] with [{"a":1,"b":2}])
 | 種類 | 値ブロック |
 | Opcode | `functionReference` |
 | `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+
+### `anonymous function [PARAMETERS]`
+
+名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数は読めません。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `anonymousFunction` |
+| `PARAMETERS` | 文字列, 既定値: `x` |
 
 ### `call function [NAME] with [ARGS]`
 
@@ -618,6 +629,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `function arguments JSON` | `関数の引数の JSON` |
 | `return [VALUE]` | `[VALUE] を返す` |
 | `function [FUNCTION]` | `関数 [FUNCTION]` |
+| `anonymous function [PARAMETERS]` | `無名関数 引数 [PARAMETERS]` |
 | `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
 | `call [FUNCTION] with [ARGS]` | `[FUNCTION] を引数 [ARGS] で呼び出す` |
 | `map [LIST] with [FUNCTION]` | `[LIST] の各項目を [FUNCTION] で変換する` |
@@ -725,6 +737,23 @@ call function (compare) with [[1,2]]
 - 引数は、`{"a":1,"b":2}`のほかに、定義の順に並べた`[1,2]`でも渡せます。受け取った関数の引数名を知らなくても呼び出せます。関数が受け取らない余分な引数は、JavaScriptと同じく捨てます。
 - 定数にも入れられます。[Named Values](https://github.com/kubohiroya/turbowarp-named-values)の`定数 [NAME] = [VALUE]`に、このブロックを差し込みます。
 - 名前付きの関数だけが値になります。関数の中の変数を閉じ込めるクロージャはありません。
+
+### 無名関数
+
+`anonymous function [PARAMETERS]`は、中に入れたブロックを関数の値として返します。
+
+```text
+[1,2,3] の map 関数 (無名関数 引数 [x]
+  ((関数の引数 [x]) * 2) を返す
+)
+```
+
+- 関数の値を使える場所ならどこでも使えます。配列のブロック、`call function`、変数、関数型と宣言した引数などです。
+- 値は`{"$function":"#<ブロックのID>","sprite":"Cat"}`です。値はブロックを指すので、中のブロックを編集すると、値の働きも変わります。ブロックを消したり、スプライトの名前を変えたりすると、使えなくなります。保存するとブロックのIDが変わるため、変数に残した値も、作品を開き直すと使えなくなります。このブロックをもう一度実行して、値を作り直してください。
+- 引数の型は宣言できません。呼び出すときに引数を省けます。関数の型が戻り値の型を求める場所でも、無名関数は戻り値を検査せずに受け取ります。
+- 中のブロックは別のスクリプトとして動きます。外側の関数の引数や`current item`は読めないので、先に変数へ入れてください。
+- VMは、このブロックを置いたスクリプトをコンパイルできません。そのスクリプトはインタープリターで動き、遅くなります。結果は正しくても、エディターにはスクリプトのエラー（`IR: Unknown input`）が表示されます。中のブロックはコンパイルされます。重い繰り返しの中で使うときは、先に関数の値を変数に入れ、繰り返しは別のスクリプトに書いてください。
+- 素のTurboWarpでも動きます。その場合、呼び出しごとに少なくとも1フレームかかります。
 
 ### 関数の型
 

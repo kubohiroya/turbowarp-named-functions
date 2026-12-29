@@ -397,13 +397,13 @@ var FunctionDispatcher = class {
 	*/
 	invokeNow(request) {
 		const { name, caller } = request;
-		if (!this.options.knownNames().has(name)) return {
+		if (!request.anonymous && !this.options.knownNames().has(name)) return {
 			state: "rejected",
 			error: /* @__PURE__ */ new Error(`Unknown function: ${name}`)
 		};
 		const parentChain = caller ? this.byThread.get(caller)?.chain ?? [] : [];
 		const chain = [...parentChain, name];
-		if (this.port && request.script) return this.runDirect(this.port, request, chain);
+		if (request.script && (this.port || request.anonymous)) return this.runDirect(this.port, request, chain);
 		if (parentChain.includes(name)) return {
 			state: "rejected",
 			error: /* @__PURE__ */ new Error(`Reentrant call: ${chain.join(" -> ")}. Recursion needs the TurboWarp Plus runtime; use a custom block for recursion here.`)
@@ -462,11 +462,12 @@ var FunctionDispatcher = class {
 		invocation.promise.catch(() => void 0);
 		const script = request.script;
 		try {
-			const thread = port.startScript(script.blockId, script.target);
+			const thread = this.startThread(port, script, request.anonymous === true);
 			invocation.thread = thread;
 			this.byThread.set(thread, invocation);
 			this.direct.add(invocation);
-			if (request.runMode !== "frames" && chain.length <= 128 && this.runInsideCall(port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
+			const runsInsideCall = request.runMode !== "frames" && chain.length <= 128;
+			if (port && runsInsideCall && this.runInsideCall(port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
 		} catch (error) {
 			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
 		}
@@ -476,6 +477,12 @@ var FunctionDispatcher = class {
 			state: "pending",
 			promise: invocation.promise
 		};
+	}
+	startThread(port, { blockId, target }, anonymous) {
+		if (port && !anonymous) return port.startScript(blockId, target);
+		const thread = this.runtime._pushThread?.(blockId, target);
+		if (!thread) throw new Error("This runtime cannot run an anonymous function.");
+		return thread;
 	}
 	/** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
 	runInsideCall(port, thread, caller) {
@@ -1090,6 +1097,89 @@ function resolveNamed(text, label, requireObjectType, resolveSchema) {
 	return schema;
 }
 //#endregion
+//#region src/anonymous-functions.ts
+/**
+* Functions without a name, written where they are used.
+*
+* The block holds the script of the function and reports a function value for it, like the `function`
+* block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
+* so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
+* found again by its id on every call, and stops working when the block is deleted.
+*/
+var PREFIX = "#";
+var BODY = "SUBSTACK";
+/** Stands in messages where another function has its name. */
+var SHOWN_NAME = "anonymous function";
+var anonymousFunctionId = (name) => name.startsWith(PREFIX) ? name.slice(1) : null;
+/** What `$function` holds in the value of the function in this block. */
+var anonymousReferenceName = (blockId) => PREFIX + blockId;
+/** The arguments of the block, typed as `x, y`. */
+function anonymousParameters(block, blocks) {
+	const names = readLiteralInput(block, blocks, "PARAMETERS").split(/[,、，]/u).map((name) => name.trim()).filter((name) => name !== "");
+	const repeated = names.find((name, index) => names.indexOf(name) !== index);
+	if (repeated !== void 0) throw new Error(`An anonymous function has two arguments called ${repeated}.`);
+	return names;
+}
+/** Throws when the arguments cannot be read. */
+function readAnonymousFunction(target, block) {
+	const blocks = target.blocks._blocks;
+	return {
+		name: SHOWN_NAME,
+		scope: "sprite",
+		description: "",
+		parameters: {
+			type: "object",
+			properties: Object.fromEntries(anonymousParameters(block, blocks).map((name) => [name, {}]))
+		},
+		exportAs: "none",
+		runMode: "instant",
+		targetName: target.getName?.() ?? (target.isStage ? "Stage" : "sprite"),
+		target,
+		blockId: block.id,
+		anonymous: { firstBlockId: block.inputs?.[BODY]?.block ?? null }
+	};
+}
+/**
+* Finds the function by its value. Any sprite that was given the value can call it. It runs as the sprite
+* that holds the block, or as the caller when that is a clone of the same sprite.
+*/
+function resolveAnonymousFunction(targets, opcode, blockId, sprite, caller) {
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const block = Object.hasOwn(target.blocks._blocks, blockId) ? target.blocks._blocks[blockId] : void 0;
+		if (block?.opcode !== opcode) continue;
+		const definition = readAnonymousFunction(target, block);
+		if (sprite !== void 0 && definition.targetName !== sprite) continue;
+		return {
+			definition,
+			runAs: caller && sameSprite(target, caller) ? caller : target
+		};
+	}
+}
+/**
+* The anonymous function block that is running. Compiled code puts the id of this very block on the stack.
+* The interpreter leaves the statement there, which may hold several of these blocks; its arguments
+* object, one per block, then tells them apart.
+*/
+function runningAnonymousBlock(args, util, opcode) {
+	const thread = util?.thread;
+	const container = thread?.target?.blocks;
+	const running = thread?.peekStack?.();
+	if (!container || !running) return void 0;
+	const blocks = container._blocks;
+	const found = [];
+	const visit = (id) => {
+		const block = id ? blocks[id] : void 0;
+		if (!block) return;
+		if (block.opcode === opcode) found.push(block);
+		for (const [name, input] of Object.entries(block.inputs ?? {})) if (!name.startsWith(BODY)) visit(input.block);
+	};
+	visit(running);
+	if (found.length < 2 || blocks[running]?.opcode === opcode) return found[0];
+	const cached = container._cache?._executeCached;
+	return found.find(({ id }) => cached?.[id]?._argValues === args);
+}
+//#endregion
 //#region src/function-reference.ts
 /**
 * Functions as values.
@@ -1108,6 +1198,10 @@ function resolveNamed(text, label, requireObjectType, resolveSchema) {
 * the same signature.
 */
 function toFunctionRef(definition) {
+	if (definition.anonymous && definition.blockId !== void 0) return {
+		$function: anonymousReferenceName(definition.blockId),
+		sprite: definition.targetName
+	};
 	return definition.scope === "global" ? { $function: definition.name } : {
 		$function: definition.name,
 		sprite: definition.targetName
@@ -1178,7 +1272,7 @@ function checkFunctionValues(value, schema, resolve, path = "$") {
 	if (!object || !properties) return [];
 	return Object.entries(properties).flatMap(([name, rule]) => Object.hasOwn(object, name) ? checkFunctionValues(object[name], rule, resolve, `${path}.${name}`) : []);
 }
-function signatureOf({ parameters, returns }) {
+function signatureOf({ parameters, returns, anonymous }) {
 	const required = Array.isArray(parameters.required) ? parameters.required : [];
 	return {
 		parameters: Object.entries(asRecord$1(parameters.properties) ?? {}).map(([name, schema]) => ({
@@ -1186,7 +1280,8 @@ function signatureOf({ parameters, returns }) {
 			schema,
 			required: required.includes(name)
 		})),
-		returns
+		returns,
+		undeclared: anonymous !== void 0
 	};
 }
 function signatureOfType(type) {
@@ -1211,7 +1306,7 @@ function signatureIssue(actual, expected) {
 		}
 	}
 	const returns = asRecord$1(expected.returns);
-	return returns ? typeIssue(actual.returns ?? {}, returns, "its result", true) : null;
+	return returns && !actual.undeclared ? typeIssue(actual.returns ?? {}, returns, "its result", true) : null;
 }
 /**
 * Why a value described by `from` may not suit `to`. Types are compared, not limits or allowed values.
@@ -1530,6 +1625,7 @@ var japaneseLabels = {
 	currentItem: "現在の項目",
 	currentItemNumber: "現在の番号",
 	functionReference: "関数 [FUNCTION]",
+	anonymousFunction: "無名関数 引数 [PARAMETERS]",
 	arrayWithFunction: "[LIST] の [METHOD] 関数 [FUNCTION]",
 	arrayTest: "[LIST] の [METHOD] 関数 [FUNCTION]",
 	arrayReduce: "[LIST] の [METHOD] 関数 [FUNCTION] 初期値 [INITIAL]",
@@ -2344,6 +2440,20 @@ var block_definitions_default = {
 				"type": "STRING",
 				"defaultValue": "",
 				"menu": "functionNames"
+			} }
+		},
+		{
+			"opcode": "anonymousFunction",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"branchCount": 1,
+			"shape": "square",
+			"text": "anonymous function [PARAMETERS]",
+			"description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It cannot read the arguments of a function around it. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
+			"descriptionJa": "名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数は読めません。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。",
+			"arguments": { "PARAMETERS": {
+				"type": "STRING",
+				"defaultValue": "x"
 			} }
 		},
 		{
@@ -3394,13 +3504,18 @@ var NamedFunctionsImpl = class {
 		return this.resolve(name, caller) !== void 0;
 	}
 	resolve(callee, caller) {
-		return resolveCallee(this.scan().functions, callee, caller);
+		return this.find(() => this.scan().functions, callee, caller);
 	}
 	reference(name, caller) {
 		const { functions } = this.scan();
 		const resolved = resolveCallee(functions, name, caller);
 		if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
 		return toFunctionRef(resolved.definition);
+	}
+	anonymousReference(blockId, target) {
+		const block = target.blocks._blocks[blockId];
+		if (!block || block.opcode !== this.options.anonymousFunctionOpcode) throw new Error("This block is not an anonymous function.");
+		return toFunctionRef(readAnonymousFunction(target, block));
 	}
 	visible(caller) {
 		const functions = visibleFunctions(this.scan().functions, caller);
@@ -3413,27 +3528,39 @@ var NamedFunctionsImpl = class {
 		return outcomeToPromise(this.callNow(callee, args, options));
 	}
 	callNow(callee, given, options = {}) {
-		const { functions } = this.scan();
+		let scanned;
+		const functions = () => scanned ?? (scanned = this.scan().functions);
 		const caller = options.caller?.target;
-		const resolved = resolveCallee(functions, callee, caller);
-		if (!resolved) return rejected(unknownFunctionMessage(functions, callee, caller));
+		let resolved;
+		try {
+			resolved = this.find(functions, callee, caller);
+		} catch (error) {
+			return rejected(messageOf$1(error));
+		}
+		if (!resolved) return rejected(unknownFunctionMessage(functions(), callee, caller));
 		const { definition, runAs } = resolved;
 		const { name } = definition;
 		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${name} is not exported as a tool.`);
 		const args = namedArguments(given, definition);
-		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => resolveCallee(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions, ref, runAs)) : [];
+		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => this.find(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions(), ref, runAs)) : [];
 		const errors = validateAgainstSchema(args, definition.parameters);
 		if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
 		if (errors.length > 0) return rejected(`Invalid arguments for ${name}: ${errors.join("; ")}`);
+		const { anonymous } = definition;
+		if (anonymous && anonymous.firstBlockId === null) return {
+			state: "fulfilled",
+			value: null
+		};
 		return this.dispatcher.invokeNow({
 			name,
+			anonymous: anonymous !== void 0,
 			args,
 			caller: options.caller,
 			returnSchema: definition.returns,
 			checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
 			script: {
 				target: runAs,
-				blockId: definition.blockId
+				blockId: anonymous?.firstBlockId ?? definition.blockId
 			},
 			runMode: definition.runMode
 		});
@@ -3478,6 +3605,14 @@ var NamedFunctionsImpl = class {
 		this.options.runtime.off?.("PROJECT_STOP_ALL", this.forgetPromises);
 		this.promises.clear();
 	}
+	/** `functions` is only asked for a function with a name, because reading them all takes a while. */
+	find(functions, callee, caller) {
+		const ref = readFunctionRef(callee);
+		const blockId = ref && anonymousFunctionId(ref.$function);
+		if (!ref || blockId === null) return resolveCallee(functions(), callee, caller);
+		const { anonymousFunctionOpcode: opcode, runtime } = this.options;
+		return opcode === void 0 ? void 0 : resolveAnonymousFunction(runtime.targets, opcode, blockId, ref.sprite, caller);
+	}
 	lookup(ref) {
 		const id = typeof ref === "object" && ref !== null && typeof ref.$promise === "string" ? ref.$promise : void 0;
 		return id ? this.promises.get(id) : void 0;
@@ -3511,6 +3646,7 @@ function resolveCallee(functions, callee, caller) {
 /** Names the sprite that owns a function the caller cannot see, so the fix is obvious. */
 function unknownFunctionMessage(functions, callee, caller) {
 	const ref = readFunctionRef(callee);
+	if (ref && anonymousFunctionId(ref.$function) !== null) return "The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.";
 	const name = ref ? ref.$function : String(callee).trim();
 	const named = functions.filter((definition) => definition.name === name);
 	const elsewhere = (ref?.sprite === void 0 ? void 0 : named.find(({ targetName }) => targetName === ref.sprite)) ?? named[0];
@@ -3541,6 +3677,8 @@ var DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArgu
 var NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
 /** Opcode of the block that reports a function as a value. */
 var FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
+/** Opcode of the block that holds a function without a name and reports it as a value. */
+var ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
 /** Every hat that defines a function. */
 var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
@@ -3563,6 +3701,8 @@ var NEW_DEFINITION = {
 	runMode: "instant"
 };
 var PALETTE_REFRESH_DELAY_MS = 100;
+/** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
+var SQUARE_BLOCK_SHAPE = 3;
 /** Opcodes of the blocks that make up a `define schema` stack. */
 var SCHEMA_BLOCK_OPCODES = {
 	hat: DEFINE_SCHEMA_OPCODE,
@@ -3621,6 +3761,7 @@ var NamedFunctionsExtension = class {
 				...deps,
 				functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
 				functionHatWithArgumentsOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+				anonymousFunctionOpcode: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
 				schemaBlockOpcodes: Object.fromEntries(Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, this.inProject(opcode)]))
 			});
 		} catch (error) {
@@ -3876,6 +4017,15 @@ var NamedFunctionsExtension = class {
 	functionReference(args, util) {
 		return this.guard("", () => JSON.stringify(this.functions.reference(this.scratch.Cast.toString(args.FUNCTION), util?.thread?.target)));
 	}
+	/** The function whose script is inside this block, as a value. The script does not run here. */
+	anonymousFunction(args, util) {
+		return this.guard("", () => {
+			const target = util?.thread?.target;
+			const block = runningAnonymousBlock(args, util, this.inProject(ANONYMOUS_FUNCTION_OPCODE));
+			if (!target || !block) throw new Error("Drag the anonymous function out of the palette to use it.");
+			return JSON.stringify(this.functions.anonymousReference(block.id, target));
+		});
+	}
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
 	functionMenu(targetId) {
 		const target = targetId ? this.runtime.getTargetById?.(targetId) : void 0;
@@ -4119,6 +4269,15 @@ var NamedFunctionsExtension = class {
 					boolean
 				});
 			}
+			const blocks = target.blocks._blocks;
+			const opcode = this.inProject(ANONYMOUS_FUNCTION_OPCODE);
+			for (const block of Object.values(blocks)) {
+				if (block.opcode !== opcode) continue;
+				for (const name of readParameters(block, blocks)) shown.set(JSON.stringify([name, false]), {
+					name,
+					boolean: false
+				});
+			}
 			return [...shown.values()];
 		} catch {
 			return [];
@@ -4165,6 +4324,8 @@ var NamedFunctionsExtension = class {
 		};
 		if (block.blockType === "HAT") scratchBlock.isEdgeActivated = false;
 		if (block.disableMonitor) scratchBlock.disableMonitor = true;
+		if (block.branchCount !== void 0) scratchBlock.branchCount = block.branchCount;
+		if (block.shape === "square") scratchBlock.blockShape = SQUARE_BLOCK_SHAPE;
 		return scratchBlock;
 	}
 	menuText(text) {
@@ -4185,6 +4346,14 @@ function parseArguments(text) {
 		return JSON.parse(text);
 	} catch {
 		throw new Error("ARGS must be JSON text, for example {\"a\":1}.");
+	}
+}
+/** No arguments while they cannot be read, such as during an edit. */
+function readParameters(block, blocks) {
+	try {
+		return anonymousParameters(block, blocks);
+	} catch {
+		return [];
 	}
 }
 function messageOf(error) {
