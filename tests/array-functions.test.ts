@@ -1,6 +1,6 @@
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {applyToList, MAX_LIST_ITEMS, type ArrayFunctionRequest} from '../src/array-functions.js';
+import {applyToList, SLICE_MS, type ArrayFunctionRequest} from '../src/array-functions.js';
 import type {CallOutcome} from '../src/function-dispatcher.js';
 import {NamedFunctionsExtension} from '../src/extension.js';
 
@@ -9,13 +9,16 @@ type Json = Record<string, unknown>;
 
 beforeEach(() => {
   vi.stubGlobal('Scratch', {
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop'},
     ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
     Cast: {toString: String, toNumber: Number, toBoolean: Boolean},
     translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
   });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const schema = (names: string[], required = names) => ({
   type: 'object', properties: Object.fromEntries(names.map((name) => [name, {}])), required
@@ -32,7 +35,7 @@ function apply(
   const call = vi.fn(body);
   const outcome = () => applyToList({
     operation, list: typeof list === 'string' ? list : JSON.stringify(list),
-    definition: {name: 'f', parameters: schema(names)}, call, ...more
+    definition: {name: 'f', parameters: schema(names)}, call, nextFrame: () => Promise.resolve(), ...more
   });
   return {call, outcome};
 }
@@ -131,12 +134,50 @@ describe('applying a function to a list', () => {
     expect(call).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses what is not a list, a list that is too long, and a function that does not fit', () => {
+  it('does not limit the number of items', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const long = Array.from({length: 100_000}, (_, index) => index);
+    expect(apply('map', long, ['x'], ({x}) => done(x)).outcome()).toEqual(done(long));
+    expect(apply('reduce', long, ['n', 'x'], ({n}) => done(Number(n) + 1), {initial: 0}).outcome()).toEqual(done(100_000));
+  });
+
+  it('flattens and sorts long lists, and stops a search early', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const long = Array.from({length: 200_000}, (_, index) => index);
+    expect(apply('flatMap', [1], ['x'], () => done(long)).outcome()).toEqual(done(long));
+    const shuffled = Array.from({length: 2000}, (_, index) => (index * 7) % 2000);
+    expect(apply('toSorted', shuffled, ['a', 'b'], ({a, b}) => done(Number(a) - Number(b))).outcome()).toEqual(done(long.slice(0, 2000)));
+    const {call, outcome} = apply('find', long, ['x'], ({x}) => done(x === 1500));
+    expect(outcome()).toEqual(done(1500));
+    expect(call).toHaveBeenCalledTimes(1501);
+  });
+
+  it('lets the project run a frame whenever the time is used up, and keeps the order', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const log: unknown[] = [];
+    const {outcome} = apply('map', [0, 1, 2, 3, 4], ['x'], ({x}) => {
+      log.push(x);
+      now += SLICE_MS / 2 + 1;
+      return done(x);
+    }, {nextFrame: async () => void log.push('frame')});
+    const pending = outcome();
+    expect(log).toEqual([0, 1, 'frame']);
+    expect(await (pending as {promise: Promise<unknown>}).promise).toEqual([0, 1, 2, 3, 4]);
+    expect(log).toEqual([0, 1, 'frame', 2, 3, 'frame', 4]);
+  });
+
+  it('does not go on after a frame when the calling script is gone', async () => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const {call, outcome} = apply('filter', [1, 2], ['x'], () => (now += SLICE_MS + 1, done(true)), {isCallerRunning: () => false});
+    await expect((outcome() as {promise: Promise<unknown>}).promise).rejects.toThrow('stopped');
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses what is not a list, and a function that does not fit', () => {
     const make = (list: unknown, names = ['x'], operation: 'map' | 'reduce' = 'map') => apply(operation, list, names, () => done(1)).outcome;
     for (const text of ['', 'abc', '5', '{"0":1}', 'null']) expect(make(text)).toThrow('The list must be a JSON array');
-    const long = Array.from({length: MAX_LIST_ITEMS + 1}, () => 0);
-    expect(make(long)).toThrow('The list has 1001 items; the limit is 1000.');
-    expect(make(long.slice(1))()).toMatchObject({state: 'fulfilled'});
     expect(make([1], [])).toThrow('f has no arguments.');
     expect(make([1], ['x'], 'reduce')).toThrow('f has 1 argument.');
     expect(make([1], ['a', 'b', 'c'])).toThrow('f also needs c.');
@@ -263,6 +304,18 @@ describe.skipIf(!vmPath).each([
   it('chains the blocks', async () => {
     expect(await evaluate(list('map', list('filter', '[1,2,3,4,5]', 'big'), 'double'))).toEqual({result: '[8,10]', error: ''});
     expect(await evaluate(list('reduce', list('map', '[1,2,3]', 'double'), 'add', '100'))).toEqual({result: 112, error: ''});
+  });
+
+  it('gives the same result when it needs several frames', async () => {
+    // Every reading of the clock is later than a slice, so each block waits for a frame after every item.
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += SLICE_MS + 1));
+    try {
+      expect(await evaluate(list('map', list('filter', '[1,2,3,4,5]', 'big'), 'double'))).toEqual({result: '[8,10]', error: ''});
+      expect(await evaluate(list('map', '[[1,2],[],[3,4,5]]', 'total'))).toEqual({result: '[3,0,12]', error: ''});
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   const value = (FUNCTION: string) => own('functionReference', {FUNCTION});

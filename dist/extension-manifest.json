@@ -251,6 +251,16 @@
       ]
     },
     {
+      "opcode": "currentItem",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "currentItemNumber",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
       "opcode": "defineFunction",
       "blockType": "HAT",
       "arguments": [
@@ -324,6 +334,16 @@
           "type": "STRING",
           "menu": "functionNames"
         },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "forEachItem",
+      "blockType": "LOOP",
+      "arguments": [
         {
           "id": "LIST",
           "type": "STRING"

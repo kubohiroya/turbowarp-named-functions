@@ -11,7 +11,7 @@ function request(operation: ArrayOperation, list: unknown[], body: Body, later: 
     return later ? {state: 'pending', promise: Promise.resolve(value)} : {state: 'fulfilled', value};
   });
   const given: ArrayFunctionRequest = {
-    operation, list: JSON.stringify(list), initial, call,
+    operation, list: JSON.stringify(list), initial, call, nextFrame: () => Promise.resolve(),
     definition: {name: 'f', parameters: {type: 'object', properties: {a: {}, b: {}}}}
   };
   return {call, run: async () => {

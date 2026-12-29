@@ -26,6 +26,8 @@ type Util = BlockUtilityLike & {
 /** Block surface over the named-functions composition. */
 export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private lastErrorMessage;
+    /** The loops each script is inside, innermost last. */
+    private readonly itemLoops;
     private readonly givenScratch;
     /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
     private get scratch();
@@ -93,6 +95,11 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     mapList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     filterList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     reduceList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** Runs the blocks inside it once for each item. The VM runs this again after them, with the same stack frame. */
+    forEachItem(args: Args, util: Util): void;
+    currentItem(_args: Args, util?: Util): string | number | boolean;
+    currentItemNumber(_args: Args, util?: Util): number | '';
+    private innermostLoop;
     arrayWithFunction(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     arrayTest(args: Args, util?: Util): boolean | Promise<boolean>;
     arrayReduce(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
@@ -122,6 +129,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private registerEditors;
     private callByName;
     private applyFunction;
+    private nextFrame;
     private fromList;
     private settleCall;
     private guard;

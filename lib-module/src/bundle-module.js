@@ -10,15 +10,11 @@ var extensionConfig = {
 	docsURI: "https://kubohiroya.github.io/turbowarp-named-functions/",
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
-//#endregion
-//#region src/array-functions.ts
-/** The same limit as `for each` of Structured Data. */
-var MAX_LIST_ITEMS = 1e3;
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 function applyToList(request) {
-	const items = parseList(request.list, request.previousError, MAX_LIST_ITEMS);
+	const items = parseList(request.list, request.previousError);
 	const names = argumentNames(request);
-	return run(methodFor(request, items), ({ values }) => request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request.isCallerRunning);
+	return run(methodFor(request, items), ({ values }) => request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
 }
 function methodFor({ operation, initial, definition: { name } }, items) {
 	const expected = (what, value) => /* @__PURE__ */ new Error(`${operation} needs ${what} from ${name}, not ${JSON.stringify(value ?? null)}.`);
@@ -57,7 +53,7 @@ function methodFor({ operation, initial, definition: { name } }, items) {
 			const results = [];
 			for (const index of items.keys()) {
 				const result = (yield forItem(index)) ?? null;
-				if (Array.isArray(result)) results.push(...result);
+				if (Array.isArray(result)) for (const item of result) results.push(item);
 				else results.push(result);
 			}
 			return results;
@@ -110,7 +106,8 @@ function methodFor({ operation, initial, definition: { name } }, items) {
 					let l = 0;
 					let r = 0;
 					while (l < left.length && r < right.length) merged.push((yield* compare(left[l], right[r])) > 0 ? right[r++] : left[l++]);
-					merged.push(...left.slice(l), ...right.slice(r));
+					while (l < left.length) merged.push(left[l++]);
+					while (r < right.length) merged.push(right[r++]);
 				}
 				sorted = merged;
 			}
@@ -134,58 +131,67 @@ function methodFor({ operation, initial, definition: { name } }, items) {
 		}
 	}[operation]();
 }
-/** Makes the calls of a method one after another, and returns at once unless one has to be waited for. */
-function run(method, call, isCallerRunning) {
+/** Makes the calls of a method one after another, and returns at once unless a call or a frame has to be waited for. */
+function run(method, call, { nextFrame, isCallerRunning }) {
+	let step;
 	let where = "";
-	const failed = (error) => {
-		const message = error instanceof Error ? error.message : String(error);
-		return new Error(where ? `${where}: ${message}` : message);
-	};
-	const advance = (given) => {
-		try {
-			for (let step = method.next(given);;) {
-				if (step.done) return {
-					state: "fulfilled",
-					value: step.value
-				};
-				where = step.value.where;
-				const outcome = call(step.value);
-				if (outcome.state === "pending") return {
-					state: "pending",
-					promise: outcome.promise.then(resume, fail)
-				};
-				if (outcome.state === "rejected") throw outcome.error;
-				step = method.next(outcome.value);
-			}
-		} catch (error) {
-			return {
-				state: "rejected",
-				error: failed(error)
-			};
-		}
+	const take = (value) => {
+		step = method.next(value);
 	};
 	const fail = (error) => {
-		throw failed(error);
+		const message = error instanceof Error ? error.message : String(error);
+		throw new Error(where ? `${where}: ${message}` : message);
 	};
-	const resume = (value) => {
-		if (isCallerRunning && !isCallerRunning()) throw new Error("The calling script was stopped.");
-		const outcome = advance(value);
-		if (outcome.state === "fulfilled") return outcome.value;
-		if (outcome.state === "rejected") throw outcome.error;
-		return outcome.promise;
+	/** Makes calls until something has to be waited for. Throws when one fails. */
+	const advance = () => {
+		const started = performance.now();
+		while (!step.done) {
+			try {
+				where = step.value.where;
+				const outcome = call(step.value);
+				if (outcome.state === "pending") return () => outcome.promise.then(take).catch(fail);
+				if (outcome.state === "rejected") throw outcome.error;
+				take(outcome.value);
+			} catch (error) {
+				fail(error);
+			}
+			if (!step.done && performance.now() - started > 500) return nextFrame;
+		}
+		return null;
 	};
-	return advance();
+	const finish = async (first) => {
+		for (let wait = first; wait; wait = advance()) {
+			await wait();
+			if (isCallerRunning && !isCallerRunning()) throw new Error("The calling script was stopped.");
+		}
+		return step.value;
+	};
+	try {
+		take();
+		const wait = advance();
+		return wait ? {
+			state: "pending",
+			promise: finish(wait)
+		} : {
+			state: "fulfilled",
+			value: step.value
+		};
+	} catch (error) {
+		return {
+			state: "rejected",
+			error
+		};
+	}
 }
 var EMPTY_LIST = "The list is empty text. The function error before this was: ";
 /** Reads a JSON array from block text. */
-function parseList(text, previousError = "", limit = Infinity) {
+function parseList(text, previousError = "") {
 	if (text === "" && previousError !== "") throw new Error(previousError.startsWith(EMPTY_LIST) ? previousError : EMPTY_LIST + previousError);
 	let list;
 	try {
 		list = JSON.parse(text);
 	} catch {}
 	if (!Array.isArray(list)) throw new Error("The list must be a JSON array, such as [1,2,3].");
-	if (list.length > limit) throw new Error(`The list has ${list.length} items; the limit is ${limit}.`);
 	return list;
 }
 var GIVEN = {
@@ -1455,6 +1461,9 @@ var japaneseLabels = {
 	mapList: "[LIST] の各項目を [FUNCTION] で変換する",
 	filterList: "[LIST] から [FUNCTION] が真になる項目を選ぶ",
 	reduceList: "[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]",
+	forEachItem: "[LIST] の各項目について繰り返す",
+	currentItem: "現在の項目",
+	currentItemNumber: "現在の番号",
 	functionReference: "関数 [FUNCTION]",
 	arrayWithFunction: "[LIST] の [METHOD] 関数 [FUNCTION]",
 	arrayTest: "[LIST] の [METHOD] 関数 [FUNCTION]",
@@ -2324,8 +2333,8 @@ var block_definitions_default = {
 			"opcode": "mapList",
 			"blockType": "REPORTER",
 			"text": "map [LIST] with [FUNCTION]",
-			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.",
-			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。配列は1000件までです。",
+			"description": "Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0.",
+			"descriptionJa": "JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。",
 			"arguments": {
 				"LIST": {
 					"type": "STRING",
@@ -2377,6 +2386,35 @@ var block_definitions_default = {
 					"defaultValue": "0"
 				}
 			}
+		},
+		{
+			"opcode": "forEachItem",
+			"blockType": "LOOP",
+			"text": "for each item of [LIST]",
+			"description": "Runs the blocks inside it once for each item of a JSON array, in order. Inside it, `current item` and `current item number` report the item. The array is read once, at the start, and the number of items is not limited. When LIST is not a JSON array, the blocks inside do not run, and `last function error` says why.",
+			"descriptionJa": "JSON配列の項目ごとに、囲んだブロックを順に実行します。中では`current item`と`current item number`で項目と番号を取り出せます。配列は始めに1回だけ読み、件数の上限はありません。LISTがJSON配列でないときは、囲んだブロックを実行せず、`last function error`に理由を入れます。",
+			"arguments": { "LIST": {
+				"type": "STRING",
+				"defaultValue": "[1,2,3]"
+			} }
+		},
+		{
+			"opcode": "currentItem",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"text": "current item",
+			"description": "The item that `for each item of` is at; in nested loops, that of the innermost one. An object or an array is reported as JSON text. Empty outside a loop. A named function called in the loop runs as its own script, so give it the item as an argument.",
+			"descriptionJa": "`for each item of`が処理している項目を返します。入れ子では、いちばん内側の項目です。オブジェクトと配列はJSON文字列で返します。繰り返しの外では空です。中から呼び出した名前付き関数は別のスクリプトとして動くので、項目は引数で渡してください。",
+			"arguments": {}
+		},
+		{
+			"opcode": "currentItemNumber",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"text": "current item number",
+			"description": "The number of the item, from 0, that `for each item of` is at; in nested loops, that of the innermost one. Empty outside a loop.",
+			"descriptionJa": "`for each item of`が処理している項目の、0から数えた番号を返します。入れ子では、いちばん内側の番号です。繰り返しの外では空です。",
+			"arguments": {}
 		},
 		{
 			"opcode": "arrayWithFunction",
@@ -3355,6 +3393,7 @@ var SCHEMA_BLOCK_OPCODES = {
 	allowedValues: `${extensionConfig.id}_schemaAllowedValues`,
 	additionalProperties: `${extensionConfig.id}_schemaAdditionalProperties`
 };
+var ITEM_LOOP = "namedFunctionsItemLoop";
 /** Block surface over the named-functions composition. */
 var NamedFunctionsExtension = class {
 	/** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
@@ -3363,6 +3402,7 @@ var NamedFunctionsExtension = class {
 	}
 	constructor({ scratch, ...deps }) {
 		this.lastErrorMessage = "";
+		this.itemLoops = /* @__PURE__ */ new WeakMap();
 		this.inProject = (opcode) => projectOpcode(opcode, this.scratch);
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
 		this.runModeChecked = /* @__PURE__ */ new WeakSet();
@@ -3566,6 +3606,40 @@ var NamedFunctionsExtension = class {
 	reduceList(args, util) {
 		return this.applyFunction("reduce", args, util);
 	}
+	/** Runs the blocks inside it once for each item. The VM runs this again after them, with the same stack frame. */
+	forEachItem(args, util) {
+		const { stackFrame, thread } = util;
+		if (!stackFrame || !thread) return;
+		let loop = stackFrame[ITEM_LOOP];
+		let running = this.itemLoops.get(thread);
+		if (loop) loop.index += 1;
+		else {
+			const items = this.fromList(args, [], (list) => list);
+			if (!running) this.itemLoops.set(thread, running = []);
+			loop = {
+				items,
+				index: 0,
+				depth: running.length
+			};
+			stackFrame[ITEM_LOOP] = loop;
+		}
+		if (!running) return;
+		running.length = loop.depth;
+		if (loop.index < loop.items.length) {
+			running.push(loop);
+			util.startBranch?.(1, true);
+		} else delete stackFrame[ITEM_LOOP];
+	}
+	currentItem(_args, util) {
+		const loop = this.innermostLoop(util);
+		return loop ? toScratchValue(loop.items[loop.index]) : "";
+	}
+	currentItemNumber(_args, util) {
+		return this.innermostLoop(util)?.index ?? "";
+	}
+	innermostLoop(util) {
+		return util?.thread && this.itemLoops.get(util.thread)?.at(-1);
+	}
 	arrayWithFunction(args, util) {
 		return this.applyFunction(this.scratch.Cast.toString(args.METHOD), args, util);
 	}
@@ -3703,8 +3777,18 @@ var NamedFunctionsExtension = class {
 				...operation === "reduce" || operation === "reduceRight" ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
 				definition,
 				call: (callArguments) => this.functions.callNow(name, callArguments, options),
+				nextFrame: () => this.nextFrame(),
 				...caller ? { isCallerRunning: () => this.runtime.threads.includes(caller) } : {}
 			});
+		});
+	}
+	nextFrame() {
+		return new Promise((resolve) => {
+			const done = () => {
+				this.runtime.off?.("AFTER_EXECUTE", done);
+				resolve();
+			};
+			this.runtime.on("AFTER_EXECUTE", done);
 		});
 	}
 	fromList(args, fallback, read) {
@@ -3880,6 +3964,7 @@ var NamedFunctionsExtension = class {
 			}]))
 		};
 		if (block.blockType === "HAT") scratchBlock.isEdgeActivated = false;
+		if (block.disableMonitor) scratchBlock.disableMonitor = true;
 		return scratchBlock;
 	}
 	menuText(text) {

@@ -297,7 +297,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `map [LIST] with [FUNCTION]`
 
-JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。配列は1000件までです。
+JSON配列の項目ごとに関数を順に呼び出し、結果を並べたJSON配列を返します。関数の1番目の引数に項目を、2番目の引数があれば0から数えた番号を渡します。
 
 | 項目 | 値 |
 |---|---|
@@ -328,6 +328,34 @@ JSON配列の項目を1つの値にまとめます。関数の1番目の引数�
 | `LIST` | 文字列, 既定値: `[1,2,3]` |
 | `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
 | `INITIAL` | 文字列, 既定値: `0` |
+
+### `for each item of [LIST]`
+
+JSON配列の項目ごとに、囲んだブロックを順に実行します。中では`current item`と`current item number`で項目と番号を取り出せます。配列は始めに1回だけ読み、件数の上限はありません。LISTがJSON配列でないときは、囲んだブロックを実行せず、`last function error`に理由を入れます。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 繰り返しブロック |
+| Opcode | `forEachItem` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+
+### `current item`
+
+`for each item of`が処理している項目を返します。入れ子では、いちばん内側の項目です。オブジェクトと配列はJSON文字列で返します。繰り返しの外では空です。中から呼び出した名前付き関数は別のスクリプトとして動くので、項目は引数で渡してください。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `currentItem` |
+
+### `current item number`
+
+`for each item of`が処理している項目の、0から数えた番号を返します。入れ子では、いちばん内側の番号です。繰り返しの外では空です。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `currentItemNumber` |
 
 ### `[LIST] [METHOD] with [FUNCTION]`
 
@@ -536,6 +564,9 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `map [LIST] with [FUNCTION]` | `[LIST] の各項目を [FUNCTION] で変換する` |
 | `filter [LIST] with [FUNCTION]` | `[LIST] から [FUNCTION] が真になる項目を選ぶ` |
 | `reduce [LIST] with [FUNCTION] from [INITIAL]` | `[LIST] を [FUNCTION] で1つにまとめる 初期値 [INITIAL]` |
+| `for each item of [LIST]` | `[LIST] の各項目について繰り返す` |
+| `current item` | `現在の項目` |
+| `current item number` | `現在の番号` |
 | `[LIST] [METHOD] with [FUNCTION]` | `[LIST] の [METHOD] 関数 [FUNCTION]` |
 | `[LIST] [METHOD] with [FUNCTION] ?` | `[LIST] の [METHOD] 関数 [FUNCTION]` |
 | `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` | `[LIST] の [METHOD] 関数 [FUNCTION] 初期値 [INITIAL]` |
@@ -586,18 +617,26 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 map (filter [[1,2,3,4,5]] with [big]) with [double]
 ```
 
-同じ処理は、Structured Dataの `for each` でも書けます。結果をためるデータを用意し、1つずつ取り出して、選んで、足します。
+1項目ごとに複数のブロックを実行するときは、`for each item of` で囲みます。関数を作る必要はありません。同じ処理は、結果をためる変数 `result` を用意して、次のように書けます。
 
 ```text
-parse JSON [[1,2,3,4,5]] as [numbers]
-parse JSON [[]] as [result]
-for each in [numbers] at path [$] max [1000]
-  if <(current value JSON) > [3]> then
-    append JSON ((current value JSON) * (2)) to [result] at [$]
+set [result] to [[]]
+for each item of [[1,2,3,4,5]]
+  if <(current item) > [3]> then
+    set [result] to ((result) [concat] ((current item) * (2)))
 ```
 
+`for each item of` の中では、`current item` が項目、`current item number` が0から数えた番号を返します。
+
+- 入れ子では、いちばん内側の項目を返します。外側の項目も使うときは、内側に入る前に変数へ入れてください。
+- 中から呼び出した名前付き関数は別のスクリプトとして動くので、項目は引数で渡してください。
+- 独自ブロックの中の繰り返しを「このスクリプトを止める」で抜けると、呼び出し元で `current item` がその項目のまま残ることがあります。外側の繰り返しは、次の項目から正しい値に戻ります。
+
+関数を使うブロックの動作は、次のとおりです。
+
 - 関数の引数は、定義の順に使います。`map` と `filter` は1番目に項目、2番目の引数があれば0から数えた番号を渡します。`reduce` は1番目にそれまでの結果、2番目に項目を渡します。必須の引数が3つ以上ある関数は使えません。
-- 項目は、1つずつ順に処理します。配列は1000件までです。
+- 項目は、1つずつ順に処理します。件数の上限はありません。処理が0.5秒を超えると、1フレーム進めてから続けるので、画面が更新され、停止ボタンも効きます。その間に、ほかのスクリプトも動きます。
+- 別の名前付き関数の中で使うときは、その関数の呼び出しの制限時間（30秒）の中で、全体を終える必要があります。
 - `filter` に使う関数は、真か偽を返す必要があります。
 - 失敗した項目があると、そこで止まって空文字を返します。`last function error` に、0から数えた番号と理由が入ります。
 - 入れ子のブロックが失敗したときなど、配列が空文字のときは、`last function error` にその前の関数のエラーも入ります。

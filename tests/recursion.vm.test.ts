@@ -226,7 +226,7 @@ describe.skipIf(!hasPort()).each([
     /** Clicks the green flag and counts the frames until the script has finished. */
     async function run(expression: Node, {frames: slow = [], uncompilable = [], compileFunctions}: RunOptions = {}) {
       vi.stubGlobal('Scratch', {
-        BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
+        BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop'},
         ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
         Cast: {toString: String, toNumber: Number, toBoolean: Boolean},
         translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)

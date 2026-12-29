@@ -309,7 +309,7 @@ Calls a function with one input per argument, so variables and other blocks can 
 
 ### `map [LIST] with [FUNCTION]`
 
-Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0. The list can have up to 1000 items.
+Calls the function for each item of a JSON array, in order, and reports a JSON array of the results. The first argument of the function receives the item, and the second, if it has one, the number of the item from 0.
 
 | Property | Value |
 |---|---|
@@ -340,6 +340,34 @@ Combines the items of a JSON array into one value. The first argument of the fun
 | `LIST` | String, default: `[1,2,3]` |
 | `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
 | `INITIAL` | String, default: `0` |
+
+### `for each item of [LIST]`
+
+Runs the blocks inside it once for each item of a JSON array, in order. Inside it, `current item` and `current item number` report the item. The array is read once, at the start, and the number of items is not limited. When LIST is not a JSON array, the blocks inside do not run, and `last function error` says why.
+
+| Property | Value |
+|---|---|
+| Type | Loop |
+| Opcode | `forEachItem` |
+| `LIST` | String, default: `[1,2,3]` |
+
+### `current item`
+
+The item that `for each item of` is at; in nested loops, that of the innermost one. An object or an array is reported as JSON text. Empty outside a loop. A named function called in the loop runs as its own script, so give it the item as an argument.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `currentItem` |
+
+### `current item number`
+
+The number of the item, from 0, that `for each item of` is at; in nested loops, that of the innermost one. Empty outside a loop.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `currentItemNumber` |
 
 ### `[LIST] [METHOD] with [FUNCTION]`
 
@@ -553,18 +581,26 @@ Reports the most recent function error, or an empty string.
 map (filter [[1,2,3,4,5]] with [big]) with [double]
 ```
 
-`for each` of Structured Data can do the same: prepare data for the result, then take, check, and append one item at a time.
+To run several blocks for each item, put them inside `for each item of`. This does not need a function. With a variable `result` for the result, it can do the same:
 
 ```text
-parse JSON [[1,2,3,4,5]] as [numbers]
-parse JSON [[]] as [result]
-for each in [numbers] at path [$] max [1000]
-  if <(current value JSON) > [3]> then
-    append JSON ((current value JSON) * (2)) to [result] at [$]
+set [result] to [[]]
+for each item of [[1,2,3,4,5]]
+  if <(current item) > [3]> then
+    set [result] to ((result) [concat] ((current item) * (2)))
 ```
 
+Inside `for each item of`, `current item` reports the item and `current item number` its number, from 0.
+
+- In nested loops, they report the item of the innermost one. To use the outer item too, put it in a variable before the inner loop.
+- A named function called in the loop runs as its own script, so give it the item as an argument.
+- When a custom block leaves a loop with `stop this script`, `current item` can stay at that item in the script that called it. A loop around the call is right again from its next item.
+
+The blocks that use a function work like this:
+
 - The arguments of the function are used in the order of its definition. `map` and `filter` give the item to the first one, and the number of the item, from 0, to the second one if there is one. `reduce` gives the result so far to the first and the item to the second. A function with three or more required arguments cannot be used.
-- Items are handled one at a time, in order. The array can have up to 1000 items.
+- Items are handled one at a time, in order. The number of items is not limited. When handling them takes longer than 0.5 seconds, the block lets the project run a frame before it goes on, so the stage is redrawn and the stop button works. Other scripts run in between.
+- Inside another named function, the whole block has to finish within the 30 seconds that the call of that function can take.
 - A function used with `filter` must return true or false.
 - When an item fails, the block stops there and reports empty text. `last function error` has the number of the item, from 0, and the reason.
 - When the list is empty text, as after a nested block failed, `last function error` also quotes the function error before it.

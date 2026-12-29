@@ -74,4 +74,7 @@ export interface RuntimeLike {
 }
 export interface BlockUtilityLike {
     thread?: RuntimeThread;
+    /** State of this block that lasts while the blocks inside it run. */
+    stackFrame?: Record<string, unknown>;
+    startBranch?(branch: number, isLoop: boolean): void;
 }

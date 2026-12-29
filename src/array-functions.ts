@@ -2,13 +2,17 @@
  * The methods of a JavaScript array that take a function, with a named function as the callback.
  *
  * Items are never handled at the same time, so a function that changes a variable gives the same
- * result on every VM. While the calls settle at once, so does the whole array.
+ * result on every VM. While the calls settle at once, so does the whole array, unless that takes longer
+ * than `SLICE_MS`; the rest then runs on later frames. The number of items is not limited.
  */
 import type {FunctionDefinition} from './function-registry.js';
 import type {CallOutcome} from './function-dispatcher.js';
 
-/** The same limit as `for each` of Structured Data. */
-export const MAX_LIST_ITEMS = 1000;
+/**
+ * How long items are handled before the project gets a frame, so that the stage is redrawn and the stop
+ * button works. The VM gives a script that runs without screen refresh the same time.
+ */
+export const SLICE_MS = 500;
 
 export type ArrayOperation =
   | 'map' | 'flatMap' | 'filter' | 'find' | 'findIndex' | 'findLast' | 'findLastIndex' | 'some' | 'every'
@@ -24,7 +28,9 @@ export interface ArrayFunctionRequest {
   initial?: unknown;
   definition: Pick<FunctionDefinition, 'name' | 'parameters'>;
   call(args: Record<string, unknown>): CallOutcome;
-  /** Asked after waiting for a call: false when the calling script is gone, so no further item runs. */
+  /** Resolves after the next frame. */
+  nextFrame(): Promise<void>;
+  /** Asked after waiting for a call or a frame: false when the calling script is gone, so no further item runs. */
   isCallerRunning?(): boolean;
 }
 
@@ -38,11 +44,11 @@ type Method = Generator<Call, unknown, unknown>;
 
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 export function applyToList(request: ArrayFunctionRequest): CallOutcome {
-  const items = parseList(request.list, request.previousError, MAX_LIST_ITEMS);
+  const items = parseList(request.list, request.previousError);
   const names = argumentNames(request);
   return run(methodFor(request, items), ({values}) =>
     // Not a literal: an argument may be called `__proto__`.
-    request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request.isCallerRunning);
+    request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
 }
 
 function methodFor({operation, initial, definition: {name}}: ArrayFunctionRequest, items: readonly unknown[]): Method {
@@ -78,7 +84,8 @@ function methodFor({operation, initial, definition: {name}}: ArrayFunctionReques
       const results: unknown[] = [];
       for (const index of items.keys()) {
         const result = (yield forItem(index)) ?? null;
-        if (Array.isArray(result)) results.push(...(result as unknown[]));
+        // Not `push(...result)`: a long array does not fit in the arguments of one call.
+        if (Array.isArray(result)) for (const item of result as unknown[]) results.push(item);
         else results.push(result);
       }
       return results;
@@ -135,7 +142,8 @@ function methodFor({operation, initial, definition: {name}}: ArrayFunctionReques
           while (l < left.length && r < right.length) {
             merged.push((yield* compare(left[l], right[r])) > 0 ? right[r++] : left[l++]);
           }
-          merged.push(...left.slice(l), ...right.slice(r));
+          while (l < left.length) merged.push(left[l++]);
+          while (r < right.length) merged.push(right[r++]);
         }
         sorted = merged;
       }
@@ -157,44 +165,61 @@ function methodFor({operation, initial, definition: {name}}: ArrayFunctionReques
   return methods[operation]();
 }
 
-/** Makes the calls of a method one after another, and returns at once unless one has to be waited for. */
-function run(method: Method, call: (request: Call) => CallOutcome, isCallerRunning?: () => boolean): CallOutcome {
+/** Makes the calls of a method one after another, and returns at once unless a call or a frame has to be waited for. */
+function run(
+  method: Method,
+  call: (request: Call) => CallOutcome,
+  {nextFrame, isCallerRunning}: Pick<ArrayFunctionRequest, 'nextFrame' | 'isCallerRunning'>
+): CallOutcome {
+  let step: IteratorResult<Call, unknown>;
   let where = '';
-  const failed = (error: unknown): Error => {
-    const message = error instanceof Error ? error.message : String(error);
-    return new Error(where ? `${where}: ${message}` : message);
-  };
-  const advance = (given?: unknown): CallOutcome => {
-    try {
-      for (let step = method.next(given); ; ) {
-        if (step.done) return {state: 'fulfilled', value: step.value};
-        where = step.value.where;
-        const outcome = call(step.value);
-        if (outcome.state === 'pending') return {state: 'pending', promise: outcome.promise.then(resume, fail)};
-        if (outcome.state === 'rejected') throw outcome.error;
-        step = method.next(outcome.value);
-      }
-    } catch (error) {
-      return {state: 'rejected', error: failed(error)};
-    }
+  const take = (value?: unknown): void => {
+    step = method.next(value);
   };
   const fail = (error: unknown): never => {
-    throw failed(error);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(where ? `${where}: ${message}` : message);
   };
-  const resume = (value: unknown): unknown => {
-    if (isCallerRunning && !isCallerRunning()) throw new Error('The calling script was stopped.');
-    const outcome = advance(value);
-    if (outcome.state === 'fulfilled') return outcome.value;
-    if (outcome.state === 'rejected') throw outcome.error;
-    return outcome.promise;
+
+  /** Makes calls until something has to be waited for. Throws when one fails. */
+  const advance = (): (() => Promise<void>) | null => {
+    const started = performance.now();
+    while (!step.done) {
+      try {
+        where = step.value.where;
+        const outcome = call(step.value);
+        if (outcome.state === 'pending') return () => outcome.promise.then(take).catch(fail);
+        if (outcome.state === 'rejected') throw outcome.error;
+        take(outcome.value);
+      } catch (error) {
+        fail(error);
+      }
+      // Asked after a call, so that every turn makes progress.
+      if (!step.done && performance.now() - started > SLICE_MS) return nextFrame;
+    }
+    return null;
   };
-  return advance();
+  const finish = async (first: () => Promise<void>): Promise<unknown> => {
+    for (let wait: (() => Promise<void>) | null = first; wait; wait = advance()) {
+      await wait();
+      if (isCallerRunning && !isCallerRunning()) throw new Error('The calling script was stopped.');
+    }
+    return step.value;
+  };
+
+  try {
+    take();
+    const wait = advance();
+    return wait ? {state: 'pending', promise: finish(wait)} : {state: 'fulfilled', value: step!.value};
+  } catch (error) {
+    return {state: 'rejected', error: error as Error};
+  }
 }
 
 const EMPTY_LIST = 'The list is empty text. The function error before this was: ';
 
 /** Reads a JSON array from block text. */
-export function parseList(text: string, previousError = '', limit = Infinity): unknown[] {
+export function parseList(text: string, previousError = ''): unknown[] {
   // A block that failed reports empty text. The error may also be an older one, so it is only quoted.
   if (text === '' && previousError !== '') {
     throw new Error(previousError.startsWith(EMPTY_LIST) ? previousError : EMPTY_LIST + previousError);
@@ -206,9 +231,6 @@ export function parseList(text: string, previousError = '', limit = Infinity): u
     // Reported below, like any other value that is not an array.
   }
   if (!Array.isArray(list)) throw new Error('The list must be a JSON array, such as [1,2,3].');
-  if (list.length > limit) {
-    throw new Error(`The list has ${list.length} items; the limit is ${limit}.`);
-  }
   return list;
 }
 

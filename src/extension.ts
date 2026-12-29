@@ -37,7 +37,7 @@ import {
 import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget} from './runtime-types.js';
 
-type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT';
+type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP';
 type ArgumentTypeName = 'STRING' | 'NUMBER' | 'BOOLEAN';
 
 interface DefinitionArgument {
@@ -53,6 +53,8 @@ interface BlockDefinition {
   arguments: Record<string, DefinitionArgument>;
   /** The text and arguments are an example: each placed block has its own, in its mutation. */
   dynamic?: boolean;
+  /** The value depends on the script that asks, so a monitor on the stage would have nothing to show. */
+  disableMonitor?: boolean;
 }
 
 interface MenuDefinition {
@@ -119,9 +121,20 @@ export type NamedFunctionsExtensionDependencies = Omit<
 type Args = Record<string, unknown>;
 type Util = BlockUtilityLike & {stopThisScript?: () => void};
 
+/** One running `for each item of`, kept while the blocks inside it run. */
+interface ItemLoop {
+  items: readonly unknown[];
+  index: number;
+  /** How many loops of the script this one is inside. */
+  depth: number;
+}
+const ITEM_LOOP = 'namedFunctionsItemLoop';
+
 /** Block surface over the named-functions composition. */
 export class NamedFunctionsExtension implements TurboWarpExtension {
   private lastErrorMessage = '';
+  /** The loops each script is inside, innermost last. */
+  private readonly itemLoops = new WeakMap<object, ItemLoop[]>();
   private readonly givenScratch: ScratchApi | undefined;
   /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
   private get scratch(): ScratchApi {
@@ -406,6 +419,44 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return this.applyFunction('reduce', args, util);
   }
 
+  /** Runs the blocks inside it once for each item. The VM runs this again after them, with the same stack frame. */
+  public forEachItem(args: Args, util: Util): void {
+    const {stackFrame, thread} = util;
+    if (!stackFrame || !thread) return;
+    let loop = stackFrame[ITEM_LOOP] as ItemLoop | undefined;
+    let running = this.itemLoops.get(thread);
+    if (loop) {
+      loop.index += 1;
+    } else {
+      const items = this.fromList<unknown[]>(args, [], (list) => list);
+      if (!running) this.itemLoops.set(thread, (running = []));
+      loop = {items, index: 0, depth: running.length};
+      stackFrame[ITEM_LOOP] = loop;
+    }
+    if (!running) return;
+    // Also drops an inner loop that a custom block left with `stop this script`.
+    running.length = loop.depth;
+    if (loop.index < loop.items.length) {
+      running.push(loop);
+      util.startBranch?.(1, true);
+    } else {
+      delete stackFrame[ITEM_LOOP];
+    }
+  }
+
+  public currentItem(_args: Args, util?: Util): string | number | boolean {
+    const loop = this.innermostLoop(util);
+    return loop ? toScratchValue(loop.items[loop.index]) : '';
+  }
+
+  public currentItemNumber(_args: Args, util?: Util): number | '' {
+    return this.innermostLoop(util)?.index ?? '';
+  }
+
+  private innermostLoop(util?: Util): ItemLoop | undefined {
+    return util?.thread && this.itemLoops.get(util.thread)?.at(-1);
+  }
+
   // ---- methods of a JavaScript array ---------------------------------------------------------
 
   public arrayWithFunction(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean> {
@@ -590,8 +641,19 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         ...(operation === 'reduce' || operation === 'reduceRight' ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
         definition,
         call: (callArguments) => this.functions.callNow(name, callArguments, options),
+        nextFrame: () => this.nextFrame(),
         ...(caller ? {isCallerRunning: () => this.runtime.threads.includes(caller)} : {})
       });
+    });
+  }
+
+  private nextFrame(): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        this.runtime.off?.('AFTER_EXECUTE', done);
+        resolve();
+      };
+      this.runtime.on('AFTER_EXECUTE', done);
     });
   }
 
@@ -802,6 +864,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       )
     };
     if (block.blockType === 'HAT') scratchBlock.isEdgeActivated = false;
+    if (block.disableMonitor) scratchBlock.disableMonitor = true;
     return scratchBlock;
   }
 
