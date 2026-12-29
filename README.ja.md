@@ -57,7 +57,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.20.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.20.1
 ```
 
 ## クイックスタート
@@ -856,6 +856,7 @@ Composition APIをimportしても、単独のTurboWarp機能拡張は登録さ�
 
 - `createNamedFunctions` のオプション `compileFunctions`（既定は `true`）。コンパイラを使わない設定でも、「一気に」実行する関数をコンパイルし、呼び出したブロックの中で動かします。単独の拡張では、ページのURLに `named_functions_nocompile` を付けると無効になります。不具合の原因がコンパイラか作品かを切り分けるためのものです。
 - `createNamedFunctions` のオプション `timeoutMs`（1回の呼び出しの時間切れ。既定は30000ミリ秒）、`maxInFlight`（同時に動く `start` の数。既定8）、`maxRetainedPromises`（`await` 用に残す完了済み結果の数。既定256）、`setTimer` / `clearTimer`（タイマー関数の差し替え。テスト用）。
+- 定義は、作品が変わったときだけ読み直します。このため、作品のブロックが増えても、呼び出しの時間は延びません。VMを通した編集は、すべて変更として扱います。`blocks._blocks` を直接書き換えるツールは、VM自身のキャッシュのためと同じく、その後に `blocks.resetCache()` か `runtime.emitProjectChanged()` を呼んでください。`scan`、`schemas`、`tools`、`visible`、`resolve` が返すのは複製です。
 - `callNow(name, args, options)` は関数を呼び、すぐ `CallOutcome` を返します。`{state: 'fulfilled', value}`・`{state: 'rejected', error}`・`{state: 'pending', promise}` のいずれかです。TurboWarp Plus のVMでは、待たない関数は返った時点で完了しています。
 - `runsSynchronously` は、関数が再帰でき、呼び出しがそのブロックの中で動けるとき（TurboWarp Plus のVM）に `true` です。画面を更新しながら実行する関数と、コンパイルできない関数をコンパイルされていないスクリプトから呼んだときは、このときも後のフレームで結果が返ります。
 - ハットの `RUN` フィールドが `frames` なら画面を更新しながら、`instant` か、フィールドがなければ一気に実行します。`upgradeLegacyRunModes` は、フィールドのないハットに `instant` を書き込みます。

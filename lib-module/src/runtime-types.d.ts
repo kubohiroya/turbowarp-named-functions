@@ -27,6 +27,10 @@ export interface RuntimeTarget {
     getName?(): string;
     blocks: {
         _blocks: Record<string, SerializedBlock>;
+        /** The VM's own caches of these blocks. `scripts` is a new object after every change of a block. */
+        _cache?: {
+            scripts?: object;
+        };
     };
 }
 export interface RuntimeThread {
@@ -70,6 +74,8 @@ export interface RuntimeLike {
     startHats(opcode: string, matchFields?: Record<string, string>): RuntimeThread[] | undefined;
     getThreadExecutionPort?(): ThreadExecutionPort;
     on(event: string, listener: (...args: unknown[]) => void): void;
+    /** As `on`, but called before the listeners already there. */
+    prependListener?(event: string, listener: (...args: unknown[]) => void): void;
     off?(event: string, listener: (...args: unknown[]) => void): void;
 }
 export interface BlockUtilityLike {
