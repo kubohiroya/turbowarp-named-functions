@@ -78,6 +78,8 @@ export interface CallOptions {
    * nested calls and detects reentrant ones.
    */
   caller?: RuntimeThread;
+  /** The sprite, clone, or stage to call as when no script of it is running. Ignored with `caller`. */
+  target?: RuntimeTarget;
   /** Refuse functions that are not exported as tools (for calls chosen by a model). */
   exportedOnly?: boolean;
 }
@@ -151,6 +153,8 @@ export interface NamedFunctions {
   readonly runsSynchronously: boolean;
   /** Starts a function and returns a reference to await later. */
   start(callee: string | FunctionRef, args: unknown, options?: CallOptions): PromiseRef;
+  /** A reference to await a promise made elsewhere, kept and dropped like that of a started call. */
+  adopt(promise: Promise<unknown>): PromiseRef;
   await(ref: unknown): Promise<unknown>;
   /** Waits for every reference; failed ones become `{"$error": message}` in place. */
   awaitAll(refs: unknown): Promise<unknown[]>;
@@ -265,7 +269,7 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public callNow(callee: string | FunctionRef, given: unknown, options: CallOptions = {}): CallOutcome {
-    const caller = options.caller?.target;
+    const caller = options.caller ? options.caller.target : options.target;
     let resolved: ResolvedFunction | undefined;
     try {
       resolved = this.find(callee, caller);
@@ -305,10 +309,13 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public start(callee: string | FunctionRef, args: unknown, options: CallOptions = {}): PromiseRef {
-    const id = `p_${this.nextPromiseId++}`;
-    const promise = this.acquireSlot().then(() =>
+    return this.adopt(this.acquireSlot().then(() =>
       this.call(callee, args, options).finally(() => this.releaseSlot())
-    );
+    ));
+  }
+
+  public adopt(promise: Promise<unknown>): PromiseRef {
+    const id = `p_${this.nextPromiseId++}`;
     const entry: PromiseEntry = {promise, settled: false};
     promise.then(
       () => (entry.settled = true),

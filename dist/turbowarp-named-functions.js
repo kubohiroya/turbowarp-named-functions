@@ -1484,6 +1484,36 @@ function offerDefinitionBlocks(runtime, port) {
 	};
 }
 //#endregion
+//#region src/function-calls-port.ts
+/**
+* Where another extension finds, on the VM's runtime, the functions of the project: to read the script of
+* one and to call one when no script of the caller is running any more, such as when work that a script
+* started has finished.
+*/
+var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+/** Reads `function argument [a]` with typed text, or a block that stands for one argument. */
+function readArgumentBlock(block, blocks, opcodes) {
+	if (block.opcode === opcodes.named) {
+		const info = block.mutation?.blockInfo;
+		return typeof info?.argumentName === "string" ? info.argumentName : void 0;
+	}
+	if (block.opcode !== opcodes.path) return void 0;
+	try {
+		const path = readLiteralInput(block, blocks, "PATH").trim();
+		return path === "" || path.includes(".") ? void 0 : path;
+	} catch {
+		return;
+	}
+}
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerFunctionCalls(runtime, port) {
+	const holder = runtime;
+	holder[FUNCTION_CALLS_PORT] = port;
+	return () => {
+		if (holder[FUNCTION_CALLS_PORT] === port) delete holder[FUNCTION_CALLS_PORT];
+	};
+}
+//#endregion
 //#region src/function-value-port.ts
 /**
 * Where another extension finds, on the VM's runtime, the value of the function that a `function` block
@@ -3637,7 +3667,7 @@ var NamedFunctionsImpl = class {
 		return outcomeToPromise(this.callNow(callee, args, options));
 	}
 	callNow(callee, given, options = {}) {
-		const caller = options.caller?.target;
+		const caller = options.caller ? options.caller.target : options.target;
 		let resolved;
 		try {
 			resolved = this.find(callee, caller);
@@ -3673,8 +3703,10 @@ var NamedFunctionsImpl = class {
 		});
 	}
 	start(callee, args, options = {}) {
+		return this.adopt(this.acquireSlot().then(() => this.call(callee, args, options).finally(() => this.releaseSlot())));
+	}
+	adopt(promise) {
 		const id = `p_${this.nextPromiseId++}`;
-		const promise = this.acquireSlot().then(() => this.call(callee, args, options).finally(() => this.releaseSlot()));
 		const entry = {
 			promise,
 			settled: false
@@ -3916,6 +3948,7 @@ var NamedFunctionsExtension = class {
 			}
 		});
 		this.withdrawSchemas = offerSchemas(this.runtime, { schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, "schema", false, { resolveSchema })) });
+		this.withdrawFunctionCalls = this.offerCalls();
 		this.upgradeHats();
 		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.on("PROJECT_CHANGED", this.upgradeHats);
@@ -3930,6 +3963,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawDefinitionBlocks();
 		this.withdrawFunctionValues();
 		this.withdrawSchemas();
+		this.withdrawFunctionCalls();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
@@ -4199,6 +4233,35 @@ var NamedFunctionsExtension = class {
 	}
 	lastError() {
 		return this.lastErrorMessage;
+	}
+	offerCalls() {
+		const opcodes = {
+			path: this.inProject(`${extensionConfig.id}_functionArgument`),
+			named: this.inProject(NAMED_ARGUMENT_OPCODE)
+		};
+		const targetOf = (id) => this.runtime.getTargetById?.(id);
+		return offerFunctionCalls(this.runtime, {
+			returnOpcode: this.inProject(`${extensionConfig.id}_returnValue`),
+			argumentName: (block, blocks) => readArgumentBlock(block, blocks, opcodes),
+			resolve: (callee, targetId) => {
+				const target = targetOf(targetId);
+				const definition = target && this.functions.resolve(callee, target)?.definition;
+				if (!definition?.target.id) return void 0;
+				const { name, blockId, parameters, returns } = definition;
+				return {
+					name,
+					blockId,
+					targetId: definition.target.id,
+					parameters,
+					...returns ? { returns } : {}
+				};
+			},
+			call: (callee, args, targetId) => {
+				const target = targetOf(targetId);
+				return target ? this.functions.call(callee, args, { target }) : Promise.reject(/* @__PURE__ */ new Error("The sprite that asked for this call is gone."));
+			},
+			adopt: (promise) => this.functions.adopt(promise)
+		});
 	}
 	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
 	followLanguage() {

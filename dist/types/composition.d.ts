@@ -24,6 +24,8 @@ export interface CallOptions {
      * nested calls and detects reentrant ones.
      */
     caller?: RuntimeThread;
+    /** The sprite, clone, or stage to call as when no script of it is running. Ignored with `caller`. */
+    target?: RuntimeTarget;
     /** Refuse functions that are not exported as tools (for calls chosen by a model). */
     exportedOnly?: boolean;
 }
@@ -93,6 +95,8 @@ export interface NamedFunctions {
     readonly runsSynchronously: boolean;
     /** Starts a function and returns a reference to await later. */
     start(callee: string | FunctionRef, args: unknown, options?: CallOptions): PromiseRef;
+    /** A reference to await a promise made elsewhere, kept and dropped like that of a started call. */
+    adopt(promise: Promise<unknown>): PromiseRef;
     await(ref: unknown): Promise<unknown>;
     /** Waits for every reference; failed ones become `{"$error": message}` in place. */
     awaitAll(refs: unknown): Promise<unknown[]>;

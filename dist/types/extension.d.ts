@@ -50,6 +50,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawDefinitionBlocks;
     private readonly withdrawFunctionValues;
     private readonly withdrawSchemas;
+    private readonly withdrawFunctionCalls;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -135,6 +136,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     isSettled(args: Args): boolean;
     isDefined(args: Args, util?: Util): boolean;
     lastError(): string;
+    private offerCalls;
     /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
     private followLanguage;
     /** Registers every data editor; the returned function removes them all. */
