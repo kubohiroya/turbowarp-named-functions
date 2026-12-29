@@ -3,6 +3,50 @@
   "id": "kubohiroyanamedfunctions",
   "blocks": [
     {
+      "opcode": "arrayCopyWithin",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "END",
+          "type": "STRING"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "START",
+          "type": "STRING"
+        },
+        {
+          "id": "TARGET",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayFill",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "END",
+          "type": "STRING"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "START",
+          "type": "STRING"
+        },
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "arrayForEach",
       "blockType": "COMMAND",
       "arguments": [
@@ -18,6 +62,16 @@
       ]
     },
     {
+      "opcode": "arrayFromValue",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "arrayIncludes",
       "blockType": "BOOLEAN",
       "arguments": [
@@ -25,6 +79,16 @@
           "id": "LIST",
           "type": "STRING"
         },
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayIsArray",
+      "blockType": "BOOLEAN",
+      "arguments": [
         {
           "id": "VALUE",
           "type": "STRING"
@@ -80,6 +144,29 @@
         },
         {
           "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arraySearchFrom",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "METHOD",
+          "type": "STRING",
+          "menu": "arraySearchMethods"
+        },
+        {
+          "id": "START",
           "type": "STRING"
         },
         {
@@ -617,6 +704,10 @@
     },
     {
       "id": "arrayReduceMethods",
+      "acceptReporters": false
+    },
+    {
+      "id": "arraySearchMethods",
       "acceptReporters": false
     },
     {

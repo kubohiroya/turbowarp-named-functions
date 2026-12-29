@@ -24,7 +24,7 @@ export interface ArrayFunctionRequest {
   list: string;
   /** `last function error` before this block: the likely reason for a list that is empty text. */
   previousError?: string;
-  /** Where `reduce` and `reduceRight` start. */
+  /** Where `reduce` and `reduceRight` start. Left out, they start with their first item. */
   initial?: unknown;
   definition: Pick<FunctionDefinition, 'name' | 'parameters'>;
   call(args: Record<string, unknown>): CallOutcome;
@@ -51,7 +51,8 @@ export function applyToList(request: ArrayFunctionRequest): CallOutcome {
     request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
 }
 
-function methodFor({operation, initial, definition: {name}}: ArrayFunctionRequest, items: readonly unknown[]): Method {
+function methodFor(request: ArrayFunctionRequest, items: readonly unknown[]): Method {
+  const {operation, initial, definition: {name}} = request;
   const expected = (what: string, value: unknown) =>
     new Error(`${operation} needs ${what} from ${name}, not ${JSON.stringify(value ?? null)}.`);
   const forItem = (index: number): Call => ({values: [items[index], index], where: `Item ${index} (from 0)`});
@@ -71,6 +72,16 @@ function methodFor({operation, initial, definition: {name}}: ArrayFunctionReques
   const compare = function* (left: unknown, right: unknown): Generator<Call, number, unknown> {
     const result = yield {values: [left, right], where: `Comparing ${JSON.stringify(left)} and ${JSON.stringify(right)}`};
     if (typeof result !== 'number') throw expected('a number', result);
+    return result;
+  };
+
+  const reduce = function* (order: number[]): Method {
+    let result = initial;
+    if (!Object.hasOwn(request, 'initial')) {
+      if (order.length === 0) throw new Error(`${operation} of an empty array needs an initial value.`);
+      result = items[order.shift()!];
+    }
+    for (const index of order) result = yield {...forItem(index), values: [result, items[index]]};
     return result;
   };
 
@@ -149,18 +160,8 @@ function methodFor({operation, initial, definition: {name}}: ArrayFunctionReques
       }
       return sorted;
     },
-    *reduce() {
-      let result = initial;
-      for (const index of items.keys()) result = yield {...forItem(index), values: [result, items[index]]};
-      return result;
-    },
-    *reduceRight() {
-      let result = initial;
-      for (let index = items.length - 1; index >= 0; index--) {
-        result = yield {...forItem(index), values: [result, items[index]]};
-      }
-      return result;
-    }
+    reduce: () => reduce([...items.keys()]),
+    reduceRight: () => reduce([...items.keys()].reverse())
   };
   return methods[operation]();
 }

@@ -19,7 +19,7 @@ export interface ArrayFunctionRequest {
     list: string;
     /** `last function error` before this block: the likely reason for a list that is empty text. */
     previousError?: string;
-    /** Where `reduce` and `reduceRight` start. */
+    /** Where `reduce` and `reduceRight` start. Left out, they start with their first item. */
     initial?: unknown;
     definition: Pick<FunctionDefinition, 'name' | 'parameters'>;
     call(args: Record<string, unknown>): CallOutcome;

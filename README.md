@@ -61,7 +61,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.18.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.19.0
 ```
 
 Standalone bundle:
@@ -371,14 +371,14 @@ The number of the item, from 0, that `for each item of` is at; in nested loops, 
 
 ### `[LIST] [METHOD] with [FUNCTION]`
 
-Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. It can have up to 1000 items.
+Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. It can have up to 1000 items. `reduce` and `reduceRight` start with the first item they reach, so an empty array is an error; use the block with INITIAL to start from another value.
 
 | Property | Value |
 |---|---|
 | Type | Reporter |
 | Opcode | `arrayWithFunction` |
 | `LIST` | String, default: `[1,2,3]` |
-| `METHOD` | String, default: `find`, choices: `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `groupBy`, `toSorted` (sort) |
+| `METHOD` | String, default: `find`, choices: `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `groupBy`, `toSorted` (sort), `reduce`, `reduceRight` |
 | `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
 
 ### `[LIST] [METHOD] with [FUNCTION] ?`
@@ -419,25 +419,25 @@ Calls the function for each item, in order, and ignores what it returns.
 
 ### `[LIST] [METHOD]`
 
-`length` is the number of items. `sort` and `reverse` report a new array, as `toSorted` and `toReversed` do in JavaScript. Without a function, `sort` compares items as text, so [10,9,1] becomes [1,10,9]; to sort numbers, use the block with a function. `keys` reports the item numbers, and `entries` pairs of number and item.
+`length` is the number of items. `sort` and `reverse` report a new array, as `toSorted` and `toReversed` do in JavaScript. Without a function, `sort` compares items as text, so [10,9,1] becomes [1,10,9]; to sort numbers, use the block with a function. `keys` reports the item numbers, and `entries` pairs of number and item. `pop` and `shift` report the array without its last or first item; to read that item, use `at` with -1 or 0. `values` reports the items, `toString` joins them with commas, and `toLocaleString` does so with numbers written as in the language of the browser.
 
 | Property | Value |
 |---|---|
 | Type | Reporter |
 | Opcode | `arrayPlain` |
 | `LIST` | String, default: `[1,2,3]` |
-| `METHOD` | String, default: `length`, choices: `length`, `toReversed` (reverse), `toSorted` (sort), `keys`, `entries` |
+| `METHOD` | String, default: `length`, choices: `length`, `pop`, `shift`, `toReversed` (reverse), `toSorted` (sort), `keys`, `values`, `entries`, `toString`, `toLocaleString` |
 
 ### `[LIST] [METHOD] [VALUE]`
 
-Calls an array method that takes one value. `at`: the item with this number from 0; a negative number counts from the end. `indexOf` and `lastIndexOf`: the number of the item equal to VALUE, or -1. `concat`: the array with VALUE added at the end; the items of VALUE when it is an array. `join`: the items as text, with VALUE between them. `flat`: nested arrays opened up, VALUE levels deep. VALUE is read as JSON, so 1 is a number and "1" is text; anything else is text. Arrays and objects are equal when their contents are.
+Calls an array method that takes one value. `at`: the item with this number from 0; a negative number counts from the end. `indexOf` and `lastIndexOf`: the number of the item equal to VALUE, or -1. `concat`: the array with VALUE added at the end; the items of VALUE when it is an array. `join`: the items as text, with VALUE between them. `flat`: nested arrays opened up, VALUE levels deep. VALUE is read as JSON, so 1 is a number and "1" is text; anything else is text. Arrays and objects are equal when their contents are. `push` and `unshift`: the array with VALUE as one more item at the end or at the start, also when it is an array.
 
 | Property | Value |
 |---|---|
 | Type | Reporter |
 | Opcode | `arrayWithValue` |
 | `LIST` | String, default: `[1,2,3]` |
-| `METHOD` | String, default: `indexOf`, choices: `at`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` |
+| `METHOD` | String, default: `indexOf`, choices: `at`, `push`, `unshift`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` |
 | `VALUE` | String, default: `2` |
 
 ### `[LIST] includes [VALUE] ?`
@@ -487,6 +487,65 @@ Reports a new array in which the item with number INDEX from 0 is VALUE, as `wit
 | `LIST` | String, default: `[1,2,3]` |
 | `INDEX` | String, default: `0` |
 | `VALUE` | String, default: `9` |
+
+### `[LIST] [METHOD] [VALUE] from item [START]`
+
+The number of the item equal to VALUE, or -1. `indexOf` looks from number START to the end, and `lastIndexOf` from number START back to the first item. Numbers start at 0, and negative ones count from the end. An empty START searches the whole array.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arraySearchFrom` |
+| `LIST` | String, default: `[1,2,1]` |
+| `METHOD` | String, default: `indexOf`, choices: `indexOf`, `lastIndexOf` |
+| `VALUE` | String, default: `1` |
+| `START` | String, default: `1` |
+
+### `[LIST] fill [VALUE] from [START] to [END]`
+
+Reports a new array in which the items from number START up to, but not including, number END are VALUE. Numbers start at 0, and negative ones count from the end. An empty START or END means the start or the end of the array.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayFill` |
+| `LIST` | String, default: `[1,2,3]` |
+| `VALUE` | String, default: `0` |
+| `START` | String, default: `0` |
+| `END` | String, default: `` |
+
+### `[LIST] copyWithin to [TARGET] from [START] to [END]`
+
+Reports a new array of the same length, in which the items from number START up to, but not including, number END are written over those from number TARGET on. Numbers start at 0, and negative ones count from the end. An empty END means the end of the array.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayCopyWithin` |
+| `LIST` | String, default: `[1,2,3,4,5]` |
+| `TARGET` | String, default: `0` |
+| `START` | String, default: `3` |
+| `END` | String, default: `` |
+
+### `array from [VALUE]`
+
+Makes an array, as `Array.from` does in JavaScript: the characters of a text, or, from {"length":3}, an array of three empty (null) items. With `keys`, that gives the numbers from 0 to 2. An array is reported as it is.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `arrayFromValue` |
+| `VALUE` | String, default: `abc` |
+
+### `[VALUE] is an array ?`
+
+Whether VALUE is a JSON array, as `Array.isArray` tells in JavaScript.
+
+| Property | Value |
+|---|---|
+| Type | Boolean |
+| Opcode | `arrayIsArray` |
+| `VALUE` | String, default: `[1,2,3]` |
 
 ### `start function [NAME] with [ARGS]`
 
@@ -654,36 +713,38 @@ In a `define schema` stack, write `property [compare] function args [number, num
 
 ## JavaScript array methods
 
-The instance methods of `Array` work on JSON arrays. The menus use the names of the [JavaScript reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array).
+The methods of `Array` in JavaScript work on JSON arrays. The menus use the names of the [JavaScript reference](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array).
 
 | Methods | Block |
 |---|---|
-| `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `toSorted` (sort), `Object.groupBy` | `[LIST] [METHOD] with [FUNCTION]` |
+| `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `toSorted` (sort), `Object.groupBy`, `reduce` and `reduceRight` without an initial value | `[LIST] [METHOD] with [FUNCTION]` |
 | `some`, `every` | `[LIST] [METHOD] with [FUNCTION] ?` |
-| `reduce`, `reduceRight` | `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` |
+| `reduce`, `reduceRight` with an initial value | `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` |
 | `forEach` | `[LIST] forEach [FUNCTION]` |
-| `length`, `toReversed` (reverse), `toSorted` (sort) without a function, `keys`, `entries` | `[LIST] [METHOD]` |
-| `at`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` | `[LIST] [METHOD] [VALUE]` |
+| `length`, `toReversed` (reverse), `toSorted` (sort) without a function, `keys`, `values`, `entries`, `pop`, `shift`, `toString`, `toLocaleString` | `[LIST] [METHOD]` |
+| `at`, `push`, `unshift`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` | `[LIST] [METHOD] [VALUE]` |
 | `includes` | `[LIST] includes [VALUE] ?` |
-| `slice`, `toSpliced` (splice), `with` | One block each |
+| `indexOf`, `lastIndexOf` with an item to start at | `[LIST] [METHOD] [VALUE] from item [START]` |
+| `slice`, `toSpliced` (splice), `with`, `fill`, `copyWithin`, `Array.from`, `Array.isArray` | One block each |
 
-These methods have no block:
+Combine blocks for these:
 
-| Methods | Use instead |
+| JavaScript | With blocks |
 |---|---|
-| `push`, `unshift` | `concat`, `splice` |
-| `pop`, `shift` | `at` for the item, `slice` for the rest |
-| `fill`, `copyWithin` | `map`, `splice` |
-| `values`, `toString`, `toLocaleString` | The array itself, `join` |
+| `Array.of(1, 2)` | Write `[1,2]`, or add items with `push` |
+| `Array.from({length: n}, f)` | `map` over the `keys` of `array from` |
+| `includes(value, start)` | `includes` on the result of `slice` |
+| The items that `pop()`, `shift()`, or `splice()` returns | Read them first with `at` or `slice` |
+| `Array.fromAsync` | `await all` |
 
 Differences from JavaScript:
 
-- An array is a value, so the given array never changes. `sort`, `reverse`, and `splice` work as `toSorted`, `toReversed`, and `toSpliced`, which report a new array.
+- An array is a value, so the given array never changes. `sort`, `reverse`, and `splice` work as `toSorted`, `toReversed`, and `toSpliced`, which report a new array. `push`, `pop`, `unshift`, `shift`, `fill`, and `copyWithin` report a new array too, as it is after the change. To change the array in a variable, set the variable to the result.
 - `includes`, `indexOf`, and `lastIndexOf` compare objects and arrays by their contents.
 - A function receives at most two arguments: the item and its number, or for `reduce` the result so far and the item. It does not receive the array.
 - A function that has to return true or false fails with any other value, and the function of `sort` must return a number.
-- `reduce` and `reduceRight` need an initial value.
-- `join` writes nested arrays and objects as JSON text.
+- `join`, `toString`, and `toLocaleString` write nested arrays and objects as JSON text.
+- `Array.from` treats a number as text: `123` gives `["1","2","3"]`.
 - "Not found" is empty text. Use `findIndex` to tell it from an item that is empty text.
 
 The earlier `map`, `filter`, and `reduce` blocks keep working. Only the new blocks accept a function value, so that saved projects keep their shape.

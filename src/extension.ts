@@ -1,5 +1,7 @@
 import {applyToList, parseList, type ArrayOperation} from './array-functions.js';
-import {includes, plainMethod, slice, toSpliced, valueMethod, withItem} from './array-methods.js';
+import {
+  arrayFrom, copyWithin, fill, includes, isArray, plainMethod, searchFrom, slice, toSpliced, valueMethod, withItem
+} from './array-methods.js';
 import {callBlockText, callShapeOf, collectArguments, label, readCallShape, type CallShape} from './call-inputs.js';
 import {offerCallBlocks} from './call-block-port.js';
 import {
@@ -502,6 +504,27 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return this.fromList(args, '', (items, text) => JSON.stringify(withItem(items, text('INDEX'), text('VALUE'))));
   }
 
+  public arraySearchFrom(args: Args): number | '' {
+    return this.fromList<number | ''>(args, '', (items, text) => searchFrom(items, text('METHOD'), text('VALUE'), text('START')));
+  }
+
+  public arrayFill(args: Args): string {
+    return this.fromList(args, '', (items, text) => JSON.stringify(fill(items, text('VALUE'), text('START'), text('END'))));
+  }
+
+  public arrayCopyWithin(args: Args): string {
+    return this.fromList(args, '', (items, text) =>
+      JSON.stringify(copyWithin(items, text('TARGET'), text('START'), text('END'))));
+  }
+
+  public arrayFromValue(args: Args): string {
+    return this.guard('', () => JSON.stringify(arrayFrom(this.scratch.Cast.toString(args.VALUE))));
+  }
+
+  public arrayIsArray(args: Args): boolean {
+    return isArray(this.scratch.Cast.toString(args.VALUE));
+  }
+
   /** A function as a value: JSON text that a variable can hold and every block here can call. */
   public functionReference(args: Args, util?: Util): string {
     return this.guard('', () =>
@@ -638,7 +661,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         operation,
         list: this.scratch.Cast.toString(args.LIST),
         previousError: this.lastErrorMessage,
-        ...(operation === 'reduce' || operation === 'reduceRight' ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
+        ...((operation === 'reduce' || operation === 'reduceRight') && 'INITIAL' in args ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
         definition,
         call: (callArguments) => this.functions.callNow(name, callArguments, options),
         nextFrame: () => this.nextFrame(),
