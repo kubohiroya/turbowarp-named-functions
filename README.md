@@ -61,7 +61,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.18.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.19.0
 ```
 
 Standalone bundle:
