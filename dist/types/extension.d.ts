@@ -55,6 +55,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawFunctionValues;
     private readonly withdrawSchemas;
     private readonly withdrawFunctionCalls;
+    private readonly withdrawBlockNotes;
     private readonly withdrawCompiledCalls;
     private unregisterFixedInputEditors;
     /**
@@ -164,6 +165,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private showWarnings;
     /** By the block, for the sprite that is edited. */
     private warningTexts;
+    private issuesOf;
     /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
     private followLanguage;
     /** Registers every data editor; the returned function removes them all. */

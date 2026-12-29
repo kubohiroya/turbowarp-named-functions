@@ -4683,6 +4683,21 @@ function messageOf$1(error) {
 	return error instanceof Error ? error.message : String(error);
 }
 //#endregion
+//#region src/block-notes-port.ts
+/**
+* Where an editor finds, on the VM's runtime, what is wrong with the blocks of any sprite, to list it for the
+* whole project. This extension draws its own icons on the blocks, so a reader does not mark them again.
+*/
+var BLOCK_NOTES_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/block-notes/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerBlockNotes(runtime, port) {
+	const holder = runtime;
+	holder[BLOCK_NOTES_PORT] = port;
+	return () => {
+		if (holder[BLOCK_NOTES_PORT] === port) delete holder[BLOCK_NOTES_PORT];
+	};
+}
+//#endregion
 //#region src/block-warnings.ts
 /** Keeps the warnings of this extension apart from those of others on the same block. */
 var WARNING_ID = "kubohiroyanamedfunctions";
@@ -4892,10 +4907,18 @@ function closureIssues(blocks, anonymousFunctionOpcode, argumentsOf) {
 	return issues;
 }
 var fieldOf = (block, name) => String(block.fields?.[name]?.value ?? "");
+/** Only one of the two is always a mistake. */
+var isClosureError = ({ kind }) => kind === "custom-block-argument";
 /** Lines, as the bubble of a block does not wrap its text. */
-function closureIssueText({ kind, name }, japanese) {
-	if (kind === "custom-block-argument") return japanese ? `エラー: 無名関数の中では、ブロック定義の引数「${name}」を読めません。\n値は0になります。先に変数へ入れるか、「関数を定義する」の引数を使ってください。` : `Error: an anonymous function cannot read "${name}", an argument of a custom block.\nIt is 0 here. Keep it in a variable first, or use an argument of "define function".`;
-	return japanese ? `警告: 変数「${name}」を変えても、引数「${name}」は変わりません。\n変数はすべての呼び出しで共有され、関数ごとの状態にはなりません。` : `Warning: this changes the variable "${name}", not the argument "${name}".\nEvery call shares the variable; a function has no state of its own.`;
+function closureIssueMessage({ kind, name }, japanese) {
+	if (kind === "custom-block-argument") return japanese ? `無名関数の中では、ブロック定義の引数「${name}」を読めません。\n値は0になります。先に変数へ入れるか、「関数を定義する」の引数を使ってください。` : `An anonymous function cannot read "${name}", an argument of a custom block.\nIt is 0 here. Keep it in a variable first, or use an argument of "define function".`;
+	return japanese ? `変数「${name}」を変えても、引数「${name}」は変わりません。\n変数はすべての呼び出しで共有され、関数ごとの状態にはなりません。` : `This changes the variable "${name}", not the argument "${name}".\nEvery call shares the variable; a function has no state of its own.`;
+}
+/** The message for the bubble, whose icon looks the same for both. */
+function closureIssueText(issue, japanese) {
+	const level = isClosureError(issue) ? japanese ? "エラー" : "Error" : japanese ? "警告" : "Warning";
+	const message = closureIssueMessage(issue, japanese);
+	return `${level}: ${message.charAt(0).toLowerCase()}${message.slice(1)}`;
 }
 //#endregion
 //#region src/extension.ts
@@ -5039,6 +5062,15 @@ var NamedFunctionsExtension = class {
 		});
 		this.withdrawSchemas = offerSchemas(this.runtime, { schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, "schema", false, { resolveSchema })) });
 		this.withdrawFunctionCalls = this.offerCalls();
+		this.withdrawBlockNotes = offerBlockNotes(this.runtime, { notes: (targetId, locale) => {
+			const target = this.runtime.getTargetById?.(targetId);
+			const japanese = isJapanese({ language: locale });
+			return target ? this.issuesOf(target).map((issue) => ({
+				blockId: issue.blockId,
+				message: closureIssueMessage(issue, japanese),
+				level: isClosureError(issue) ? "problem" : "caution"
+			})) : [];
+		} });
 		this.withdrawCompiledCalls = deps.compiler && offerCompiledCalls({
 			runtime: this.runtime,
 			parts: deps.compiler,
@@ -5075,6 +5107,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawFunctionValues();
 		this.withdrawSchemas();
 		this.withdrawFunctionCalls();
+		this.withdrawBlockNotes();
 		this.withdrawCompiledCalls?.();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
@@ -5464,8 +5497,11 @@ var NamedFunctionsExtension = class {
 		const target = this.runtime.getEditingTarget?.();
 		if (!target) return /* @__PURE__ */ new Map();
 		const japanese = isJapanese(this.scratch.translate);
+		return new Map(this.issuesOf(target).map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
+	}
+	issuesOf(target) {
 		const named = new Map(this.functions.scan().functions.filter((definition) => sameSprite(definition.target, target)).map(({ blockId, parameters }) => [blockId, Object.keys(parameters.properties ?? {})]));
-		return new Map(closureIssues(target.blocks._blocks, this.inProject(ANONYMOUS_FUNCTION_OPCODE), ({ id }) => named.get(id) ?? []).map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
+		return closureIssues(target.blocks._blocks, this.inProject(ANONYMOUS_FUNCTION_OPCODE), ({ id }) => named.get(id) ?? []);
 	}
 	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
 	followLanguage() {

@@ -41,8 +41,9 @@ import {
 } from './composition.js';
 import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import {runningAnonymousBlock} from './anonymous-functions.js';
+import {offerBlockNotes} from './block-notes-port.js';
 import {showBlockWarnings, type BlockWarnings} from './block-warnings.js';
-import {closureIssues, closureIssueText} from './closure-issues.js';
+import {closureIssueMessage, closureIssues, closureIssueText, isClosureError, type ClosureIssue} from './closure-issues.js';
 import {capture, freeReads, parametersOf, readVisibleArgument, type ClosureOpcodes} from './closures.js';
 import {readFunctionRef} from './function-reference.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, RuntimeThread} from './runtime-types.js';
@@ -209,6 +210,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawFunctionValues: () => void;
   private readonly withdrawSchemas: () => void;
   private readonly withdrawFunctionCalls: () => void;
+  private readonly withdrawBlockNotes: () => void;
   private readonly withdrawCompiledCalls: (() => void) | undefined;
   private unregisterFixedInputEditors: () => void;
   /**
@@ -277,6 +279,17 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, 'schema', false, {resolveSchema}))
     });
     this.withdrawFunctionCalls = this.offerCalls();
+    this.withdrawBlockNotes = offerBlockNotes(this.runtime, {
+      notes: (targetId, locale) => {
+        const target = this.runtime.getTargetById?.(targetId);
+        const japanese = isJapanese({language: locale});
+        return target ? this.issuesOf(target).map((issue) => ({
+          blockId: issue.blockId,
+          message: closureIssueMessage(issue, japanese),
+          level: isClosureError(issue) ? 'problem' : 'caution'
+        })) : [];
+      }
+    });
     this.withdrawCompiledCalls = deps.compiler && offerCompiledCalls({
       runtime: this.runtime,
       parts: deps.compiler,
@@ -311,6 +324,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawFunctionValues();
     this.withdrawSchemas();
     this.withdrawFunctionCalls();
+    this.withdrawBlockNotes();
     this.withdrawCompiledCalls?.();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
@@ -798,11 +812,14 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const target = this.runtime.getEditingTarget?.();
     if (!target) return new Map();
     const japanese = isJapanese(this.scratch.translate);
+    return new Map(this.issuesOf(target).map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
+  }
+
+  private issuesOf(target: RuntimeTarget): ClosureIssue[] {
     const named = new Map(this.functions.scan().functions
       .filter((definition) => sameSprite(definition.target, target))
       .map(({blockId, parameters}) => [blockId, Object.keys((parameters.properties ?? {}) as object)]));
-    return new Map(closureIssues(target.blocks._blocks, this.inProject(ANONYMOUS_FUNCTION_OPCODE), ({id}) => named.get(id) ?? [])
-      .map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
+    return closureIssues(target.blocks._blocks, this.inProject(ANONYMOUS_FUNCTION_OPCODE), ({id}) => named.get(id) ?? []);
   }
 
   /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
