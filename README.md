@@ -61,7 +61,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.19.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.19.1
 ```
 
 Standalone bundle:
@@ -371,7 +371,7 @@ The number of the item, from 0, that `for each item of` is at; in nested loops, 
 
 ### `[LIST] [METHOD] with [FUNCTION]`
 
-Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. It can have up to 1000 items. `reduce` and `reduceRight` start with the first item they reach, so an empty array is an error; use the block with INITIAL to start from another value.
+Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. `reduce` and `reduceRight` start with the first item they reach, so an empty array is an error; use the block with INITIAL to start from another value.
 
 | Property | Value |
 |---|---|
