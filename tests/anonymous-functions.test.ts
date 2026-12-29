@@ -105,6 +105,13 @@ describe('the anonymous function block', () => {
     expect(make(cat).extension.functionMenu('Cat')).toEqual([{text: '(no functions)', value: ''}]);
   });
 
+  it('is defined while its block is there and can be read', () => {
+    const cat = sprite('Cat', {f: 'x', broken: 'x, x'});
+    const {extension} = make(cat);
+    const defined = (id: string) => extension.isDefined({NAME: valueOf(id, 'Cat')}, {thread: at(cat, 'call')});
+    expect(['f', 'broken', 'gone'].map(defined)).toEqual([true, false, false]);
+  });
+
   it('says so when its block is gone', () => {
     const cat = sprite('Cat', {});
     const {extension} = make(cat);

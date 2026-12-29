@@ -38,7 +38,7 @@ import {validateAgainstSchema} from './schema-validator.js';
 export interface FunctionDispatcherOptions {
   hatOpcodes: readonly string[];
   /** Names that have a `define function` hat. Used to fail fast on unknown names. */
-  knownNames: () => ReadonlySet<string>;
+  knownNames: () => Pick<ReadonlySet<string>, 'has'>;
   /** Compile a function that the VM left to the interpreter. Default true. */
   compileFunctions?: boolean;
   timeoutMs?: number;

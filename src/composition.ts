@@ -6,11 +6,11 @@
  * TurboWarp extension and does not touch the `Scratch` global.
  */
 import {anonymousFunctionId, readAnonymousFunction, resolveAnonymousFunction} from './anonymous-functions.js';
+import {DefinitionCatalog} from './definition-catalog.js';
 import {FunctionDispatcher, outcomeToPromise, type CallOutcome} from './function-dispatcher.js';
 import {
   resolveFunction,
   sameSprite,
-  scanFunctionDefinitions,
   toFunctionTools,
   visibleFunctions,
   type FunctionDefinition,
@@ -27,12 +27,7 @@ import {
   toFunctionRef,
   type FunctionRef
 } from './function-reference.js';
-import {
-  resolveSchemaReference,
-  scanSchemaDefinitions,
-  type SchemaBlockOpcodes,
-  type SchemaScan
-} from './schema-builder.js';
+import type {SchemaBlockOpcodes, SchemaScan} from './schema-builder.js';
 import type {RuntimeLike, RuntimeTarget, RuntimeThread} from './runtime-types.js';
 import {validateAgainstSchema} from './schema-validator.js';
 
@@ -117,6 +112,10 @@ export interface NamedFunctionsOptions {
   clearTimer?: (handle: unknown) => void;
 }
 
+/**
+ * Definitions are read from the project when it changes, not at each use. What `scan`, `schemas`, `tools`,
+ * `visible`, and `resolve` return is a copy, so changing it has no effect here.
+ */
 export interface NamedFunctions {
   scan(): FunctionScan;
   /** `define schema` hats lowered to canonical JSON Schema. Empty without `schemaBlockOpcodes`. */
@@ -177,7 +176,7 @@ interface PromiseEntry {
 
 class NamedFunctionsImpl implements NamedFunctions {
   private readonly dispatcher: FunctionDispatcher;
-  private readonly hatOpcodes: readonly string[];
+  private readonly catalog: DefinitionCatalog;
   private readonly promises = new Map<string, PromiseEntry>();
   private readonly waiting: Array<() => void> = [];
   private inFlight = 0;
@@ -189,13 +188,14 @@ class NamedFunctionsImpl implements NamedFunctions {
   public constructor(private readonly options: NamedFunctionsOptions) {
     this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
     this.maxRetained = Math.max(1, options.maxRetainedPromises ?? 256);
-    this.hatOpcodes = [
+    const hatOpcodes = [
       options.functionHatOpcode,
       ...(options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : [])
     ];
+    this.catalog = new DefinitionCatalog(options.runtime, hatOpcodes, options.schemaBlockOpcodes);
     const dispatcherOptions = {
-      hatOpcodes: this.hatOpcodes,
-      knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
+      hatOpcodes,
+      knownNames: () => this.catalog.current().byName,
       ...(options.compileFunctions === undefined ? {} : {compileFunctions: options.compileFunctions}),
       ...(options.timeoutMs === undefined ? {} : {timeoutMs: options.timeoutMs}),
       ...(options.setTimer ? {setTimer: options.setTimer} : {}),
@@ -206,38 +206,37 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public scan(): FunctionScan {
-    const opcodes = this.options.schemaBlockOpcodes;
-    if (!opcodes) {
-      return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes);
-    }
-    const schemas = this.schemas().schemas;
-    return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes, {
-      resolveSchema: (reference, label) => resolveSchemaReference(schemas, reference, label)
-    });
+    const {functions, errors} = this.catalog.current().functions;
+    return {functions: functions.map(copyDefinition), errors: [...errors]};
   }
 
   public schemas(): SchemaScan {
-    const opcodes = this.options.schemaBlockOpcodes;
-    if (!opcodes) return {schemas: [], errors: []};
-    return scanSchemaDefinitions(this.options.runtime.targets, opcodes);
+    const {schemas, errors} = this.catalog.current().schemas;
+    return {schemas: schemas.map((entry) => ({...entry, schema: structuredClone(entry.schema)})), errors: [...errors]};
   }
 
   public tools(): FunctionTool[] {
-    const errors = [...this.schemas().errors, ...this.scan().errors];
+    const {functions, schemas} = this.catalog.current();
+    const errors = [...schemas.errors, ...functions.errors];
     if (errors.length > 0) throw new Error(`Invalid function definitions: ${errors.join('; ')}`);
-    return toFunctionTools(this.scan().functions);
+    return toFunctionTools(functions.functions.map(copyDefinition));
   }
 
   public isDefined(name: string, caller?: RuntimeTarget): boolean {
-    return this.resolve(name, caller) !== undefined;
+    try {
+      return this.find(name, caller) !== undefined;
+    } catch {
+      return false;
+    }
   }
 
   public resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined {
-    return this.find(() => this.scan().functions, callee, caller);
+    const resolved = this.find(callee, caller);
+    return resolved && {...resolved, definition: copyDefinition(resolved.definition)};
   }
 
   public reference(name: string, caller?: RuntimeTarget): FunctionRef {
-    const {functions} = this.scan();
+    const functions = this.named(name);
     const resolved = resolveCallee(functions, name, caller);
     if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
     return toFunctionRef(resolved.definition);
@@ -250,7 +249,7 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public visible(caller?: RuntimeTarget): FunctionDefinition[] {
-    const functions = visibleFunctions(this.scan().functions, caller);
+    const functions = visibleFunctions(this.catalog.current().functions.functions, caller).map(copyDefinition);
     return [
       ...functions.filter((definition) => definition.scope === 'sprite'),
       ...functions.filter((definition) => definition.scope === 'global')
@@ -266,16 +265,14 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public callNow(callee: string | FunctionRef, given: unknown, options: CallOptions = {}): CallOutcome {
-    let scanned: readonly FunctionDefinition[] | undefined;
-    const functions = () => (scanned ??= this.scan().functions);
     const caller = options.caller?.target;
     let resolved: ResolvedFunction | undefined;
     try {
-      resolved = this.find(functions, callee, caller);
+      resolved = this.find(callee, caller);
     } catch (error) {
       return rejected(messageOf(error));
     }
-    if (!resolved) return rejected(unknownFunctionMessage(functions(), callee, caller));
+    if (!resolved) return rejected(unknownFunctionMessage(this.named(callee), callee, caller));
     const {definition, runAs} = resolved;
     const {name} = definition;
     if (options.exportedOnly && definition.exportAs !== 'tool') {
@@ -286,7 +283,7 @@ class NamedFunctionsImpl implements NamedFunctions {
     const checkFunctions = (value: unknown, schema: Record<string, unknown>) =>
       hasFunctionType(schema)
         ? checkFunctionValues(value, schema, (ref) =>
-            this.find(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions(), ref, runAs))
+            this.find(ref, runAs)?.definition ?? unknownFunctionMessage(this.named(ref), ref, runAs))
         : [];
     const errors = validateAgainstSchema(args, definition.parameters);
     if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
@@ -357,21 +354,23 @@ class NamedFunctionsImpl implements NamedFunctions {
 
   public release(): void {
     this.dispatcher.release();
+    this.catalog.release();
     this.options.runtime.off?.('PROJECT_STOP_ALL', this.forgetPromises);
     this.promises.clear();
   }
 
-  /** `functions` is only asked for a function with a name, because reading them all takes a while. */
-  private find(
-    functions: () => readonly FunctionDefinition[],
-    callee: string | FunctionRef,
-    caller: RuntimeTarget | undefined
-  ): ResolvedFunction | undefined {
+  /** The function with or without a name that `caller` can call. Throws for a broken one without a name. */
+  private find(callee: string | FunctionRef, caller: RuntimeTarget | undefined): ResolvedFunction | undefined {
     const ref = readFunctionRef(callee);
     const blockId = ref && anonymousFunctionId(ref.$function);
-    if (!ref || blockId === null) return resolveCallee(functions(), callee, caller);
+    if (!ref || blockId === null) return resolveCallee(this.named(callee), callee, caller);
     const {anonymousFunctionOpcode: opcode, runtime} = this.options;
     return opcode === undefined ? undefined : resolveAnonymousFunction(runtime.targets, opcode, blockId, ref.sprite, caller);
+  }
+
+  /** Every function of the name that is called, whichever sprites can call it. */
+  private named(callee: string | FunctionRef): readonly FunctionDefinition[] {
+    return this.catalog.current().byName.get(calleeName(callee)) ?? [];
   }
 
   private lookup(ref: unknown): PromiseEntry | undefined {
@@ -407,6 +406,19 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 }
 
+/** The sprite stays the one of the VM; the schemas are the caller's to change. */
+function copyDefinition(definition: FunctionDefinition): FunctionDefinition {
+  return {
+    ...definition,
+    parameters: structuredClone(definition.parameters),
+    ...(definition.returns ? {returns: structuredClone(definition.returns)} : {})
+  };
+}
+
+function calleeName(callee: string | FunctionRef): string {
+  return readFunctionRef(callee)?.$function ?? String(callee).trim();
+}
+
 function resolveCallee(
   functions: readonly FunctionDefinition[],
   callee: string | FunctionRef,
@@ -426,7 +438,7 @@ function unknownFunctionMessage(
   if (ref && anonymousFunctionId(ref.$function) !== null) {
     return 'The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.';
   }
-  const name = ref ? ref.$function : String(callee).trim();
+  const name = calleeName(callee);
   const named = functions.filter((definition) => definition.name === name);
   const elsewhere = (ref?.sprite === undefined ? undefined : named.find(({targetName}) => targetName === ref.sprite)) ?? named[0];
   if (elsewhere && ref && caller && ref.sprite !== elsewhere.targetName && sameSprite(elsewhere.target, caller)) {
