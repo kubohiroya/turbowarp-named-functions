@@ -213,7 +213,7 @@
             <strong>Extension URL</strong>
             <p>
               Use the version-pinned build:
-              <a href="https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-named-functions@0.22.0/dist/turbowarp-named-functions.js"><code>@kubohiroya/turbowarp-named-functions@0.22.0</code></a>.
+              <a href="https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-named-functions@0.23.0/dist/turbowarp-named-functions.js"><code>@kubohiroya/turbowarp-named-functions@0.23.0</code></a>.
               Load extensions only from sources you trust.
             </p>
           </div>
@@ -410,10 +410,10 @@
                 <tr><td>Which sprite runs it</td><td>A sprite's own function runs as the caller (a clone runs it as itself). A function for all sprites runs as the sprite or stage that defines it.</td></tr>
                 <tr><td>Each call</td><td>On the TurboWarp Plus runtime, a function that does not wait finishes within the call. On stock TurboWarp, a call takes at least one frame; use custom blocks for tight loops.</td></tr>
                 <tr><td>Run mode</td><td>On the TurboWarp Plus runtime, <strong>all at once</strong> (the default) finishes inside the calling block and suits calculation and recursion, with or without the compiler. <strong>frame by frame</strong> draws motion along the way, and the caller waits.</td></tr>
-                <tr><td>Several calls to one function</td><td>On the TurboWarp Plus runtime, each call runs on its own. On stock TurboWarp, they run one at a time, in order; different functions run concurrently.</td></tr>
-                <tr><td>A function calls itself, directly or indirectly</td><td>Works on the TurboWarp Plus runtime. On stock TurboWarp, fails with <code>Reentrant call: a -&gt; b -&gt; a</code> instead of waiting forever; use a custom block for recursion there.</td></tr>
-                <tr><td>A function runs longer than 30 seconds</td><td>The call fails with a timeout.</td></tr>
-                <tr><td>More than 8 started calls at once</td><td>Further <strong>start function</strong> calls wait for a free slot.</td></tr>
+                <tr><td>Several calls to one function</td><td>Each call runs on its own, so they run concurrently.</td></tr>
+                <tr><td>A function calls itself, directly or indirectly</td><td>Works everywhere. On stock TurboWarp each call takes at least one frame, so many calls take longer.</td></tr>
+                <tr><td>A function never finishes</td><td>There is no time limit. It goes on until the project is stopped; the stop button keeps working.</td></tr>
+                <tr><td>More than 8 started calls at once</td><td>Further <strong>start function</strong> calls wait for a free slot. Calls started inside a function are not counted.</td></tr>
                 <tr><td>The project stops</td><td>Running calls fail and promise references are cleared.</td></tr>
                 <tr><td>Two hats with the same name, or non-literal hat fields</td><td>The function is not defined; <strong>last function error</strong> explains why.</td></tr>
               </tbody>
@@ -568,12 +568,12 @@ functions.release();</code></pre>
             </p>
           </details>
           <details>
-            <summary>A function that calls itself reports “Reentrant call”</summary>
+            <summary>A function that calls itself is slow, or reports “Reentrant call”</summary>
             <p>
-              You are on stock TurboWarp. There, the inner call would wait for the outer one
-              forever, so recursion through named functions is rejected on purpose. Open the project
-              in TurboWarp Plus, where functions may call themselves, or put the recursive logic in a
-              custom block and call that from the function.
+              On stock TurboWarp each call takes at least one frame, 30 calls a second. Open the
+              project in TurboWarp Plus, where recursion runs without waiting for frames. A project that
+              reports “Reentrant call” holds version 0.22.0 or older of this extension: update the
+              extension in the project.
             </p>
           </details>
           <details>

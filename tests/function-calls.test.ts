@@ -43,7 +43,7 @@ describe('the function calls port', () => {
 
   it('calls a function of the sprite although no script of it runs', async () => {
     const result = port().call('own', {a: 1}, 'Cat');
-    const thread = runtime.spawnHatThread(DEFINE_FUNCTION_OPCODE, 'own');
+    const thread = runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own');
     expect(extension.defineFunction({NAME: 'own'}, {thread})).toBe(true);
     extension.returnValue({VALUE: '7'}, {thread});
     await expect(result).resolves.toBe(7);

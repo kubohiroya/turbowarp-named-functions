@@ -21,9 +21,9 @@ function setup(maxInFlight?: number) {
     functionHatOpcode: OPCODE,
     ...(maxInFlight === undefined ? {} : {maxInFlight})
   });
-  /** Simulates the VM: evaluates started hats for `name` and returns the bound thread. */
+  /** Simulates the VM: evaluates the hat of the oldest started call of `name` and returns its thread. */
   const run = (name: string) => {
-    const thread = runtime.spawnHatThread(OPCODE, name);
+    const thread = runtime.startedThread(OPCODE, name);
     if (!functions.matchHat(name, thread)) throw new Error(`hat ${name} did not match`);
     return thread;
   };
@@ -47,7 +47,7 @@ describe('createNamedFunctions', () => {
     const {runtime, functions} = setup();
     await expect(functions.call('add', {a: 1})).rejects.toThrow('Invalid arguments for add: $.b is required');
     await expect(functions.call('add', {a: 1, b: 'x'})).rejects.toThrow('$.b must be number');
-    expect(runtime.startedHats).toEqual([]);
+    expect(runtime.startedScripts).toEqual([]);
   });
 
   it('calls a function and returns its value', async () => {
@@ -121,23 +121,39 @@ describe('createNamedFunctions', () => {
     const first = functions.start('slow', {});
     const second = functions.start('add', {a: 1, b: 1});
     await flush();
-    // Only the first call has started its hat.
-    expect(runtime.startedHats).toHaveLength(1);
+    // Only the first call has started its script.
+    expect(runtime.startedScripts).toHaveLength(1);
     functions.returnFrom(run('slow'), 'slow');
     runtime.step();
     await flush();
     runtime.step();
-    expect(runtime.startedHats).toHaveLength(2);
+    expect(runtime.startedScripts).toHaveLength(2);
     functions.returnFrom(run('add'), 2);
     await expect(functions.awaitAll([first, second])).resolves.toEqual(['slow', 2]);
   });
 
-  it('rejects reentrant calls made from inside a function', async () => {
+  it('lets a function start calls and await them, whatever the limit', async () => {
+    const {runtime, functions, run} = setup(1);
+    const outer = functions.start('slow', {});
+    await flush();
+    const caller = run('slow');
+    // The function holds the only slot, so an inner call that needed one would never start.
+    const inner = functions.start('add', {a: 1, b: 1}, {caller});
+    await flush();
+    expect(runtime.startedScripts).toHaveLength(2);
+    functions.returnFrom(run('add'), 2);
+    functions.returnFrom(caller, await functions.await(inner));
+    await expect(functions.await(outer)).resolves.toBe(2);
+  });
+
+  it('lets a function call itself', async () => {
     const {functions, run} = setup();
     const outer = functions.call('slow', {});
-    const thread = run('slow');
-    await expect(functions.call('slow', {}, {caller: thread})).rejects.toThrow('Reentrant call: slow -> slow');
-    functions.returnFrom(thread, null);
-    await expect(outer).resolves.toBeNull();
+    const caller = run('slow');
+    const inner = functions.call('slow', {}, {caller});
+    functions.returnFrom(run('slow'), 'inner');
+    await expect(inner).resolves.toBe('inner');
+    functions.returnFrom(caller, 'outer');
+    await expect(outer).resolves.toBe('outer');
   });
 });

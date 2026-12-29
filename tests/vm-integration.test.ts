@@ -57,17 +57,6 @@ function buildProject() {
   });
   add('outerReturn', {opcode: `${ID}_returnValue`, parent: 'outer', inputs: {VALUE: [3, 'outerCall', [10, '']]}});
 
-  // loop: return (join (call function [loop] with [{}]) (last function error))
-  define('loop', 'loop', '{"type":"object"}', 'loopReturn');
-  add('loopCall', {opcode: `${ID}_callFunction`, parent: 'loopJoin', inputs: {NAME: [1, [10, 'loop']], ARGS: [1, [10, '{}']]}});
-  add('loopError', {opcode: `${ID}_lastError`, parent: 'loopJoin'});
-  add('loopJoin', {
-    opcode: 'operator_join',
-    parent: 'loopReturn',
-    inputs: {STRING1: [3, 'loopCall', [10, '']], STRING2: [3, 'loopError', [10, '']]}
-  });
-  add('loopReturn', {opcode: `${ID}_returnValue`, parent: 'loop', inputs: {VALUE: [3, 'loopJoin', [10, '']]}});
-
   // sum: if (n < 1) return 0 else return (n + (call function [sum] with (join '{"n":' (join (n - 1) '}'))))
   define('sumFn', 'sum', '{"type":"object","properties":{"n":{"type":"number"}},"required":["n"]}', 'sumIf');
   add('sumIf', {
@@ -220,8 +209,12 @@ describe.skipIf(!vmPath).each(modes)('named functions on a real TurboWarp VM (%s
     expect(extension.callFunction({NAME: 'outer', ARGS: '{}'})).toBe(42);
   });
 
-  it.runIf(mode === 'port')('runs recursive functions through the port', () => {
+  it.runIf(mode === 'port')('returns the result of a recursive function in the same step', () => {
     expect(extension.callFunction({NAME: 'sum', ARGS: '{"n":10}'})).toBe(55);
+  });
+
+  it('runs recursive functions', async () => {
+    await expect(call({NAME: 'sum', ARGS: '{"n":10}'})).resolves.toBe(55);
   });
 
   it.runIf(mode === 'port')('continues recursion deeper than the synchronous limit on later frames', async () => {
@@ -234,12 +227,6 @@ describe.skipIf(!vmPath).each(modes)('named functions on a real TurboWarp VM (%s
     const result = extension.callFunction({NAME: 'add', ARGS: '{"a":1,"b":2}'});
     expect(result).toBeInstanceOf(Promise);
     await expect(result).resolves.toBe(3);
-  });
-
-  it.runIf(mode === 'stock')('reports recursion as a runtime error on stock TurboWarp', async () => {
-    const result = await call({NAME: 'loop', ARGS: '{}'});
-    expect(result).toContain('Reentrant call: loop -> loop');
-    expect(result).toContain('Recursion needs the TurboWarp Plus runtime');
   });
 
   it('calls a sprite function only from that sprite', async () => {

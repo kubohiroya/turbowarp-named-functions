@@ -21,7 +21,7 @@ export interface CallOptions {
     /**
      * Thread of the calling block. Its sprite decides which functions are visible: its own sprite
      * functions and every global one. Without it, only global functions are visible. It also links
-     * nested calls and detects reentrant ones.
+     * nested calls.
      */
     caller?: RuntimeThread;
     /** The sprite, clone, or stage to call as when no script of it is running. Ignored with `caller`. */
@@ -50,8 +50,12 @@ export interface NamedFunctionsOptions {
      * inside the calling block. Default true. Applies to functions that run `instant`.
      */
     compileFunctions?: boolean;
+    /** Fails a call that has not settled after this long. Default: no limit; stopping the project ends it. */
     timeoutMs?: number;
-    /** Maximum concurrently running `start`ed calls; further starts wait for a slot. Default 8. */
+    /**
+     * Maximum concurrently running `start`ed calls; further starts wait for a slot. Default 8. A start from
+     * inside a function takes no slot: the function may await it, and would then hold the slot it needs.
+     */
     maxInFlight?: number;
     /** Settled promise results kept for `await`; the oldest settled ones are dropped first. Default 256. */
     maxRetainedPromises?: number;

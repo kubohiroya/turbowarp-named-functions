@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {
   FunctionDispatcher,
+  MAX_DEPTH_PER_FRAME,
   MAX_SYNC_DEPTH,
   type CallOutcome,
   parseJsonOrText,
@@ -10,14 +11,13 @@ import {
 import {FakeRuntime} from './helpers/fake-runtime.js';
 import type {RuntimeTarget, RuntimeThread} from '../src/runtime-types.js';
 
-const OPCODE = 'ext_defineFunction';
+const target = {blocks: {_blocks: {}}} as RuntimeTarget;
+const script = (blockId: string) => ({target, blockId});
 
-function setup(names = ['f', 'g'], timeoutMs = 30_000, runtime = new FakeRuntime()) {
+function setup(timeoutMs?: number, runtime = new FakeRuntime()) {
   const timers: Array<{callback: () => void; ms: number; cleared: boolean}> = [];
   const dispatcher = new FunctionDispatcher(runtime, {
-    hatOpcodes: [OPCODE],
-    knownNames: () => new Set(names),
-    timeoutMs,
+    ...(timeoutMs === undefined ? {} : {timeoutMs}),
     setTimer: (callback, ms) => {
       const timer = {callback, ms, cleared: false};
       timers.push(timer);
@@ -27,125 +27,129 @@ function setup(names = ['f', 'g'], timeoutMs = 30_000, runtime = new FakeRuntime
       (handle as {cleared: boolean}).cleared = true;
     }
   });
-  return {runtime, dispatcher, timers};
+  /** Starts a call that settles later, and returns the thread that runs it. */
+  const start = (name: string, args: unknown = {}, caller?: RuntimeThread) => {
+    const outcome = dispatcher.invokeNow({name, args, caller, script: script(`${name}Hat`)});
+    if (outcome.state !== 'pending') throw new Error(`${name} settled at once`);
+    return {result: outcome.promise, thread: runtime.threads.at(-1) as RuntimeThread};
+  };
+  return {runtime, dispatcher, timers, start};
 }
 
-/** Simulates the VM evaluating the started hats: the one named `name` matches. */
-function runHat(runtime: FakeRuntime, dispatcher: FunctionDispatcher, name: string) {
-  const thread = runtime.spawnThread();
-  const matched = dispatcher.matchHat(name, thread);
-  return {thread, matched};
-}
-
-describe('FunctionDispatcher', () => {
-  it('starts the hats, binds the matching thread, and resolves on return', async () => {
-    const {runtime, dispatcher} = setup();
-    const result = dispatcher.invoke('f', {x: 1});
-    expect(runtime.startedHats).toEqual([OPCODE]);
-    expect(dispatcher.matchHat('g', runtime.spawnThread())).toBe(false);
-    const {thread, matched} = runHat(runtime, dispatcher, 'f');
-    expect(matched).toBe(true);
+describe('FunctionDispatcher without the thread execution port', () => {
+  it('starts the script as a thread of its own and resolves on return', async () => {
+    const {runtime, dispatcher, start} = setup();
+    const {result, thread} = start('f', {x: 1});
+    expect(runtime.startedScripts).toEqual(['fHat']);
+    expect(dispatcher.matchHat('g', thread)).toBe(false);
+    expect(dispatcher.matchHat('f', thread)).toBe(true);
+    // A hat that no call started does not run.
+    expect(dispatcher.matchHat('f', runtime.spawnThread())).toBe(false);
     expect(dispatcher.argumentsFor(thread)).toEqual({x: 1});
     dispatcher.returnFrom(thread, {ok: true});
     await expect(result).resolves.toEqual({ok: true});
+    expect(dispatcher.pendingCount).toBe(0);
   });
 
   it('resolves null when the script ends without return', async () => {
-    const {runtime, dispatcher} = setup();
-    const result = dispatcher.invoke('f', {});
-    const {thread} = runHat(runtime, dispatcher, 'f');
+    const {runtime, start} = setup();
+    const {result, thread} = start('f');
     runtime.endThread(thread);
     runtime.step();
     await expect(result).resolves.toBeNull();
   });
 
-  it('queues calls to the same name and runs different names concurrently', async () => {
-    const {runtime, dispatcher} = setup();
-    const first = dispatcher.invoke('f', 1);
-    const second = dispatcher.invoke('f', 2);
-    const other = dispatcher.invoke('g', 3);
-    const f1 = runHat(runtime, dispatcher, 'f');
-    // The next invocation starts only after the step ends.
-    expect(runtime.startedHats).toHaveLength(1);
-    runtime.step();
-    // f is running, so the next invocation started is g, not the second f.
-    expect(runtime.startedHats).toHaveLength(2);
-    const g1 = runHat(runtime, dispatcher, 'g');
-    expect(dispatcher.argumentsFor(g1.thread)).toBe(3);
-    runtime.step();
-    expect(runtime.startedHats).toHaveLength(2);
-    dispatcher.returnFrom(f1.thread, 'one');
-    expect(runtime.startedHats).toHaveLength(2);
-    runtime.step();
-    expect(runtime.startedHats).toHaveLength(3);
-    const f2 = runHat(runtime, dispatcher, 'f');
-    expect(dispatcher.argumentsFor(f2.thread)).toBe(2);
-    dispatcher.returnFrom(f2.thread, 'two');
-    dispatcher.returnFrom(g1.thread, 'three');
-    await expect(Promise.all([first, second, other])).resolves.toEqual(['one', 'two', 'three']);
+  it('runs several calls of the same function at once', async () => {
+    const {dispatcher, start} = setup();
+    const first = start('f', 1);
+    const second = start('f', 2);
+    expect([first, second].map(({thread}) => dispatcher.argumentsFor(thread))).toEqual([1, 2]);
+    dispatcher.returnFrom(second.thread, 'two');
+    dispatcher.returnFrom(first.thread, 'one');
+    await expect(Promise.all([first.result, second.result])).resolves.toEqual(['one', 'two']);
   });
 
-  it('rejects unknown names without starting hats', async () => {
-    const {runtime, dispatcher} = setup();
-    await expect(dispatcher.invoke('missing', {})).rejects.toThrow('Unknown function');
-    expect(runtime.startedHats).toEqual([]);
+  it('lets a function call itself, directly and through another one', async () => {
+    const {dispatcher, start} = setup();
+    const outer = start('f', 'outer');
+    const middle = start('g', 'middle', outer.thread);
+    const inner = start('f', 'inner', middle.thread);
+    expect(dispatcher.argumentsFor(outer.thread)).toBe('outer');
+    expect(dispatcher.argumentsFor(inner.thread)).toBe('inner');
+    for (const {thread} of [inner, middle, outer]) dispatcher.returnFrom(thread, dispatcher.argumentsFor(thread));
+    await expect(Promise.all([inner.result, middle.result, outer.result])).resolves.toEqual(['inner', 'middle', 'outer']);
   });
 
-  it('fails an invocation whose hat never starts', async () => {
-    const {runtime, dispatcher} = setup();
-    const result = dispatcher.invoke('f', {});
+  it('leaves a call that nests too deep within a frame to the next one', async () => {
+    const {runtime, dispatcher, start} = setup();
+    let caller: RuntimeThread | undefined;
+    for (let depth = 1; depth <= MAX_DEPTH_PER_FRAME; depth++) caller = start('f', depth, caller).thread;
+    const deep = dispatcher.invokeNow({name: 'f', args: 'deep', caller, script: script('fHat')});
+    expect(deep.state).toBe('pending');
+    expect(runtime.threads).toHaveLength(MAX_DEPTH_PER_FRAME);
     runtime.step();
-    runtime.step();
-    runtime.step();
-    await expect(result).rejects.toThrow('did not start');
+    expect(runtime.threads).toHaveLength(MAX_DEPTH_PER_FRAME + 1);
+    const thread = runtime.threads.at(-1) as RuntimeThread;
+    expect(dispatcher.argumentsFor(thread)).toBe('deep');
+    // The count starts again, and calls that do not nest are not held back.
+    for (let index = 0; index < 2 * MAX_DEPTH_PER_FRAME; index++) start('f', index, thread);
+    dispatcher.returnFrom(thread, 'done');
+    await expect((deep as {promise: Promise<unknown>}).promise).resolves.toBe('done');
   });
 
-  it('times out and clears timers on settle', async () => {
-    const {runtime, dispatcher, timers} = setup(['f'], 5);
-    const result = dispatcher.invoke('f', {});
-    runHat(runtime, dispatcher, 'f');
-    timers[0]?.callback();
-    await expect(result).rejects.toThrow('timed out');
+  it('does not start a waiting call once the project has stopped', async () => {
+    const {runtime, dispatcher, start} = setup();
+    let caller: RuntimeThread | undefined;
+    for (let depth = 1; depth <= MAX_DEPTH_PER_FRAME; depth++) caller = start('f', depth, caller).thread;
+    const deep = dispatcher.invokeNow({name: 'f', args: {}, caller, script: script('fHat')}) as {promise: Promise<unknown>};
+    runtime.emit('PROJECT_STOP_ALL');
     runtime.step();
-    const second = dispatcher.invoke('f', {});
-    const {thread} = runHat(runtime, dispatcher, 'f');
+    await expect(deep.promise).rejects.toThrow('stopped');
+    expect(runtime.threads).toHaveLength(MAX_DEPTH_PER_FRAME);
+  });
+
+  it('knows which threads run a function', () => {
+    const {runtime, dispatcher, start} = setup();
+    const {thread} = start('f');
+    expect(dispatcher.runsFunction(thread)).toBe(true);
+    expect(dispatcher.runsFunction(runtime.spawnThread())).toBe(false);
+    expect(dispatcher.runsFunction(undefined)).toBe(false);
     dispatcher.returnFrom(thread, 1);
-    await second;
+    expect(dispatcher.runsFunction(thread)).toBe(false);
+  });
+
+  it('has no time limit unless the host sets one', async () => {
+    const unlimited = setup();
+    unlimited.start('f');
+    expect(unlimited.timers).toEqual([]);
+    unlimited.dispatcher.cancelAll('done');
+
+    const {dispatcher, timers, start} = setup(5);
+    const first = start('f');
+    expect(timers[0]?.ms).toBe(5);
+    timers[0]?.callback();
+    await expect(first.result).rejects.toThrow('timed out');
+    const second = start('f');
+    dispatcher.returnFrom(second.thread, 1);
+    await second.result;
     expect(timers[1]?.cleared).toBe(true);
   });
 
   it('cancels everything when the project stops', async () => {
-    const {runtime, dispatcher} = setup();
-    const running = dispatcher.invoke('f', {});
-    const queued = dispatcher.invoke('f', {});
-    runHat(runtime, dispatcher, 'f');
+    const {runtime, dispatcher, start} = setup();
+    const first = start('f');
+    const second = start('f');
     runtime.emit('PROJECT_STOP_ALL');
-    await expect(running).rejects.toThrow('stopped');
-    await expect(queued).rejects.toThrow('stopped');
+    await expect(first.result).rejects.toThrow('stopped');
+    await expect(second.result).rejects.toThrow('stopped');
     expect(dispatcher.pendingCount).toBe(0);
   });
 
-  it('rejects reentrant calls through the caller chain', async () => {
-    const {runtime, dispatcher} = setup();
-    const outer = dispatcher.invoke('f', {});
-    const fThread = runHat(runtime, dispatcher, 'f').thread;
-    await expect(dispatcher.invoke('f', {}, fThread)).rejects.toThrow('Reentrant call: f -> f');
-    runtime.step();
-    const inner = dispatcher.invoke('g', {}, fThread);
-    runtime.step();
-    const gThread = runHat(runtime, dispatcher, 'g').thread;
-    await expect(dispatcher.invoke('f', {}, gThread)).rejects.toThrow('Reentrant call: f -> g -> f');
-    dispatcher.returnFrom(gThread, 'g done');
-    await expect(inner).resolves.toBe('g done');
-    dispatcher.returnFrom(fThread, 'f done');
-    await expect(outer).resolves.toBe('f done');
-  });
-
   it('releases runtime listeners', async () => {
-    const {dispatcher} = setup();
-    const pending = dispatcher.invoke('f', {});
+    const {dispatcher, start} = setup();
+    const {result} = start('f');
     dispatcher.release();
-    await expect(pending).rejects.toThrow('released');
+    await expect(result).rejects.toThrow('released');
   });
 
   it('throws when argument blocks are used outside a function', () => {
@@ -161,7 +165,7 @@ type Body = (thread: RuntimeThread) => 'done' | 'waiting';
  * Gives the fake runtime a thread execution port. `bodies` stands in for the function scripts: runNow
  * calls the body of the script the thread was started at.
  */
-function setupWithPort(bodies: Record<string, Body>, names = ['f', 'g']) {
+function setupWithPort(bodies: Record<string, Body>, timeoutMs?: number) {
   const runtime = new FakeRuntime();
   const scripts = new Map<RuntimeThread, string>();
   const ran: string[] = [];
@@ -182,11 +186,8 @@ function setupWithPort(bodies: Record<string, Body>, names = ['f', 'g']) {
     }
   };
   Object.assign(runtime, {getThreadExecutionPort: () => port});
-  return {...setup(names, 30_000, runtime), ran};
+  return {...setup(timeoutMs, runtime), ran};
 }
-
-const target = {blocks: {_blocks: {}}} as RuntimeTarget;
-const script = (blockId: string) => ({target, blockId});
 
 describe('FunctionDispatcher with the thread execution port', () => {
   it('runs the script inside the call and settles before returning', () => {
@@ -203,7 +204,7 @@ describe('FunctionDispatcher with the thread execution port', () => {
     expect(dispatcher.runsSynchronously).toBe(true);
     expect(dispatcher.invokeNow({name: 'f', args: {x: 1}, script: script('fHat')})).toEqual({state: 'fulfilled', value: 42});
     expect(seenArgs).toEqual({x: 1});
-    expect(runtime.startedHats).toEqual([]);
+    expect(runtime.startedScripts).toEqual([]);
     expect(timers).toEqual([]);
     expect(dispatcher.pendingCount).toBe(0);
   });
@@ -281,7 +282,7 @@ describe('FunctionDispatcher with the thread execution port', () => {
         waiting = thread;
         return 'waiting';
       }
-    });
+    }, 30_000);
     const outcome = dispatcher.invokeNow({name: 'f', args: {}, script: script('fHat')});
     expect(outcome.state).toBe('pending');
     expect(timers).toHaveLength(1);
@@ -320,6 +321,8 @@ describe('FunctionDispatcher with the thread execution port', () => {
     const deep: CallOutcome = dispatcher.invokeNow({name: 'f', args: {}, caller, script: script('fHat')});
     expect(deep.state).toBe('pending');
     expect(ran).toHaveLength(MAX_SYNC_DEPTH);
+    runtime.step();
+    expect(ran).toHaveLength(MAX_SYNC_DEPTH);
     expect(runtime.threads).toHaveLength(MAX_SYNC_DEPTH + 1);
     dispatcher.cancelAll('stopped');
   });
@@ -340,19 +343,10 @@ describe('FunctionDispatcher with the thread execution port', () => {
     expect(dispatcher.pendingCount).toBe(0);
   });
 
-  it('falls back to starting hats when the script is not known', async () => {
-    const {runtime, dispatcher} = setupWithPort({});
-    const result = dispatcher.invoke('f', {});
-    expect(runtime.startedHats).toEqual([OPCODE]);
-    const {thread} = runHat(runtime, dispatcher, 'f');
-    dispatcher.returnFrom(thread, 1);
-    await expect(result).resolves.toBe(1);
-  });
-
   it('ignores a port of another version', () => {
     const runtime = new FakeRuntime();
     Object.assign(runtime, {getThreadExecutionPort: () => ({version: 2})});
-    expect(setup(['f'], 30_000, runtime).dispatcher.runsSynchronously).toBe(false);
+    expect(setup(undefined, runtime).dispatcher.runsSynchronously).toBe(false);
   });
 });
 

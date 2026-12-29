@@ -35,7 +35,7 @@ function setup(functionSpecs: readonly FunctionHatSpec[], schemaSpecs: readonly 
     schemaBlockOpcodes: testSchemaOpcodes
   });
   const run = (name: string) => {
-    const thread = runtime.spawnHatThread(OPCODE, name);
+    const thread = runtime.startedThread(OPCODE, name);
     if (!functions.matchHat(name, thread)) throw new Error(`hat ${name} did not match`);
     return thread;
   };
@@ -54,7 +54,7 @@ describe('named schemas in function definitions', () => {
   it('validates arguments against the named schema', async () => {
     const {functions, runtime} = setup([{name: 'greet', schema: 'Player', exportAs: 'none'}]);
     await expect(functions.call('greet', {score: 1})).rejects.toThrow('Invalid arguments for greet: $.name is required');
-    expect(runtime.startedHats).toEqual([]);
+    expect(runtime.startedScripts).toEqual([]);
   });
 
   it('uses a named schema for the return value', async () => {

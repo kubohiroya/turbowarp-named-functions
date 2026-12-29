@@ -166,12 +166,12 @@ describe('scoped calls', () => {
     expect(functions.isDefined('reset', dog)).toBe(true);
   });
 
-  it('binds only the caller sprite hat when several sprites share a name (stock TurboWarp)', async () => {
+  it('starts only the function of the calling sprite when several sprites share a name (stock TurboWarp)', async () => {
     const {runtime, functions, cat, dog} = setup();
     const result = functions.call('jump', {}, {caller: callerIn(dog)});
-    // The VM starts every define function hat; only Dog's may run this call.
-    expect(functions.matchHat('jump', runtime.spawnHatThread(OPCODE, 'jump', cat))).toBe(false);
-    const dogThread = runtime.spawnHatThread(OPCODE, 'jump', dog);
+    // Only the script of the calling sprite is started.
+    expect(() => runtime.startedThread(OPCODE, 'jump', cat)).toThrow('No call started jump');
+    const dogThread = runtime.startedThread(OPCODE, 'jump', dog);
     expect(functions.matchHat('jump', dogThread)).toBe(true);
     functions.returnFrom(dogThread, 'dog jumped');
     await expect(result).resolves.toBe('dog jumped');
@@ -269,6 +269,6 @@ describe('scoped call blocks', () => {
     expect(extension.lastError()).toBe('Function jump belongs to Cat; make it for all sprites to call it from here.');
     expect(extension.isDefined({NAME: 'jump'}, {thread: {target: cat}})).toBe(true);
     expect(extension.isDefined({NAME: 'jump'}, {thread: {target: dog}})).toBe(false);
-    expect(runtime.startedHats).toEqual([]);
+    expect(runtime.startedScripts).toEqual([]);
   });
 });

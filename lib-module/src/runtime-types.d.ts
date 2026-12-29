@@ -71,9 +71,8 @@ export interface RuntimeLike {
     extensionManager?: {
         refreshBlocks?(extensionId: string): Promise<unknown>;
     };
-    startHats(opcode: string, matchFields?: Record<string, string>): RuntimeThread[] | undefined;
     getThreadExecutionPort?(): ThreadExecutionPort;
-    /** Starts a thread at any block. The thread execution port only starts whole scripts. */
+    /** Starts a thread at any block, as the VM itself does. The thread execution port only starts whole scripts. */
     _pushThread?(blockId: string, target: RuntimeTarget): RuntimeThread;
     on(event: string, listener: (...args: unknown[]) => void): void;
     /** As `on`, but called before the listeners already there. */
