@@ -3339,6 +3339,101 @@ function messageOf$2(error) {
 	return error instanceof Error ? error.message : String(error);
 }
 //#endregion
+//#region src/definition-catalog.ts
+/**
+* Keeps what the `define function` and `define schema` hats of the project say, so that a call does not
+* read every block again.
+*
+* What is kept is used only while the project is known to be unchanged. Before each use, the sprites are
+* compared with the ones that were read: which they are, their order and names, their block tables, and the
+* version of each table. The VM replaces `blocks._cache.scripts` with a new object at every change of a
+* block (`Blocks.resetCache`), at once, and also where it reports no change; that object is the version.
+* The comparison takes time for each sprite and clone, and none for blocks.
+*
+* `PROJECT_CHANGED` alone is not enough: the VM adds a duplicated sprite, and the sprites of a project
+* being loaded, without it. It is still followed, because the VM reports a changed field before it resets
+* its cache, and for tools that write a block themselves and then only report it.
+*
+* Where block tables have no version, nothing is kept.
+*/
+var CHANGE_EVENTS = [
+	"PROJECT_CHANGED",
+	"PROJECT_LOADED",
+	"RUNTIME_DISPOSED"
+];
+var DefinitionCatalog = class {
+	constructor(runtime, hatOpcodes, schemaOpcodes) {
+		this.runtime = runtime;
+		this.hatOpcodes = hatOpcodes;
+		this.schemaOpcodes = schemaOpcodes;
+		this.kept = null;
+		this.forget = () => {
+			this.kept = null;
+		};
+		for (const event of CHANGE_EVENTS) if (runtime.prependListener) runtime.prependListener(event, this.forget);
+		else runtime.on(event, this.forget);
+	}
+	/** The definitions of the project as it is now. */
+	current() {
+		if (this.kept && isUnchanged(this.kept.from, this.runtime.targets)) return this.kept.definitions;
+		const from = readTargets(this.runtime.targets);
+		const definitions = this.read();
+		this.kept = from && {
+			definitions,
+			from
+		};
+		return definitions;
+	}
+	release() {
+		for (const event of CHANGE_EVENTS) this.runtime.off?.(event, this.forget);
+		this.forget();
+	}
+	read() {
+		const { targets } = this.runtime;
+		const schemas = this.schemaOpcodes ? scanSchemaDefinitions(targets, this.schemaOpcodes) : {
+			schemas: [],
+			errors: []
+		};
+		const functions = scanFunctionDefinitions(targets, this.hatOpcodes, this.schemaOpcodes ? { resolveSchema: (reference, label) => resolveSchemaReference(schemas.schemas, reference, label) } : {});
+		const byName = /* @__PURE__ */ new Map();
+		for (const definition of functions.functions) {
+			const named = byName.get(definition.name);
+			if (named) named.push(definition);
+			else byName.set(definition.name, [definition]);
+		}
+		return {
+			functions,
+			schemas,
+			byName
+		};
+	}
+};
+/** What to compare later, or null when a block table has no version. Clones share the blocks of their sprite. */
+function readTargets(targets) {
+	const read = [];
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const version = target.blocks._cache?.scripts;
+		if (!version) return null;
+		read.push({
+			target,
+			name: target.getName?.(),
+			blocks: target.blocks._blocks,
+			version
+		});
+	}
+	return read;
+}
+function isUnchanged(read, targets) {
+	let index = 0;
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const before = read[index++];
+		if (before?.target !== target || before.version !== target.blocks._cache?.scripts || before.blocks !== target.blocks._blocks || before.name !== target.getName?.()) return false;
+	}
+	return index === read.length;
+}
+//#endregion
 //#region src/composition.ts
 /**
 * Composition API: named functions without TurboWarp block definitions.
@@ -3360,10 +3455,11 @@ var NamedFunctionsImpl = class {
 		this.forgetPromises = () => this.promises.clear();
 		this.maxInFlight = Math.max(1, options.maxInFlight ?? 8);
 		this.maxRetained = Math.max(1, options.maxRetainedPromises ?? 256);
-		this.hatOpcodes = [options.functionHatOpcode, ...options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : []];
+		const hatOpcodes = [options.functionHatOpcode, ...options.functionHatWithArgumentsOpcode ? [options.functionHatWithArgumentsOpcode] : []];
+		this.catalog = new DefinitionCatalog(options.runtime, hatOpcodes, options.schemaBlockOpcodes);
 		const dispatcherOptions = {
-			hatOpcodes: this.hatOpcodes,
-			knownNames: () => new Set(this.scan().functions.map((definition) => definition.name)),
+			hatOpcodes,
+			knownNames: () => this.catalog.current().byName,
 			...options.compileFunctions === void 0 ? {} : { compileFunctions: options.compileFunctions },
 			...options.timeoutMs === void 0 ? {} : { timeoutMs: options.timeoutMs },
 			...options.setTimer ? { setTimer: options.setTimer } : {},
@@ -3373,37 +3469,46 @@ var NamedFunctionsImpl = class {
 		options.runtime.on("PROJECT_STOP_ALL", this.forgetPromises);
 	}
 	scan() {
-		if (!this.options.schemaBlockOpcodes) return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes);
-		const schemas = this.schemas().schemas;
-		return scanFunctionDefinitions(this.options.runtime.targets, this.hatOpcodes, { resolveSchema: (reference, label) => resolveSchemaReference(schemas, reference, label) });
+		const { functions, errors } = this.catalog.current().functions;
+		return {
+			functions: functions.map(copyDefinition),
+			errors: [...errors]
+		};
 	}
 	schemas() {
-		const opcodes = this.options.schemaBlockOpcodes;
-		if (!opcodes) return {
-			schemas: [],
-			errors: []
+		const { schemas, errors } = this.catalog.current().schemas;
+		return {
+			schemas: schemas.map((entry) => ({
+				...entry,
+				schema: structuredClone(entry.schema)
+			})),
+			errors: [...errors]
 		};
-		return scanSchemaDefinitions(this.options.runtime.targets, opcodes);
 	}
 	tools() {
-		const errors = [...this.schemas().errors, ...this.scan().errors];
+		const { functions, schemas } = this.catalog.current();
+		const errors = [...schemas.errors, ...functions.errors];
 		if (errors.length > 0) throw new Error(`Invalid function definitions: ${errors.join("; ")}`);
-		return toFunctionTools(this.scan().functions);
+		return toFunctionTools(functions.functions.map(copyDefinition));
 	}
 	isDefined(name, caller) {
-		return this.resolve(name, caller) !== void 0;
+		return resolveCallee(this.named(name), name, caller) !== void 0;
 	}
 	resolve(callee, caller) {
-		return resolveCallee(this.scan().functions, callee, caller);
+		const resolved = resolveCallee(this.named(callee), callee, caller);
+		return resolved && {
+			...resolved,
+			definition: copyDefinition(resolved.definition)
+		};
 	}
 	reference(name, caller) {
-		const { functions } = this.scan();
+		const functions = this.named(name);
 		const resolved = resolveCallee(functions, name, caller);
 		if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
 		return toFunctionRef(resolved.definition);
 	}
 	visible(caller) {
-		const functions = visibleFunctions(this.scan().functions, caller);
+		const functions = visibleFunctions(this.catalog.current().functions.functions, caller).map(copyDefinition);
 		return [...functions.filter((definition) => definition.scope === "sprite"), ...functions.filter((definition) => definition.scope === "global")];
 	}
 	get runsSynchronously() {
@@ -3413,7 +3518,7 @@ var NamedFunctionsImpl = class {
 		return outcomeToPromise(this.callNow(callee, args, options));
 	}
 	callNow(callee, given, options = {}) {
-		const { functions } = this.scan();
+		const functions = this.named(callee);
 		const caller = options.caller?.target;
 		const resolved = resolveCallee(functions, callee, caller);
 		if (!resolved) return rejected(unknownFunctionMessage(functions, callee, caller));
@@ -3421,7 +3526,10 @@ var NamedFunctionsImpl = class {
 		const { name } = definition;
 		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${name} is not exported as a tool.`);
 		const args = namedArguments(given, definition);
-		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => resolveCallee(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions, ref, runAs)) : [];
+		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => {
+			const candidates = this.named(ref);
+			return resolveCallee(candidates, ref, runAs)?.definition ?? unknownFunctionMessage(candidates, ref, runAs);
+		}) : [];
 		const errors = validateAgainstSchema(args, definition.parameters);
 		if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
 		if (errors.length > 0) return rejected(`Invalid arguments for ${name}: ${errors.join("; ")}`);
@@ -3475,8 +3583,13 @@ var NamedFunctionsImpl = class {
 	}
 	release() {
 		this.dispatcher.release();
+		this.catalog.release();
 		this.options.runtime.off?.("PROJECT_STOP_ALL", this.forgetPromises);
 		this.promises.clear();
+	}
+	/** Every function of the name that is called, whichever sprites can call it. */
+	named(callee) {
+		return this.catalog.current().byName.get(calleeName(callee)) ?? [];
 	}
 	lookup(ref) {
 		const id = typeof ref === "object" && ref !== null && typeof ref.$promise === "string" ? ref.$promise : void 0;
@@ -3504,6 +3617,17 @@ var NamedFunctionsImpl = class {
 		}
 	}
 };
+/** The sprite stays the one of the VM; the schemas are the caller's to change. */
+function copyDefinition(definition) {
+	return {
+		...definition,
+		parameters: structuredClone(definition.parameters),
+		...definition.returns ? { returns: structuredClone(definition.returns) } : {}
+	};
+}
+function calleeName(callee) {
+	return readFunctionRef(callee)?.$function ?? String(callee).trim();
+}
 function resolveCallee(functions, callee, caller) {
 	const ref = readFunctionRef(callee);
 	return ref ? resolveFunctionRef(functions, ref, caller) : resolveFunction(functions, String(callee).trim(), caller);
@@ -3511,7 +3635,7 @@ function resolveCallee(functions, callee, caller) {
 /** Names the sprite that owns a function the caller cannot see, so the fix is obvious. */
 function unknownFunctionMessage(functions, callee, caller) {
 	const ref = readFunctionRef(callee);
-	const name = ref ? ref.$function : String(callee).trim();
+	const name = calleeName(callee);
 	const named = functions.filter((definition) => definition.name === name);
 	const elsewhere = (ref?.sprite === void 0 ? void 0 : named.find(({ targetName }) => targetName === ref.sprite)) ?? named[0];
 	if (elsewhere && ref && caller && ref.sprite !== elsewhere.targetName && sameSprite(elsewhere.target, caller)) return `Function ${name} belongs to ${elsewhere.targetName}; a function value for it is ${JSON.stringify(toFunctionRef(elsewhere))}.`;

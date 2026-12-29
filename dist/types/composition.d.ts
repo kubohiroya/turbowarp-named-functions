@@ -1,14 +1,7 @@
-/**
- * Composition API: named functions without TurboWarp block definitions.
- *
- * A consumer extension owns its `define function` hat (and its opcode) and forwards the hat
- * predicate and the argument/return blocks here. Importing this module does not register a
- * TurboWarp extension and does not touch the `Scratch` global.
- */
 import { type CallOutcome } from './function-dispatcher.js';
 import { type FunctionDefinition, type FunctionScan, type FunctionTool, type ResolvedFunction } from './function-registry.js';
 import { type FunctionRef } from './function-reference.js';
-import { type SchemaBlockOpcodes, type SchemaScan } from './schema-builder.js';
+import type { SchemaBlockOpcodes, SchemaScan } from './schema-builder.js';
 import type { RuntimeLike, RuntimeTarget, RuntimeThread } from './runtime-types.js';
 export type { FunctionDefinition, FunctionScan, FunctionScanOptions, FunctionRunMode, FunctionScope, FunctionTool, ResolvedFunction } from './function-registry.js';
 export { FUNCTION_NAME_PATTERN, resolveFunction, sameSprite, scanFunctionDefinitions, toFunctionTools, upgradeLegacyRunModes, upgradeLegacyScopes, visibleFunctions } from './function-registry.js';
@@ -58,6 +51,10 @@ export interface NamedFunctionsOptions {
     setTimer?: (callback: () => void, ms: number) => unknown;
     clearTimer?: (handle: unknown) => void;
 }
+/**
+ * Definitions are read from the project when it changes, not at each use. What `scan`, `schemas`, `tools`,
+ * `visible`, and `resolve` return is a copy, so changing it has no effect here.
+ */
 export interface NamedFunctions {
     scan(): FunctionScan;
     /** `define schema` hats lowered to canonical JSON Schema. Empty without `schemaBlockOpcodes`. */

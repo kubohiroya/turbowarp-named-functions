@@ -61,7 +61,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.20.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.20.1
 ```
 
 Standalone bundle:
@@ -868,6 +868,7 @@ Beyond the table, the composition object and options expose:
 
 - `createNamedFunctions` option `compileFunctions` (default `true`): with the compiler off, compile a function that runs all at once so that it can run inside the calling block. The standalone extension turns it off when the page URL has the `named_functions_nocompile` parameter, for telling a compiler problem apart from a problem in the project.
 - `createNamedFunctions` options `timeoutMs` (per-call timeout, default 30000), `maxInFlight` (concurrent `start`ed calls, default 8), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
+- Definitions are read again only after the project changed, so the time of a call does not grow with the blocks of the project. Every edit through the VM counts as a change. A tool that writes into `blocks._blocks` itself has to call `blocks.resetCache()` or `runtime.emitProjectChanged()` afterwards, as the VM needs for its own caches. What `scan`, `schemas`, `tools`, `visible`, and `resolve` return is a copy.
 - `callNow(name, args, options)` calls a function and returns a `CallOutcome` at once: `{state: 'fulfilled', value}`, `{state: 'rejected', error}` or `{state: 'pending', promise}`. On the TurboWarp Plus VM a function that does not wait is already settled when it returns.
 - `runsSynchronously` is `true` when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). A function that runs frame by frame, or that cannot be compiled and is called from an interpreted script, still settles on a later frame.
 - A hat with a `RUN` field of `frames` runs frame by frame; without the field, or with `instant`, all at once. `upgradeLegacyRunModes` writes `instant` into hats saved without it.
