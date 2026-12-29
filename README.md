@@ -63,7 +63,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.24.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.24.1
 ```
 
 Standalone bundle:
@@ -601,7 +601,7 @@ Reports a Scratch list as a JSON array, for the blocks that take an array. Items
 |---|---|
 | Type | Reporter |
 | Opcode | `listAsArray` |
-| `NAME` | String, default: ``, choices: the functions this sprite can call |
+| `NAME` | String, default: the first choice, choices: the lists this sprite can use |
 
 ### `start function [NAME] with [ARGS]`
 

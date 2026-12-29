@@ -3039,7 +3039,6 @@ var block_definitions_default = {
 			"descriptionJa": "Scratchのリストを、配列を受け取るブロックに渡せるJSON配列にして返します。数、true、false、JSONの配列やオブジェクトと読める項目はその値になります。007や1.0を含め、ほかの項目は文字です。",
 			"arguments": { "NAME": {
 				"type": "STRING",
-				"defaultValue": "",
 				"menu": "listNames"
 			} }
 		},
@@ -4655,7 +4654,7 @@ var NamedFunctionsExtension = class {
 			text: (isJapanese(this.scratch.translate) ? japaneseLabels[block.opcode] : void 0) ?? this.scratch.translate(block.text),
 			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
 				type: this.scratch.ArgumentType[argument.type],
-				defaultValue: argument.defaultValue,
+				...argument.defaultValue === void 0 ? {} : { defaultValue: argument.defaultValue },
 				...argument.menu ? { menu: argument.menu } : {}
 			}]))
 		};

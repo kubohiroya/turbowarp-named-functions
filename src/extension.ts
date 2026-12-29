@@ -48,7 +48,8 @@ type ArgumentTypeName = 'STRING' | 'NUMBER' | 'BOOLEAN';
 
 interface DefinitionArgument {
   type: ArgumentTypeName;
-  defaultValue: string;
+  /** Left out, a new block starts with the first choice of its menu. An empty text would show no choice. */
+  defaultValue?: string;
   menu?: string;
 }
 
@@ -1009,7 +1010,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
           name,
           {
             type: this.scratch.ArgumentType[argument.type],
-            defaultValue: argument.defaultValue,
+            ...(argument.defaultValue === undefined ? {} : {defaultValue: argument.defaultValue}),
             ...(argument.menu ? {menu: argument.menu} : {})
           }
         ])
