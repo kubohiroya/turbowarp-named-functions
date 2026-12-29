@@ -59,7 +59,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.26.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.27.0
 ```
 
 ## クイックスタート
@@ -843,6 +843,8 @@ call function (compare) with [[1,2]]
 |---|---|
 | エラー: 「ブロック定義」（Scratch標準）の引数 | 値は必ず0になる。先に変数へ入れるか、「関数を定義する」の引数を使う |
 | 警告: そこで読める引数と同じ名前の変数を「～にする」「～ずつ変える」で変えている | 変わるのは変数で、引数は変わらない。変数はすべての呼び出しで共有されるので、カウンターのような関数ごとの状態にはならない。違う名前の変数には警告しない |
+
+アイコンが付くのは、編集中のスプライトだけです。作品全体を一覧にするエディターは、runtimeの`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/block-notes/v1')]`にある`notes(targetId, locale)`を読みます。スプライトごとに`{blockId, message, level}`の配列を返し、`level`はエラーなら`problem`、警告なら`caution`です。0.27.0以降にあります。
 
 ### 関数の型
 

@@ -63,7 +63,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.26.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.27.0
 ```
 
 Standalone bundle:
@@ -797,6 +797,8 @@ In the editor, a warning icon marks blocks inside an anonymous function that ask
 |---|---|
 | Error: an argument of a custom block (`define` of Scratch) | It is always 0. Keep it in a variable first, or use an argument of `define function` |
 | Warning: `set` or `change` of a variable with the name of an argument that can be read there | The variable changes, not the argument. Every call shares it, so it is not a state of the function, such as a counter. A variable with another name gets no warning |
+
+Only the sprite being edited shows the icons. An editor that lists them for the whole project reads `notes(targetId, locale)` of `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/block-notes/v1')]`. It returns an array of `{blockId, message, level}` for a sprite; `level` is `problem` for an error and `caution` for a warning. Available from 0.27.0.
 
 ### The type of a function
 

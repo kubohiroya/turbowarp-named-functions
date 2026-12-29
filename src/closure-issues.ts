@@ -55,14 +55,24 @@ export function closureIssues(
 
 const fieldOf = (block: SerializedBlock, name: string): string => String(block.fields?.[name]?.value ?? '');
 
+/** Only one of the two is always a mistake. */
+export const isClosureError = ({kind}: ClosureIssue): boolean => kind === 'custom-block-argument';
+
 /** Lines, as the bubble of a block does not wrap its text. */
-export function closureIssueText({kind, name}: ClosureIssue, japanese: boolean): string {
+export function closureIssueMessage({kind, name}: ClosureIssue, japanese: boolean): string {
   if (kind === 'custom-block-argument') {
     return japanese
-      ? `エラー: 無名関数の中では、ブロック定義の引数「${name}」を読めません。\n値は0になります。先に変数へ入れるか、「関数を定義する」の引数を使ってください。`
-      : `Error: an anonymous function cannot read "${name}", an argument of a custom block.\nIt is 0 here. Keep it in a variable first, or use an argument of "define function".`;
+      ? `無名関数の中では、ブロック定義の引数「${name}」を読めません。\n値は0になります。先に変数へ入れるか、「関数を定義する」の引数を使ってください。`
+      : `An anonymous function cannot read "${name}", an argument of a custom block.\nIt is 0 here. Keep it in a variable first, or use an argument of "define function".`;
   }
   return japanese
-    ? `警告: 変数「${name}」を変えても、引数「${name}」は変わりません。\n変数はすべての呼び出しで共有され、関数ごとの状態にはなりません。`
-    : `Warning: this changes the variable "${name}", not the argument "${name}".\nEvery call shares the variable; a function has no state of its own.`;
+    ? `変数「${name}」を変えても、引数「${name}」は変わりません。\n変数はすべての呼び出しで共有され、関数ごとの状態にはなりません。`
+    : `This changes the variable "${name}", not the argument "${name}".\nEvery call shares the variable; a function has no state of its own.`;
+}
+
+/** The message for the bubble, whose icon looks the same for both. */
+export function closureIssueText(issue: ClosureIssue, japanese: boolean): string {
+  const level = isClosureError(issue) ? (japanese ? 'エラー' : 'Error') : (japanese ? '警告' : 'Warning');
+  const message = closureIssueMessage(issue, japanese);
+  return `${level}: ${message.charAt(0).toLowerCase()}${message.slice(1)}`;
 }
