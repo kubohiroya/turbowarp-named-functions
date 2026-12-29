@@ -359,14 +359,14 @@ JSON配列の項目ごとに、囲んだブロックを順に実行します。�
 
 ### `[LIST] [METHOD] with [FUNCTION]`
 
-JavaScriptの同じ名前の配列メソッドを、名前付き関数をコールバックにして呼び出します。FUNCTIONはメニューから選ぶか、関数の値や関数名を返すブロックを差し込みます。関数には、項目と、0から数えた番号を渡します。`sort`では2つの項目を渡し、関数は負の数、0、正の数のどれかを返します。`filter`と`find`系の関数は、真か偽を返す必要があります。見つからないとき、`find`は空文字、`Index`の付くメソッドは-1を返します。`groupBy`は`Object.groupBy`と同じで、関数が返したキーごとに項目の配列をまとめたJSONオブジェクトを返します。元の配列は変わりません。配列は1000件までです。
+JavaScriptの同じ名前の配列メソッドを、名前付き関数をコールバックにして呼び出します。FUNCTIONはメニューから選ぶか、関数の値や関数名を返すブロックを差し込みます。関数には、項目と、0から数えた番号を渡します。`sort`では2つの項目を渡し、関数は負の数、0、正の数のどれかを返します。`filter`と`find`系の関数は、真か偽を返す必要があります。見つからないとき、`find`は空文字、`Index`の付くメソッドは-1を返します。`groupBy`は`Object.groupBy`と同じで、関数が返したキーごとに項目の配列をまとめたJSONオブジェクトを返します。元の配列は変わりません。配列は1000件までです。`reduce`と`reduceRight`は最初に読む項目から始めるので、空の配列ではエラーになります。別の値から始めるには、INITIALのあるブロックを使います。
 
 | 項目 | 値 |
 |---|---|
 | 種類 | 値ブロック |
 | Opcode | `arrayWithFunction` |
 | `LIST` | 文字列, 既定値: `[1,2,3]` |
-| `METHOD` | 文字列, 既定値: `find`, 選択肢: `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `groupBy`, `toSorted` (sort) |
+| `METHOD` | 文字列, 既定値: `find`, 選択肢: `map`, `flatMap`, `filter`, `find`, `findIndex`, `findLast`, `findLastIndex`, `groupBy`, `toSorted` (sort), `reduce`, `reduceRight` |
 | `FUNCTION` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
 
 ### `[LIST] [METHOD] with [FUNCTION] ?`
@@ -407,25 +407,25 @@ JavaScriptの同じ名前の配列メソッドを、名前付き関数をコー�
 
 ### `[LIST] [METHOD]`
 
-`length`は項目の数です。`sort`と`reverse`は、JavaScriptの`toSorted`・`toReversed`と同じく、新しい配列を返します。関数を使わない`sort`は項目を文字として比べるので、[10,9,1]は[1,10,9]になります。数の順に並べるには、関数を指定するブロックを使います。`keys`は項目の番号、`entries`は番号と項目の組を並べた配列を返します。
+`length`は項目の数です。`sort`と`reverse`は、JavaScriptの`toSorted`・`toReversed`と同じく、新しい配列を返します。関数を使わない`sort`は項目を文字として比べるので、[10,9,1]は[1,10,9]になります。数の順に並べるには、関数を指定するブロックを使います。`keys`は項目の番号、`entries`は番号と項目の組を並べた配列を返します。`pop`は最後の項目を、`shift`は最初の項目を除いた配列を返します。除く項目を読むには、`at`に-1か0を指定します。`values`は項目を並べた配列、`toString`は項目をカンマでつないだ文字です。`toLocaleString`は、数をブラウザーの言語の書き方にしてつなぎます。
 
 | 項目 | 値 |
 |---|---|
 | 種類 | 値ブロック |
 | Opcode | `arrayPlain` |
 | `LIST` | 文字列, 既定値: `[1,2,3]` |
-| `METHOD` | 文字列, 既定値: `length`, 選択肢: `length`, `toReversed` (reverse), `toSorted` (sort), `keys`, `entries` |
+| `METHOD` | 文字列, 既定値: `length`, 選択肢: `length`, `pop`, `shift`, `toReversed` (reverse), `toSorted` (sort), `keys`, `values`, `entries`, `toString`, `toLocaleString` |
 
 ### `[LIST] [METHOD] [VALUE]`
 
-値を1つ取る配列メソッドを呼び出します。`at`は0から数えた番号の項目で、負の数は後ろから数えます。`indexOf`・`lastIndexOf`は、VALUEと等しい項目の番号か-1です。`concat`は、VALUEを後ろに加えた配列です（VALUEが配列なら、その項目を加えます）。`join`は、VALUEを間に挟んで項目をつないだ文字です。`flat`は、入れ子の配列をVALUE段まで開きます。VALUEはJSONとして読むので、1は数、"1"は文字です。JSONでなければ文字です。配列とオブジェクトは、中身が同じなら等しいとみなします。
+値を1つ取る配列メソッドを呼び出します。`at`は0から数えた番号の項目で、負の数は後ろから数えます。`indexOf`・`lastIndexOf`は、VALUEと等しい項目の番号か-1です。`concat`は、VALUEを後ろに加えた配列です（VALUEが配列なら、その項目を加えます）。`join`は、VALUEを間に挟んで項目をつないだ文字です。`flat`は、入れ子の配列をVALUE段まで開きます。VALUEはJSONとして読むので、1は数、"1"は文字です。JSONでなければ文字です。配列とオブジェクトは、中身が同じなら等しいとみなします。`push`は後ろに、`unshift`は前に、VALUEを1つの項目として加えた配列です。VALUEが配列でも、開かずに加えます。
 
 | 項目 | 値 |
 |---|---|
 | 種類 | 値ブロック |
 | Opcode | `arrayWithValue` |
 | `LIST` | 文字列, 既定値: `[1,2,3]` |
-| `METHOD` | 文字列, 既定値: `indexOf`, 選択肢: `at`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` |
+| `METHOD` | 文字列, 既定値: `indexOf`, 選択肢: `at`, `push`, `unshift`, `concat`, `flat`, `indexOf`, `join`, `lastIndexOf` |
 | `VALUE` | 文字列, 既定値: `2` |
 
 ### `[LIST] includes [VALUE] ?`
@@ -475,6 +475,65 @@ START番からCOUNT個の項目を、JSON配列ITEMSの項目で置き換えた�
 | `LIST` | 文字列, 既定値: `[1,2,3]` |
 | `INDEX` | 文字列, 既定値: `0` |
 | `VALUE` | 文字列, 既定値: `9` |
+
+### `[LIST] [METHOD] [VALUE] from item [START]`
+
+VALUEと等しい項目の番号か、-1を返します。`indexOf`はSTART番から後ろへ、`lastIndexOf`はSTART番から前へ探します。番号は0から数え、負の数は後ろから数えます。STARTが空欄なら全体を探します。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arraySearchFrom` |
+| `LIST` | 文字列, 既定値: `[1,2,1]` |
+| `METHOD` | 文字列, 既定値: `indexOf`, 選択肢: `indexOf`, `lastIndexOf` |
+| `VALUE` | 文字列, 既定値: `1` |
+| `START` | 文字列, 既定値: `1` |
+
+### `[LIST] fill [VALUE] from [START] to [END]`
+
+START番からEND番の手前までの項目を、VALUEにした新しい配列を返します。番号は0から数え、負の数は後ろから数えます。STARTが空欄なら最初から、ENDが空欄なら最後までです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayFill` |
+| `LIST` | 文字列, 既定値: `[1,2,3]` |
+| `VALUE` | 文字列, 既定値: `0` |
+| `START` | 文字列, 既定値: `0` |
+| `END` | 文字列, 既定値: `` |
+
+### `[LIST] copyWithin to [TARGET] from [START] to [END]`
+
+START番からEND番の手前までの項目を、TARGET番以降に上書きした、同じ長さの新しい配列を返します。番号は0から数え、負の数は後ろから数えます。ENDが空欄なら最後までです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayCopyWithin` |
+| `LIST` | 文字列, 既定値: `[1,2,3,4,5]` |
+| `TARGET` | 文字列, 既定値: `0` |
+| `START` | 文字列, 既定値: `3` |
+| `END` | 文字列, 既定値: `` |
+
+### `array from [VALUE]`
+
+JavaScriptの`Array.from`と同じく、配列を作ります。文字からは1文字ずつの配列、{"length":3}からは空（null）の項目が3つの配列ができます。これに`keys`を使うと、0から2までの数が並びます。配列はそのまま返します。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `arrayFromValue` |
+| `VALUE` | 文字列, 既定値: `abc` |
+
+### `[VALUE] is an array ?`
+
+VALUEがJSON配列かを返します。JavaScriptの`Array.isArray`と同じです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 真偽値ブロック |
+| Opcode | `arrayIsArray` |
+| `VALUE` | 文字列, 既定値: `[1,2,3]` |
 
 ### `start function [NAME] with [ARGS]`
 
@@ -577,6 +636,11 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `[LIST] slice from [START] to [END]` | `[LIST] の [START] 番から [END] 番の手前まで（slice）` |
 | `[LIST] splice at [START] remove [COUNT] insert [ITEMS]` | `[LIST] の [START] 番から [COUNT] 個を [ITEMS] で置き換える（splice）` |
 | `[LIST] with item [INDEX] as [VALUE]` | `[LIST] の [INDEX] 番を [VALUE] にする（with）` |
+| `[LIST] [METHOD] [VALUE] from item [START]` | `[LIST] の [METHOD] 値 [VALUE] を [START] 番から探す` |
+| `[LIST] fill [VALUE] from [START] to [END]` | `[LIST] の [START] 番から [END] 番の手前までを [VALUE] にする（fill）` |
+| `[LIST] copyWithin to [TARGET] from [START] to [END]` | `[LIST] の [TARGET] 番以降に [START] 番から [END] 番の手前までを写す（copyWithin）` |
+| `array from [VALUE]` | `[VALUE] から配列を作る（Array.from）` |
+| `[VALUE] is an array ?` | `[VALUE] が配列である（isArray）` |
 | `define my_function [ARG1] [ARG2]` | `関数 my_function [ARG1] [ARG2] を定義する` |
 | `call add a [ARG1] b [ARG2]` | `関数 add を呼び出す a [ARG1] b [ARG2]` |
 | `start function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で開始する` |
@@ -690,36 +754,38 @@ JSON Schemaには関数の型がないため、独自のキーワード`x-functi
 
 ## JavaScriptの配列メソッド
 
-`Array`のインスタンスメソッドを、JSON配列に対して使えます。メニューの名前は[JavaScriptのリファレンス](https://developer.mozilla.org/ja/docs/Web/JavaScript/Reference/Global_Objects/Array)と同じです。
+JavaScriptの`Array`のメソッドを、JSON配列に対して使えます。メニューの名前は[JavaScriptのリファレンス](https://developer.mozilla.org/ja/docs/Web/JavaScript/Reference/Global_Objects/Array)と同じです。
 
 | メソッド | ブロック |
 |---|---|
-| `map`、`flatMap`、`filter`、`find`、`findIndex`、`findLast`、`findLastIndex`、`toSorted`（sort）、`Object.groupBy` | `[LIST] [METHOD] with [FUNCTION]` |
+| `map`、`flatMap`、`filter`、`find`、`findIndex`、`findLast`、`findLastIndex`、`toSorted`（sort）、`Object.groupBy`、初期値なしの`reduce`・`reduceRight` | `[LIST] [METHOD] with [FUNCTION]` |
 | `some`、`every` | `[LIST] [METHOD] with [FUNCTION] ?` |
-| `reduce`、`reduceRight` | `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` |
+| 初期値のある`reduce`、`reduceRight` | `[LIST] [METHOD] with [FUNCTION] from [INITIAL]` |
 | `forEach` | `[LIST] forEach [FUNCTION]` |
-| `length`、`toReversed`（reverse）、関数なしの`toSorted`（sort）、`keys`、`entries` | `[LIST] [METHOD]` |
-| `at`、`concat`、`flat`、`indexOf`、`join`、`lastIndexOf` | `[LIST] [METHOD] [VALUE]` |
+| `length`、`toReversed`（reverse）、関数なしの`toSorted`（sort）、`keys`、`values`、`entries`、`pop`、`shift`、`toString`、`toLocaleString` | `[LIST] [METHOD]` |
+| `at`、`push`、`unshift`、`concat`、`flat`、`indexOf`、`join`、`lastIndexOf` | `[LIST] [METHOD] [VALUE]` |
 | `includes` | `[LIST] includes [VALUE] ?` |
-| `slice`、`toSpliced`（splice）、`with` | それぞれのブロック |
+| 探し始める番号のある`indexOf`、`lastIndexOf` | `[LIST] [METHOD] [VALUE] from item [START]` |
+| `slice`、`toSpliced`（splice）、`with`、`fill`、`copyWithin`、`Array.from`、`Array.isArray` | それぞれのブロック |
 
-次のメソッドにはブロックがありません。
+次の使い方は、ブロックを組み合わせて書きます。
 
-| メソッド | 代わりの書き方 |
+| JavaScript | 書き方 |
 |---|---|
-| `push`、`unshift` | `concat`、`splice` |
-| `pop`、`shift` | 項目は`at`、残りは`slice` |
-| `fill`、`copyWithin` | `map`、`splice` |
-| `values`、`toString`、`toLocaleString` | 配列そのもの、`join` |
+| `Array.of(1, 2)` | `[1,2]`と書くか、`push`で加える |
+| `Array.from({length: n}, f)` | `array from`の結果に`keys`を使い、それに`map`を使う |
+| `includes(値, 番号)` | `slice`の結果に`includes`を使う |
+| `pop()`、`shift()`、`splice()`が返す、取り除いた項目 | 先に`at`か`slice`で読む |
+| `Array.fromAsync` | `await all` |
 
 JavaScriptと違う点は次のとおりです。
 
-- 配列は値なので、元の配列は変わりません。`sort`、`reverse`、`splice`は、新しい配列を返す`toSorted`、`toReversed`、`toSpliced`として働きます。
+- 配列は値なので、元の配列は変わりません。`sort`、`reverse`、`splice`は、新しい配列を返す`toSorted`、`toReversed`、`toSpliced`として働きます。`push`、`pop`、`unshift`、`shift`、`fill`、`copyWithin`も、変更した後の新しい配列を返します。変数の配列を変えるには、結果をその変数に入れ直します。
 - `includes`、`indexOf`、`lastIndexOf`は、オブジェクトと配列を中身で比べます。
 - 関数に渡すのは、項目と番号（`reduce`系はそれまでの結果と項目）の2つまでです。配列全体は渡しません。
 - 真か偽を返すべき関数がほかの値を返すと、エラーになります。`sort`の関数は、数を返す必要があります。
-- `reduce`と`reduceRight`には、初期値が必要です。
-- `join`は、中の配列とオブジェクトをJSON文字列にします。
+- `join`、`toString`、`toLocaleString`は、中の配列とオブジェクトをJSON文字列にします。
+- `Array.from`は、数も文字として扱います。`123`からは`["1","2","3"]`ができます。
 - 「見つからない」は空文字になります。空文字の項目と区別するには、`findIndex`を使ってください。
 
 これまでの`map`、`filter`、`reduce`ブロックも、そのまま使えます。関数の欄に値を差し込めるのは、新しいブロックだけです。保存済みの作品の形を変えないためです。

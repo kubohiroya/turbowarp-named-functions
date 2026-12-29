@@ -1,6 +1,8 @@
 import {describe, expect, it, vi} from 'vitest';
 import {applyToList, type ArrayFunctionRequest, type ArrayOperation} from '../src/array-functions.js';
-import {includes, plainMethod, slice, toSpliced, valueMethod, withItem} from '../src/array-methods.js';
+import {
+  arrayFrom, copyWithin, fill, includes, isArray, plainMethod, searchFrom, slice, toSpliced, valueMethod, withItem
+} from '../src/array-methods.js';
 import type {CallOutcome} from '../src/function-dispatcher.js';
 
 type Body = (a: never, b: never) => unknown;
@@ -68,6 +70,24 @@ describe.each([{later: false}, {later: true}])('methods with a function (calls s
     await expect(request('groupBy', [1], () => ({}), later).run()).rejects.toThrow('groupBy needs text, a number, true or false from f, not {}.');
   });
 
+  it('reduces without an initial value, as JavaScript does', async () => {
+    const without = (operation: 'reduce' | 'reduceRight', list: unknown[]) => {
+      const call = vi.fn(({a, b}: Record<string, unknown>): CallOutcome => {
+        const value = `${String(a)}${String(b)}`;
+        return later ? {state: 'pending', promise: Promise.resolve(value)} : {state: 'fulfilled', value};
+      });
+      const outcome = applyToList({
+        operation, list: JSON.stringify(list), call, nextFrame: () => Promise.resolve(),
+        definition: {name: 'f', parameters: {type: 'object', properties: {a: {}, b: {}}}}
+      });
+      return outcome.state === 'pending' ? outcome.promise : outcome.state === 'fulfilled' ? outcome.value : outcome.error;
+    };
+    expect(await without('reduce', ['x', 'y', 'z'])).toBe('xyz');
+    expect(await without('reduceRight', ['x', 'y', 'z'])).toBe('zyx');
+    expect(await without('reduce', [7])).toBe(7);
+    expect(await without('reduce', [])).toEqual(new Error('reduce of an empty array needs an initial value.'));
+  });
+
   it('groups under any key', async () => {
     const groups = await request('groupBy', [1], () => '__proto__', later).run();
     expect(JSON.stringify(groups)).toBe('{"__proto__":[1]}');
@@ -113,11 +133,65 @@ describe('methods without a function', () => {
     expect(slice([1, 2, 3], '-2', '-1')).toEqual([2]);
   });
 
+  // The JavaScript engine says what is right.
+  it('report the array as the method of JavaScript leaves it', () => {
+    const items = [1, 2, 3, 4, 5];
+    const after = (change: (copy: unknown[]) => unknown) => {
+      const copy: unknown[] = [...items];
+      change(copy);
+      return copy;
+    };
+    expect(plainMethod(items, 'pop')).toEqual(after((copy) => copy.pop()));
+    expect(plainMethod(items, 'shift')).toEqual(after((copy) => copy.shift()));
+    expect(valueMethod(items, 'push', '[6]')).toEqual(after((copy) => copy.push([6])));
+    expect(valueMethod(items, 'unshift', 'x')).toEqual(after((copy) => copy.unshift('x')));
+    for (const start of [-9, -2, 0, 1, 9]) {
+      for (const end of [-9, -1, 0, 3, 9]) {
+        expect(fill(items, '"z"', String(start), String(end))).toEqual(after((copy) => copy.fill('z', start, end)));
+        expect(toSpliced(items, String(start), String(end), '["a"]')).toEqual(after((copy) => copy.splice(start, end, 'a')));
+        for (const target of [-2, 0, 3]) {
+          expect(copyWithin(items, String(target), String(start), String(end)))
+            .toEqual(after((copy) => copy.copyWithin(target, start, end)));
+        }
+      }
+    }
+    expect(fill(items, '0', '', '')).toEqual([0, 0, 0, 0, 0]);
+    expect(copyWithin(items, '0', '3', '')).toEqual([4, 5, 3, 4, 5]);
+    for (const method of ['pop', 'shift']) expect(plainMethod([], method)).toEqual([]);
+    expect(items).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('search from an item', () => {
+    const items = [1, 2, 1, 2, 1];
+    for (const start of [-9, -5, -2, 0, 1, 3, 9]) {
+      expect(searchFrom(items, 'indexOf', '1', String(start))).toBe(items.indexOf(1, start));
+      expect(searchFrom(items, 'lastIndexOf', '1', String(start))).toBe(items.lastIndexOf(1, start));
+    }
+    expect([searchFrom(items, 'indexOf', '1', ''), searchFrom(items, 'lastIndexOf', '1', '')]).toEqual([0, 4]);
+    expect(() => searchFrom(items, 'at', '1', '0')).toThrow('Unknown array method: at');
+  });
+
+  it('make an array, and tell one', () => {
+    expect(arrayFrom('a😀')).toEqual(['a', '😀']);
+    expect(arrayFrom('123')).toEqual(['1', '2', '3']);
+    expect(arrayFrom('"12"')).toEqual(['1', '2']);
+    expect(arrayFrom('')).toEqual([]);
+    expect(arrayFrom('[1,[2]]')).toEqual([1, [2]]);
+    expect(arrayFrom('{"length":3}')).toEqual([null, null, null]);
+    expect(['[]', '[1]', '{"length":1}', '1', 'x', ''].map(isArray)).toEqual([true, true, false, false, false, false]);
+  });
+
+  it('write the items as text', () => {
+    expect(plainMethod([1, 'a', null, [2, 3]], 'toString')).toBe('1,a,,[2,3]');
+    expect(plainMethod([1234.5, 'a'], 'toLocaleString')).toBe(`${(1234.5).toLocaleString()},a`);
+    expect(plainMethod([1, 'a'], 'values')).toEqual([1, 'a']);
+  });
+
   it('refuse a number that is none, and an item that does not exist', () => {
     expect(() => valueMethod(list, 'at', 'x')).toThrow('at needs the number of an item, not "x".');
     expect(() => slice(list, 'x', '')).toThrow('slice needs a start');
     expect(() => withItem([1], '1', '0')).toThrow('There is no item 1; the list has 1 (from 0).');
     expect(() => toSpliced([1], '0', '0', 'x')).toThrow('must be a JSON array');
-    expect(() => valueMethod(list, 'fill', '')).toThrow('Unknown array method: fill');
+    expect(() => valueMethod(list, 'other', '')).toThrow('Unknown array method: other');
   });
 });

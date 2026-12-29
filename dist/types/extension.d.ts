@@ -110,6 +110,11 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     arraySlice(args: Args): string;
     arraySplice(args: Args): string;
     arrayReplace(args: Args): string;
+    arraySearchFrom(args: Args): number | '';
+    arrayFill(args: Args): string;
+    arrayCopyWithin(args: Args): string;
+    arrayFromValue(args: Args): string;
+    arrayIsArray(args: Args): boolean;
     /** A function as a value: JSON text that a variable can hold and every block here can call. */
     functionReference(args: Args, util?: Util): string;
     /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */

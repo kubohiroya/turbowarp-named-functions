@@ -330,6 +330,25 @@ describe.skipIf(!vmPath).each([
     expect(await evaluate(method('arrayWithFunction', 'groupBy', '[1,5,7]', 'big'))).toEqual({result: '{"false":[1],"true":[5,7]}', error: ''});
   });
 
+  it('has every method of a JavaScript array', async () => {
+    const plain = (METHOD: string, LIST: Expression) => own('arrayPlain', {LIST}, {METHOD});
+    const withValue = (METHOD: string, LIST: Expression, VALUE: Expression) => own('arrayWithValue', {LIST, VALUE}, {METHOD});
+    const cases: Array<[Expression, unknown]> = [
+      [method('arrayWithFunction', 'reduce', '[1,2,3]', 'add'), 6],
+      [method('arrayWithFunction', 'map', plain('keys', own('arrayFromValue', {VALUE: '{"length":3}'})), 'double'), '[0,2,4]'],
+      [withValue('push', plain('shift', plain('pop', '[1,2,3]')), '[9]'), '[2,[9]]'],
+      [withValue('unshift', '[1]', 'x'), '["x",1]'],
+      [plain('toString', '[1,2]'), '1,2'],
+      [own('arrayFill', {LIST: '[1,2,3]', VALUE: '0', START: '1', END: ''}), '[1,0,0]'],
+      [own('arrayCopyWithin', {LIST: '[1,2,3,4,5]', TARGET: '0', START: '3', END: ''}), '[4,5,3,4,5]'],
+      [own('arraySearchFrom', {LIST: '[1,2,1]', VALUE: '1', START: '1'}, {METHOD: 'indexOf'}), 2],
+      [op('not', {OPERAND: own('arrayIsArray', {VALUE: '[1]'})}), false]
+    ];
+    for (const [expression, result] of cases) expect(await evaluate(expression)).toEqual({result, error: ''});
+    expect(await evaluate(method('arrayWithFunction', 'reduce', '[]', 'add')))
+      .toEqual({result: '', error: 'reduce of an empty array needs an initial value.'});
+  });
+
   it('reports a test as true or false that a condition can use', async () => {
     const not = (OPERAND: Expression) => op('not', {OPERAND});
     expect(await evaluate(not(method('arrayTest', 'some', '[1,5]', 'big')))).toEqual({result: false, error: ''});

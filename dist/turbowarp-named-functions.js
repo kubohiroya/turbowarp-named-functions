@@ -25,7 +25,8 @@ function applyToList(request) {
 	const names = argumentNames(request);
 	return run(methodFor(request, items), ({ values }) => request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
 }
-function methodFor({ operation, initial, definition: { name } }, items) {
+function methodFor(request, items) {
+	const { operation, initial, definition: { name } } = request;
 	const expected = (what, value) => /* @__PURE__ */ new Error(`${operation} needs ${what} from ${name}, not ${JSON.stringify(value ?? null)}.`);
 	const forItem = (index) => ({
 		values: [items[index], index],
@@ -50,6 +51,18 @@ function methodFor({ operation, initial, definition: { name } }, items) {
 			where: `Comparing ${JSON.stringify(left)} and ${JSON.stringify(right)}`
 		};
 		if (typeof result !== "number") throw expected("a number", result);
+		return result;
+	};
+	const reduce = function* (order) {
+		let result = initial;
+		if (!Object.hasOwn(request, "initial")) {
+			if (order.length === 0) throw new Error(`${operation} of an empty array needs an initial value.`);
+			result = items[order.shift()];
+		}
+		for (const index of order) result = yield {
+			...forItem(index),
+			values: [result, items[index]]
+		};
 		return result;
 	};
 	return {
@@ -122,22 +135,8 @@ function methodFor({ operation, initial, definition: { name } }, items) {
 			}
 			return sorted;
 		},
-		*reduce() {
-			let result = initial;
-			for (const index of items.keys()) result = yield {
-				...forItem(index),
-				values: [result, items[index]]
-			};
-			return result;
-		},
-		*reduceRight() {
-			let result = initial;
-			for (let index = items.length - 1; index >= 0; index--) result = yield {
-				...forItem(index),
-				values: [result, items[index]]
-			};
-			return result;
-		}
+		reduce: () => reduce([...items.keys()]),
+		reduceRight: () => reduce([...items.keys()].reverse())
 	}[operation]();
 }
 /** Makes the calls of a method one after another, and returns at once unless a call or a frame has to be waited for. */
@@ -611,7 +610,12 @@ function plainMethod(items, method) {
 		case "toReversed": return [...items].reverse();
 		case "toSorted": return [...items].sort();
 		case "keys": return [...items.keys()];
+		case "values": return [...items];
 		case "entries": return [...items.entries()];
+		case "pop": return items.slice(0, -1);
+		case "shift": return items.slice(1);
+		case "toString": return join(items, ",");
+		case "toLocaleString": return join(items.map((item) => typeof item === "number" ? item.toLocaleString() : item), ",");
 		default: throw new Error(`Unknown array method: ${method}`);
 	}
 }
@@ -620,12 +624,44 @@ function valueMethod(items, method, text) {
 	switch (method) {
 		case "at": return items.at(integer(text, "at needs the number of an item"));
 		case "concat": return items.concat(parseJsonOrText(text));
+		case "push": return [...items, parseJsonOrText(text)];
+		case "unshift": return [parseJsonOrText(text), ...items];
 		case "flat": return items.flat(text.trim() === "Infinity" ? Infinity : integer(text, "flat needs a depth", 1));
 		case "indexOf": return items.findIndex(sameAs(text));
 		case "lastIndexOf": return lastIndex(items, sameAs(text));
-		case "join": return items.map((item) => String(toScratchValue(item))).join(text);
+		case "join": return join(items, text);
 		default: throw new Error(`Unknown array method: ${method}`);
 	}
+}
+function join(items, separator) {
+	return items.map((item) => String(toScratchValue(item))).join(separator);
+}
+/** `indexOf` and `lastIndexOf` with the number of the item to start at; empty for the usual end. */
+function searchFrom(items, method, text, start) {
+	if (method !== "indexOf" && method !== "lastIndexOf") throw new Error(`Unknown array method: ${method}`);
+	const matches = sameAs(text);
+	const given = integer(start, `${method} needs the number of an item to start at`, method === "indexOf" ? 0 : items.length);
+	const from = given < 0 ? items.length + given : given;
+	if (method === "lastIndexOf") return lastIndex(items.slice(0, Math.max(from + 1, 0)), matches);
+	return items.findIndex((item, index) => index >= from && matches(item));
+}
+function fill(items, value, start, end) {
+	return [...items].fill(parseJsonOrText(value), integer(start, "fill needs a start", 0), integer(end, "fill needs an end", items.length));
+}
+function copyWithin(items, target, start, end) {
+	return [...items].copyWithin(integer(target, "copyWithin needs the number of an item to copy to"), integer(start, "copyWithin needs a start", 0), integer(end, "copyWithin needs an end", items.length));
+}
+/**
+* `Array.from`: the characters of a text, or the items of an array or of an object such as {"length":3}.
+* A block cannot tell the number 123 from the text, so it has three characters too.
+*/
+function arrayFrom(text) {
+	const value = parseJsonOrText(text);
+	if (typeof value === "object" && value !== null) return Array.from(value, (item) => item ?? null);
+	return Array.from(typeof value === "string" ? value : text);
+}
+function isArray(text) {
+	return Array.isArray(parseJsonOrText(text));
 }
 function includes(items, text) {
 	return items.some(sameAs(text));
@@ -638,9 +674,14 @@ function slice(items, start, end) {
 function toSpliced(items, start, count, inserted) {
 	const added = inserted.trim() === "" ? [] : parseJsonOrText(inserted);
 	if (!Array.isArray(added)) throw new Error("The items to insert must be a JSON array, such as [\"a\"].");
-	const result = [...items];
-	result.splice(integer(start, "splice needs a start"), integer(count, "splice needs how many items to remove"), ...added);
-	return result;
+	const given = integer(start, "splice needs a start");
+	const at = given < 0 ? Math.max(items.length + given, 0) : given;
+	const removed = Math.max(integer(count, "splice needs how many items to remove"), 0);
+	return [
+		...items.slice(0, at),
+		...added,
+		...items.slice(at + removed)
+	];
 }
 /** `with` of JavaScript: a copy in which one item is replaced. */
 function withItem(items, index, value) {
@@ -1484,6 +1525,11 @@ var japaneseLabels = {
 	arraySlice: "[LIST] の [START] 番から [END] 番の手前まで（slice）",
 	arraySplice: "[LIST] の [START] 番から [COUNT] 個を [ITEMS] で置き換える（splice）",
 	arrayReplace: "[LIST] の [INDEX] 番を [VALUE] にする（with）",
+	arraySearchFrom: "[LIST] の [METHOD] 値 [VALUE] を [START] 番から探す",
+	arrayFill: "[LIST] の [START] 番から [END] 番の手前までを [VALUE] にする（fill）",
+	arrayCopyWithin: "[LIST] の [TARGET] 番以降に [START] 番から [END] 番の手前までを写す（copyWithin）",
+	arrayFromValue: "[VALUE] から配列を作る（Array.from）",
+	arrayIsArray: "[VALUE] が配列である（isArray）",
 	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
 	awaitResult: "[PROMISE] の結果を待つ",
 	awaitAll: "[PROMISES] のすべての結果を待つ",
@@ -2429,8 +2475,8 @@ var block_definitions_default = {
 			"opcode": "arrayWithFunction",
 			"blockType": "REPORTER",
 			"text": "[LIST] [METHOD] with [FUNCTION]",
-			"description": "Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. It can have up to 1000 items.",
-			"descriptionJa": "JavaScriptの同じ名前の配列メソッドを、名前付き関数をコールバックにして呼び出します。FUNCTIONはメニューから選ぶか、関数の値や関数名を返すブロックを差し込みます。関数には、項目と、0から数えた番号を渡します。`sort`では2つの項目を渡し、関数は負の数、0、正の数のどれかを返します。`filter`と`find`系の関数は、真か偽を返す必要があります。見つからないとき、`find`は空文字、`Index`の付くメソッドは-1を返します。`groupBy`は`Object.groupBy`と同じで、関数が返したキーごとに項目の配列をまとめたJSONオブジェクトを返します。元の配列は変わりません。配列は1000件までです。",
+			"description": "Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. It can have up to 1000 items. `reduce` and `reduceRight` start with the first item they reach, so an empty array is an error; use the block with INITIAL to start from another value.",
+			"descriptionJa": "JavaScriptの同じ名前の配列メソッドを、名前付き関数をコールバックにして呼び出します。FUNCTIONはメニューから選ぶか、関数の値や関数名を返すブロックを差し込みます。関数には、項目と、0から数えた番号を渡します。`sort`では2つの項目を渡し、関数は負の数、0、正の数のどれかを返します。`filter`と`find`系の関数は、真か偽を返す必要があります。見つからないとき、`find`は空文字、`Index`の付くメソッドは-1を返します。`groupBy`は`Object.groupBy`と同じで、関数が返したキーごとに項目の配列をまとめたJSONオブジェクトを返します。元の配列は変わりません。配列は1000件までです。`reduce`と`reduceRight`は最初に読む項目から始めるので、空の配列ではエラーになります。別の値から始めるには、INITIALのあるブロックを使います。",
 			"arguments": {
 				"LIST": {
 					"type": "STRING",
@@ -2520,8 +2566,8 @@ var block_definitions_default = {
 			"opcode": "arrayPlain",
 			"blockType": "REPORTER",
 			"text": "[LIST] [METHOD]",
-			"description": "`length` is the number of items. `sort` and `reverse` report a new array, as `toSorted` and `toReversed` do in JavaScript. Without a function, `sort` compares items as text, so [10,9,1] becomes [1,10,9]; to sort numbers, use the block with a function. `keys` reports the item numbers, and `entries` pairs of number and item.",
-			"descriptionJa": "`length`は項目の数です。`sort`と`reverse`は、JavaScriptの`toSorted`・`toReversed`と同じく、新しい配列を返します。関数を使わない`sort`は項目を文字として比べるので、[10,9,1]は[1,10,9]になります。数の順に並べるには、関数を指定するブロックを使います。`keys`は項目の番号、`entries`は番号と項目の組を並べた配列を返します。",
+			"description": "`length` is the number of items. `sort` and `reverse` report a new array, as `toSorted` and `toReversed` do in JavaScript. Without a function, `sort` compares items as text, so [10,9,1] becomes [1,10,9]; to sort numbers, use the block with a function. `keys` reports the item numbers, and `entries` pairs of number and item. `pop` and `shift` report the array without its last or first item; to read that item, use `at` with -1 or 0. `values` reports the items, `toString` joins them with commas, and `toLocaleString` does so with numbers written as in the language of the browser.",
+			"descriptionJa": "`length`は項目の数です。`sort`と`reverse`は、JavaScriptの`toSorted`・`toReversed`と同じく、新しい配列を返します。関数を使わない`sort`は項目を文字として比べるので、[10,9,1]は[1,10,9]になります。数の順に並べるには、関数を指定するブロックを使います。`keys`は項目の番号、`entries`は番号と項目の組を並べた配列を返します。`pop`は最後の項目を、`shift`は最初の項目を除いた配列を返します。除く項目を読むには、`at`に-1か0を指定します。`values`は項目を並べた配列、`toString`は項目をカンマでつないだ文字です。`toLocaleString`は、数をブラウザーの言語の書き方にしてつなぎます。",
 			"arguments": {
 				"LIST": {
 					"type": "STRING",
@@ -2538,8 +2584,8 @@ var block_definitions_default = {
 			"opcode": "arrayWithValue",
 			"blockType": "REPORTER",
 			"text": "[LIST] [METHOD] [VALUE]",
-			"description": "Calls an array method that takes one value. `at`: the item with this number from 0; a negative number counts from the end. `indexOf` and `lastIndexOf`: the number of the item equal to VALUE, or -1. `concat`: the array with VALUE added at the end; the items of VALUE when it is an array. `join`: the items as text, with VALUE between them. `flat`: nested arrays opened up, VALUE levels deep. VALUE is read as JSON, so 1 is a number and \"1\" is text; anything else is text. Arrays and objects are equal when their contents are.",
-			"descriptionJa": "値を1つ取る配列メソッドを呼び出します。`at`は0から数えた番号の項目で、負の数は後ろから数えます。`indexOf`・`lastIndexOf`は、VALUEと等しい項目の番号か-1です。`concat`は、VALUEを後ろに加えた配列です（VALUEが配列なら、その項目を加えます）。`join`は、VALUEを間に挟んで項目をつないだ文字です。`flat`は、入れ子の配列をVALUE段まで開きます。VALUEはJSONとして読むので、1は数、\"1\"は文字です。JSONでなければ文字です。配列とオブジェクトは、中身が同じなら等しいとみなします。",
+			"description": "Calls an array method that takes one value. `at`: the item with this number from 0; a negative number counts from the end. `indexOf` and `lastIndexOf`: the number of the item equal to VALUE, or -1. `concat`: the array with VALUE added at the end; the items of VALUE when it is an array. `join`: the items as text, with VALUE between them. `flat`: nested arrays opened up, VALUE levels deep. VALUE is read as JSON, so 1 is a number and \"1\" is text; anything else is text. Arrays and objects are equal when their contents are. `push` and `unshift`: the array with VALUE as one more item at the end or at the start, also when it is an array.",
+			"descriptionJa": "値を1つ取る配列メソッドを呼び出します。`at`は0から数えた番号の項目で、負の数は後ろから数えます。`indexOf`・`lastIndexOf`は、VALUEと等しい項目の番号か-1です。`concat`は、VALUEを後ろに加えた配列です（VALUEが配列なら、その項目を加えます）。`join`は、VALUEを間に挟んで項目をつないだ文字です。`flat`は、入れ子の配列をVALUE段まで開きます。VALUEはJSONとして読むので、1は数、\"1\"は文字です。JSONでなければ文字です。配列とオブジェクトは、中身が同じなら等しいとみなします。`push`は後ろに、`unshift`は前に、VALUEを1つの項目として加えた配列です。VALUEが配列でも、開かずに加えます。",
 			"arguments": {
 				"LIST": {
 					"type": "STRING",
@@ -2639,6 +2685,104 @@ var block_definitions_default = {
 					"defaultValue": "9"
 				}
 			}
+		},
+		{
+			"opcode": "arraySearchFrom",
+			"blockType": "REPORTER",
+			"text": "[LIST] [METHOD] [VALUE] from item [START]",
+			"description": "The number of the item equal to VALUE, or -1. `indexOf` looks from number START to the end, and `lastIndexOf` from number START back to the first item. Numbers start at 0, and negative ones count from the end. An empty START searches the whole array.",
+			"descriptionJa": "VALUEと等しい項目の番号か、-1を返します。`indexOf`はSTART番から後ろへ、`lastIndexOf`はSTART番から前へ探します。番号は0から数え、負の数は後ろから数えます。STARTが空欄なら全体を探します。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,1]"
+				},
+				"METHOD": {
+					"type": "STRING",
+					"defaultValue": "indexOf",
+					"menu": "arraySearchMethods"
+				},
+				"VALUE": {
+					"type": "STRING",
+					"defaultValue": "1"
+				},
+				"START": {
+					"type": "STRING",
+					"defaultValue": "1"
+				}
+			}
+		},
+		{
+			"opcode": "arrayFill",
+			"blockType": "REPORTER",
+			"text": "[LIST] fill [VALUE] from [START] to [END]",
+			"description": "Reports a new array in which the items from number START up to, but not including, number END are VALUE. Numbers start at 0, and negative ones count from the end. An empty START or END means the start or the end of the array.",
+			"descriptionJa": "START番からEND番の手前までの項目を、VALUEにした新しい配列を返します。番号は0から数え、負の数は後ろから数えます。STARTが空欄なら最初から、ENDが空欄なら最後までです。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"VALUE": {
+					"type": "STRING",
+					"defaultValue": "0"
+				},
+				"START": {
+					"type": "STRING",
+					"defaultValue": "0"
+				},
+				"END": {
+					"type": "STRING",
+					"defaultValue": ""
+				}
+			}
+		},
+		{
+			"opcode": "arrayCopyWithin",
+			"blockType": "REPORTER",
+			"text": "[LIST] copyWithin to [TARGET] from [START] to [END]",
+			"description": "Reports a new array of the same length, in which the items from number START up to, but not including, number END are written over those from number TARGET on. Numbers start at 0, and negative ones count from the end. An empty END means the end of the array.",
+			"descriptionJa": "START番からEND番の手前までの項目を、TARGET番以降に上書きした、同じ長さの新しい配列を返します。番号は0から数え、負の数は後ろから数えます。ENDが空欄なら最後までです。",
+			"arguments": {
+				"LIST": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3,4,5]"
+				},
+				"TARGET": {
+					"type": "STRING",
+					"defaultValue": "0"
+				},
+				"START": {
+					"type": "STRING",
+					"defaultValue": "3"
+				},
+				"END": {
+					"type": "STRING",
+					"defaultValue": ""
+				}
+			}
+		},
+		{
+			"opcode": "arrayFromValue",
+			"blockType": "REPORTER",
+			"text": "array from [VALUE]",
+			"description": "Makes an array, as `Array.from` does in JavaScript: the characters of a text, or, from {\"length\":3}, an array of three empty (null) items. With `keys`, that gives the numbers from 0 to 2. An array is reported as it is.",
+			"descriptionJa": "JavaScriptの`Array.from`と同じく、配列を作ります。文字からは1文字ずつの配列、{\"length\":3}からは空（null）の項目が3つの配列ができます。これに`keys`を使うと、0から2までの数が並びます。配列はそのまま返します。",
+			"arguments": { "VALUE": {
+				"type": "STRING",
+				"defaultValue": "abc"
+			} }
+		},
+		{
+			"opcode": "arrayIsArray",
+			"blockType": "BOOLEAN",
+			"text": "[VALUE] is an array ?",
+			"description": "Whether VALUE is a JSON array, as `Array.isArray` tells in JavaScript.",
+			"descriptionJa": "VALUEがJSON配列かを返します。JavaScriptの`Array.isArray`と同じです。",
+			"arguments": { "VALUE": {
+				"type": "STRING",
+				"defaultValue": "[1,2,3]"
+			} }
 		},
 		{
 			"opcode": "startFunction",
@@ -2793,7 +2937,9 @@ var block_definitions_default = {
 				{
 					"text": "sort",
 					"value": "toSorted"
-				}
+				},
+				"reduce",
+				"reduceRight"
 			]
 		},
 		"arrayTestMethods": {
@@ -2808,6 +2954,8 @@ var block_definitions_default = {
 			"acceptReporters": false,
 			"items": [
 				"length",
+				"pop",
+				"shift",
 				{
 					"text": "reverse",
 					"value": "toReversed"
@@ -2817,19 +2965,28 @@ var block_definitions_default = {
 					"value": "toSorted"
 				},
 				"keys",
-				"entries"
+				"values",
+				"entries",
+				"toString",
+				"toLocaleString"
 			]
 		},
 		"arrayValueMethods": {
 			"acceptReporters": false,
 			"items": [
 				"at",
+				"push",
+				"unshift",
 				"concat",
 				"flat",
 				"indexOf",
 				"join",
 				"lastIndexOf"
 			]
+		},
+		"arraySearchMethods": {
+			"acceptReporters": false,
+			"items": ["indexOf", "lastIndexOf"]
 		}
 	}
 };
@@ -3681,6 +3838,21 @@ var NamedFunctionsExtension = class {
 	arrayReplace(args) {
 		return this.fromList(args, "", (items, text) => JSON.stringify(withItem(items, text("INDEX"), text("VALUE"))));
 	}
+	arraySearchFrom(args) {
+		return this.fromList(args, "", (items, text) => searchFrom(items, text("METHOD"), text("VALUE"), text("START")));
+	}
+	arrayFill(args) {
+		return this.fromList(args, "", (items, text) => JSON.stringify(fill(items, text("VALUE"), text("START"), text("END"))));
+	}
+	arrayCopyWithin(args) {
+		return this.fromList(args, "", (items, text) => JSON.stringify(copyWithin(items, text("TARGET"), text("START"), text("END"))));
+	}
+	arrayFromValue(args) {
+		return this.guard("", () => JSON.stringify(arrayFrom(this.scratch.Cast.toString(args.VALUE))));
+	}
+	arrayIsArray(args) {
+		return isArray(this.scratch.Cast.toString(args.VALUE));
+	}
 	/** A function as a value: JSON text that a variable can hold and every block here can call. */
 	functionReference(args, util) {
 		return this.guard("", () => JSON.stringify(this.functions.reference(this.scratch.Cast.toString(args.FUNCTION), util?.thread?.target)));
@@ -3783,7 +3955,7 @@ var NamedFunctionsExtension = class {
 				operation,
 				list: this.scratch.Cast.toString(args.LIST),
 				previousError: this.lastErrorMessage,
-				...operation === "reduce" || operation === "reduceRight" ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
+				...(operation === "reduce" || operation === "reduceRight") && "INITIAL" in args ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
 				definition,
 				call: (callArguments) => this.functions.callNow(name, callArguments, options),
 				nextFrame: () => this.nextFrame(),
