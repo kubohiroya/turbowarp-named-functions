@@ -9,6 +9,8 @@ export declare const CALL_WITH_INPUTS_OPCODE: string;
 export declare const DEFINE_WITH_ARGUMENTS_OPCODE: string;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
 export declare const NAMED_ARGUMENT_OPCODE: string;
+/** Opcode of the block that reports a function as a value. */
+export declare const FUNCTION_REFERENCE_OPCODE: string;
 /** Every hat that defines a function. */
 export declare const FUNCTION_HAT_OPCODES: readonly string[];
 /** Opcodes of the blocks that make up a `define schema` stack. */
@@ -24,6 +26,8 @@ type Util = BlockUtilityLike & {
 /** Block surface over the named-functions composition. */
 export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private lastErrorMessage;
+    /** The loops each script is inside, innermost last. */
+    private readonly itemLoops;
     private readonly givenScratch;
     /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
     private get scratch();
@@ -42,6 +46,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private disposed;
     private readonly withdrawCallBlocks;
     private readonly withdrawDefinitionBlocks;
+    private readonly withdrawFunctionValues;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -69,6 +74,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     schemaProperty(): void;
     schemaPropertySchema(): void;
     schemaPropertyArraySchema(): void;
+    schemaPropertyFunction(): void;
     schemaConstraint(): void;
     schemaAllowedValues(): void;
     schemaAdditionalProperties(): void;
@@ -89,6 +95,23 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     mapList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     filterList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     reduceList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** Runs the blocks inside it once for each item. The VM runs this again after them, with the same stack frame. */
+    forEachItem(args: Args, util: Util): void;
+    currentItem(_args: Args, util?: Util): string | number | boolean;
+    currentItemNumber(_args: Args, util?: Util): number | '';
+    private innermostLoop;
+    arrayWithFunction(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    arrayTest(args: Args, util?: Util): boolean | Promise<boolean>;
+    arrayReduce(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    arrayForEach(args: Args, util?: Util): void | Promise<void>;
+    arrayPlain(args: Args): string | number | boolean;
+    arrayWithValue(args: Args): string | number | boolean;
+    arrayIncludes(args: Args): boolean;
+    arraySlice(args: Args): string;
+    arraySplice(args: Args): string;
+    arrayReplace(args: Args): string;
+    /** A function as a value: JSON text that a variable can hold and every block here can call. */
+    functionReference(args: Args, util?: Util): string;
     /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
     functionMenu(targetId?: string | null): Array<{
         text: string;
@@ -107,6 +130,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private callByName;
     private applyFunction;
     private nextFrame;
+    private fromList;
     private settleCall;
     private guard;
     /** The functions a sprite, by default the edited one, can call through a block with one input per argument. */

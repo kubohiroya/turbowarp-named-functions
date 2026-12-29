@@ -9,7 +9,7 @@ type Json = Record<string, unknown>;
 
 beforeEach(() => {
   vi.stubGlobal('Scratch', {
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop'},
     ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
     Cast: {toString: String, toNumber: Number, toBoolean: Boolean},
     translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
@@ -141,6 +141,17 @@ describe('applying a function to a list', () => {
     expect(apply('reduce', long, ['n', 'x'], ({n}) => done(Number(n) + 1), {initial: 0}).outcome()).toEqual(done(100_000));
   });
 
+  it('flattens and sorts long lists, and stops a search early', () => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    const long = Array.from({length: 200_000}, (_, index) => index);
+    expect(apply('flatMap', [1], ['x'], () => done(long)).outcome()).toEqual(done(long));
+    const shuffled = Array.from({length: 2000}, (_, index) => (index * 7) % 2000);
+    expect(apply('toSorted', shuffled, ['a', 'b'], ({a, b}) => done(Number(a) - Number(b))).outcome()).toEqual(done(long.slice(0, 2000)));
+    const {call, outcome} = apply('find', long, ['x'], ({x}) => done(x === 1500));
+    expect(outcome()).toEqual(done(1500));
+    expect(call).toHaveBeenCalledTimes(1501);
+  });
+
   it('lets the project run a frame whenever the time is used up, and keeps the order', async () => {
     let now = 0;
     vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -200,6 +211,13 @@ describe.skipIf(!vmPath).each([
     ['add', ['a', 'b'], op('add', {NUM1: argument('a'), NUM2: argument('b')})],
     // Uses these blocks inside a function that `map` calls.
     ['total', ['row'], list('reduce', argument('row'), 'add', '0')],
+    ['descending', ['a', 'b'], op('subtract', {NUM1: argument('b'), NUM2: argument('a')})],
+    // Takes a function and calls it.
+    ['twice', ['f', 'x'], own('callFunction', {NAME: argument('f'), ARGS: op('join', {
+      STRING1: '[', STRING2: op('join', {STRING1: own('callFunction', {NAME: argument('f'), ARGS: op('join', {
+        STRING1: '[', STRING2: op('join', {STRING1: argument('x'), STRING2: ']'})
+      })}), STRING2: ']'})
+    })})],
     ['label', ['x'], op('join', {STRING1: '#', STRING2: argument('x')})]
   ];
 
@@ -214,7 +232,15 @@ describe.skipIf(!vmPath).each([
         fields: Object.fromEntries(Object.entries(value.fields ?? {}).map(([name, text]) => [name, [text, null]])), ...extra
       };
       for (const [name, input] of Object.entries(value.inputs ?? {})) {
-        if (name === 'FUNCTION') (blocks[id]!.fields as Json).FUNCTION = [input, null];
+        const menu = `${ID}_menu_functionValues`;
+        if (name === 'FUNCTION' && value.op.includes('_array')) {
+          const shadow = `b${count++}`;
+          blocks[shadow] = {
+            opcode: menu, next: null, parent: id, inputs: {}, shadow: true, topLevel: false,
+            fields: {functionValues: [typeof input === 'string' ? input : '', null]}
+          };
+          inputs[name] = typeof input === 'string' ? [1, shadow] : [3, add(input, id), shadow];
+        } else if (name === 'FUNCTION') (blocks[id]!.fields as Json).FUNCTION = [input, null];
         else inputs[name] = typeof input === 'string' ? [1, [10, input]] : [3, add(input, id), [10, '']];
       }
       return id;
@@ -290,6 +316,29 @@ describe.skipIf(!vmPath).each([
     } finally {
       clock.mockRestore();
     }
+  });
+
+  const value = (FUNCTION: string) => own('functionReference', {FUNCTION});
+  const method = (opcode: string, METHOD: string, LIST: Expression, FUNCTION: Expression) =>
+    own(opcode, {LIST, FUNCTION}, {METHOD});
+
+  it('sorts, finds, and groups with a function from the menu or as a value', async () => {
+    for (const given of ['descending', value('descending')]) {
+      expect(await evaluate(method('arrayWithFunction', 'toSorted', '[3,10,1,9]', given))).toEqual({result: '[10,9,3,1]', error: ''});
+    }
+    expect(await evaluate(method('arrayWithFunction', 'find', '[1,5,7]', value('big')))).toEqual({result: 5, error: ''});
+    expect(await evaluate(method('arrayWithFunction', 'groupBy', '[1,5,7]', 'big'))).toEqual({result: '{"false":[1],"true":[5,7]}', error: ''});
+  });
+
+  it('reports a test as true or false that a condition can use', async () => {
+    const not = (OPERAND: Expression) => op('not', {OPERAND});
+    expect(await evaluate(not(method('arrayTest', 'some', '[1,5]', 'big')))).toEqual({result: false, error: ''});
+    expect(await evaluate(not(method('arrayTest', 'every', '[1,5]', 'big')))).toEqual({result: true, error: ''});
+  });
+
+  it('passes a function to a function that calls it', async () => {
+    const ARGS = op('join', {STRING1: '[', STRING2: op('join', {STRING1: value('double'), STRING2: ',5]'})});
+    expect(await evaluate(own('callFunction', {NAME: 'twice', ARGS}))).toEqual({result: 20, error: ''});
   });
 
   it('can be used inside a function that map calls', async () => {

@@ -3,6 +3,191 @@
   "id": "kubohiroyanamedfunctions",
   "blocks": [
     {
+      "opcode": "arrayForEach",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionValues"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayIncludes",
+      "blockType": "BOOLEAN",
+      "arguments": [
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayPlain",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "METHOD",
+          "type": "STRING",
+          "menu": "arrayPlainMethods"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayReduce",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionValues"
+        },
+        {
+          "id": "INITIAL",
+          "type": "STRING"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "METHOD",
+          "type": "STRING",
+          "menu": "arrayReduceMethods"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayReplace",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "INDEX",
+          "type": "STRING"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arraySlice",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "END",
+          "type": "STRING"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "START",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arraySplice",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "COUNT",
+          "type": "STRING"
+        },
+        {
+          "id": "ITEMS",
+          "type": "STRING"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "START",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayTest",
+      "blockType": "BOOLEAN",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionValues"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "METHOD",
+          "type": "STRING",
+          "menu": "arrayTestMethods"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayWithFunction",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionValues"
+        },
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "METHOD",
+          "type": "STRING",
+          "menu": "arrayFunctionMethods"
+        }
+      ]
+    },
+    {
+      "opcode": "arrayWithValue",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "LIST",
+          "type": "STRING"
+        },
+        {
+          "id": "METHOD",
+          "type": "STRING",
+          "menu": "arrayValueMethods"
+        },
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "awaitAll",
       "blockType": "REPORTER",
       "arguments": [
@@ -64,6 +249,16 @@
           "type": "NUMBER"
         }
       ]
+    },
+    {
+      "opcode": "currentItem",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "currentItemNumber",
+      "blockType": "REPORTER",
+      "arguments": []
     },
     {
       "opcode": "defineFunction",
@@ -146,6 +341,16 @@
       ]
     },
     {
+      "opcode": "forEachItem",
+      "blockType": "LOOP",
+      "arguments": [
+        {
+          "id": "LIST",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "functionArgument",
       "blockType": "REPORTER",
       "arguments": [
@@ -159,6 +364,17 @@
       "opcode": "functionArgumentsJson",
       "blockType": "REPORTER",
       "arguments": []
+    },
+    {
+      "opcode": "functionReference",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionNames"
+        }
+      ]
     },
     {
       "opcode": "isDefined",
@@ -330,6 +546,29 @@
       ]
     },
     {
+      "opcode": "schemaPropertyFunction",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "ARGS",
+          "type": "STRING"
+        },
+        {
+          "id": "NAME",
+          "type": "STRING"
+        },
+        {
+          "id": "PRESENCE",
+          "type": "STRING",
+          "menu": "presenceModes"
+        },
+        {
+          "id": "RETURNS",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "schemaPropertySchema",
       "blockType": "COMMAND",
       "arguments": [
@@ -369,6 +608,26 @@
       "acceptReporters": false
     },
     {
+      "id": "arrayFunctionMethods",
+      "acceptReporters": false
+    },
+    {
+      "id": "arrayPlainMethods",
+      "acceptReporters": false
+    },
+    {
+      "id": "arrayReduceMethods",
+      "acceptReporters": false
+    },
+    {
+      "id": "arrayTestMethods",
+      "acceptReporters": false
+    },
+    {
+      "id": "arrayValueMethods",
+      "acceptReporters": false
+    },
+    {
       "id": "constraintKeywords",
       "acceptReporters": false
     },
@@ -383,6 +642,10 @@
     {
       "id": "functionScopes",
       "acceptReporters": false
+    },
+    {
+      "id": "functionValues",
+      "acceptReporters": true
     },
     {
       "id": "presenceModes",

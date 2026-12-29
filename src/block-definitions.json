@@ -144,6 +144,32 @@
       }
     },
     {
+      "opcode": "schemaPropertyFunction",
+      "blockType": "COMMAND",
+      "text": "property [NAME] function args [ARGS] returns [RETURNS] [PRESENCE]",
+      "description": "Declares a property that holds a function. ARGS lists the types of the arguments it is called with, in order and separated by commas; RETURNS is the type of its result, or empty when any result will do. A type is `any`, a type of the `property` block such as `array of number`, or the name of a `define schema` hat.",
+      "descriptionJa": "関数を値に持つプロパティを宣言します。ARGSには、呼び出すときに渡す引数の型を、順にカンマ区切りで書きます。RETURNSは戻り値の型で、何でもよいときは空欄にします。型には、`any`、`array of number`のような`property`ブロックの型、または`define schema`の名前を書けます。",
+      "arguments": {
+        "NAME": {
+          "type": "STRING",
+          "defaultValue": "compare"
+        },
+        "ARGS": {
+          "type": "STRING",
+          "defaultValue": "number, number"
+        },
+        "RETURNS": {
+          "type": "STRING",
+          "defaultValue": "number"
+        },
+        "PRESENCE": {
+          "type": "STRING",
+          "defaultValue": "required",
+          "menu": "presenceModes"
+        }
+      }
+    },
+    {
       "opcode": "schemaConstraint",
       "blockType": "COMMAND",
       "text": "limit [KEYWORD] to [VALUE]",
@@ -258,11 +284,25 @@
       }
     },
     {
+      "opcode": "functionReference",
+      "blockType": "REPORTER",
+      "text": "function [FUNCTION]",
+      "description": "Reports a function as a value, such as {\"$function\":\"add\"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function for this sprite only also names the sprite, and only that sprite can call it.",
+      "descriptionJa": "関数を呼び出さずに、{\"$function\":\"add\"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。「このスプライトのみ」の関数の値にはスプライト名も入り、そのスプライトだけが呼べます。",
+      "arguments": {
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "",
+          "menu": "functionNames"
+        }
+      }
+    },
+    {
       "opcode": "callFunction",
       "blockType": "REPORTER",
       "text": "call function [NAME] with [ARGS]",
-      "description": "Calls a function by name and waits for its result. The name is looked up among this sprite's own functions, then the functions for all sprites. ARGS is JSON text and is checked against the args schema. On the TurboWarp Plus runtime a function that does not wait finishes within the call; on stock TurboWarp a call takes at least one frame.",
-      "descriptionJa": "名前で関数を呼び出し、結果を待って返します。名前は、このスプライト自身の関数、すべてのスプライト用の関数の順に探します。ARGSはJSONテキストで、args schemaで検査されます。TurboWarp Plusのランタイムでは待ちのない関数は呼び出しの中で終わり、素のTurboWarpでは少なくとも1フレームかかります。",
+      "description": "Calls a function by name and waits for its result. The name is looked up among this sprite's own functions, then the functions for all sprites. NAME can also be a function value. ARGS is JSON text, an object or a list of the arguments in order, and is checked against the args schema. On the TurboWarp Plus runtime a function that does not wait finishes within the call; on stock TurboWarp a call takes at least one frame.",
+      "descriptionJa": "名前で関数を呼び出し、結果を待って返します。名前は、このスプライト自身の関数、すべてのスプライト用の関数の順に探します。NAMEには関数の値も使えます。ARGSはJSONテキストで、オブジェクトか、引数を順に並べた配列を書き、args schemaで検査されます。TurboWarp Plusのランタイムでは待ちのない関数は呼び出しの中で終わり、素のTurboWarpでは少なくとも1フレームかかります。",
       "arguments": {
         "NAME": {
           "type": "STRING",
@@ -297,8 +337,8 @@
       "blockType": "REPORTER",
       "dynamic": true,
       "text": "call add a [ARG1] b [ARG2]",
-      "description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, or boolean. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
-      "descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+      "description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
+      "descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
       "arguments": {
         "ARG1": {
           "type": "NUMBER",
@@ -365,6 +405,252 @@
         "INITIAL": {
           "type": "STRING",
           "defaultValue": "0"
+        }
+      }
+    },
+    {
+      "opcode": "forEachItem",
+      "blockType": "LOOP",
+      "text": "for each item of [LIST]",
+      "description": "Runs the blocks inside it once for each item of a JSON array, in order. Inside it, `current item` and `current item number` report the item. The array is read once, at the start, and the number of items is not limited. When LIST is not a JSON array, the blocks inside do not run, and `last function error` says why.",
+      "descriptionJa": "JSON配列の項目ごとに、囲んだブロックを順に実行します。中では`current item`と`current item number`で項目と番号を取り出せます。配列は始めに1回だけ読み、件数の上限はありません。LISTがJSON配列でないときは、囲んだブロックを実行せず、`last function error`に理由を入れます。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        }
+      }
+    },
+    {
+      "opcode": "currentItem",
+      "blockType": "REPORTER",
+      "disableMonitor": true,
+      "text": "current item",
+      "description": "The item that `for each item of` is at; in nested loops, that of the innermost one. An object or an array is reported as JSON text. Empty outside a loop. A named function called in the loop runs as its own script, so give it the item as an argument.",
+      "descriptionJa": "`for each item of`が処理している項目を返します。入れ子では、いちばん内側の項目です。オブジェクトと配列はJSON文字列で返します。繰り返しの外では空です。中から呼び出した名前付き関数は別のスクリプトとして動くので、項目は引数で渡してください。",
+      "arguments": {}
+    },
+    {
+      "opcode": "currentItemNumber",
+      "blockType": "REPORTER",
+      "disableMonitor": true,
+      "text": "current item number",
+      "description": "The number of the item, from 0, that `for each item of` is at; in nested loops, that of the innermost one. Empty outside a loop.",
+      "descriptionJa": "`for each item of`が処理している項目の、0から数えた番号を返します。入れ子では、いちばん内側の番号です。繰り返しの外では空です。",
+      "arguments": {}
+    },
+    {
+      "opcode": "arrayWithFunction",
+      "blockType": "REPORTER",
+      "text": "[LIST] [METHOD] with [FUNCTION]",
+      "description": "Calls the array method of the same name in JavaScript, with a named function as its callback. FUNCTION is chosen from the menu, or is a function value or a name from another block. The function receives an item and its number from 0; for `sort`, it receives two items and returns a negative number, 0, or a positive number. The test of `filter` and the `find` methods must return true or false. `find` reports empty text when nothing is found, and the `Index` methods report -1. `groupBy` is `Object.groupBy`: it reports a JSON object of arrays, by the key the function returns. The given array never changes. It can have up to 1000 items.",
+      "descriptionJa": "JavaScriptの同じ名前の配列メソッドを、名前付き関数をコールバックにして呼び出します。FUNCTIONはメニューから選ぶか、関数の値や関数名を返すブロックを差し込みます。関数には、項目と、0から数えた番号を渡します。`sort`では2つの項目を渡し、関数は負の数、0、正の数のどれかを返します。`filter`と`find`系の関数は、真か偽を返す必要があります。見つからないとき、`find`は空文字、`Index`の付くメソッドは-1を返します。`groupBy`は`Object.groupBy`と同じで、関数が返したキーごとに項目の配列をまとめたJSONオブジェクトを返します。元の配列は変わりません。配列は1000件までです。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "METHOD": {
+          "type": "STRING",
+          "defaultValue": "find",
+          "menu": "arrayFunctionMethods"
+        },
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "",
+          "menu": "functionValues"
+        }
+      }
+    },
+    {
+      "opcode": "arrayTest",
+      "blockType": "BOOLEAN",
+      "text": "[LIST] [METHOD] with [FUNCTION] ?",
+      "description": "`some` is true when the function returns true for at least one item, and `every` when it does so for all of them. As in JavaScript, it stops as soon as the answer is known, and for an empty array `some` is false and `every` is true.",
+      "descriptionJa": "`some`は関数が真を返す項目が1つでもあるとき、`every`はすべての項目で真を返すときに真になります。JavaScriptと同じく、答えが決まったところで止まり、空の配列では`some`は偽、`every`は真です。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "METHOD": {
+          "type": "STRING",
+          "defaultValue": "some",
+          "menu": "arrayTestMethods"
+        },
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "",
+          "menu": "functionValues"
+        }
+      }
+    },
+    {
+      "opcode": "arrayReduce",
+      "blockType": "REPORTER",
+      "text": "[LIST] [METHOD] with [FUNCTION] from [INITIAL]",
+      "description": "Combines the items into one value, as the `reduce` block does; `reduceRight` starts at the last item. FUNCTION also accepts a function value from another block.",
+      "descriptionJa": "`reduce`ブロックと同じく、項目を1つの値にまとめます。`reduceRight`は最後の項目から始めます。FUNCTIONには、関数の値を返すブロックも差し込めます。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "METHOD": {
+          "type": "STRING",
+          "defaultValue": "reduce",
+          "menu": "arrayReduceMethods"
+        },
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "",
+          "menu": "functionValues"
+        },
+        "INITIAL": {
+          "type": "STRING",
+          "defaultValue": "0"
+        }
+      }
+    },
+    {
+      "opcode": "arrayForEach",
+      "blockType": "COMMAND",
+      "text": "[LIST] forEach [FUNCTION]",
+      "description": "Calls the function for each item, in order, and ignores what it returns.",
+      "descriptionJa": "項目ごとに関数を順に呼び出します。戻り値は使いません。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "",
+          "menu": "functionValues"
+        }
+      }
+    },
+    {
+      "opcode": "arrayPlain",
+      "blockType": "REPORTER",
+      "text": "[LIST] [METHOD]",
+      "description": "`length` is the number of items. `sort` and `reverse` report a new array, as `toSorted` and `toReversed` do in JavaScript. Without a function, `sort` compares items as text, so [10,9,1] becomes [1,10,9]; to sort numbers, use the block with a function. `keys` reports the item numbers, and `entries` pairs of number and item.",
+      "descriptionJa": "`length`は項目の数です。`sort`と`reverse`は、JavaScriptの`toSorted`・`toReversed`と同じく、新しい配列を返します。関数を使わない`sort`は項目を文字として比べるので、[10,9,1]は[1,10,9]になります。数の順に並べるには、関数を指定するブロックを使います。`keys`は項目の番号、`entries`は番号と項目の組を並べた配列を返します。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "METHOD": {
+          "type": "STRING",
+          "defaultValue": "length",
+          "menu": "arrayPlainMethods"
+        }
+      }
+    },
+    {
+      "opcode": "arrayWithValue",
+      "blockType": "REPORTER",
+      "text": "[LIST] [METHOD] [VALUE]",
+      "description": "Calls an array method that takes one value. `at`: the item with this number from 0; a negative number counts from the end. `indexOf` and `lastIndexOf`: the number of the item equal to VALUE, or -1. `concat`: the array with VALUE added at the end; the items of VALUE when it is an array. `join`: the items as text, with VALUE between them. `flat`: nested arrays opened up, VALUE levels deep. VALUE is read as JSON, so 1 is a number and \"1\" is text; anything else is text. Arrays and objects are equal when their contents are.",
+      "descriptionJa": "値を1つ取る配列メソッドを呼び出します。`at`は0から数えた番号の項目で、負の数は後ろから数えます。`indexOf`・`lastIndexOf`は、VALUEと等しい項目の番号か-1です。`concat`は、VALUEを後ろに加えた配列です（VALUEが配列なら、その項目を加えます）。`join`は、VALUEを間に挟んで項目をつないだ文字です。`flat`は、入れ子の配列をVALUE段まで開きます。VALUEはJSONとして読むので、1は数、\"1\"は文字です。JSONでなければ文字です。配列とオブジェクトは、中身が同じなら等しいとみなします。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "METHOD": {
+          "type": "STRING",
+          "defaultValue": "indexOf",
+          "menu": "arrayValueMethods"
+        },
+        "VALUE": {
+          "type": "STRING",
+          "defaultValue": "2"
+        }
+      }
+    },
+    {
+      "opcode": "arrayIncludes",
+      "blockType": "BOOLEAN",
+      "text": "[LIST] includes [VALUE] ?",
+      "description": "Whether the array has an item equal to VALUE. Values are compared as with `indexOf`.",
+      "descriptionJa": "VALUEと等しい項目が配列にあるかを返します。比べ方は`indexOf`と同じです。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "VALUE": {
+          "type": "STRING",
+          "defaultValue": "2"
+        }
+      }
+    },
+    {
+      "opcode": "arraySlice",
+      "blockType": "REPORTER",
+      "text": "[LIST] slice from [START] to [END]",
+      "description": "Reports the items from number START up to, but not including, number END. Numbers start at 0, and negative ones count from the end. An empty END means the end of the array.",
+      "descriptionJa": "START番からEND番の手前までの項目を、配列で返します。番号は0から数え、負の数は後ろから数えます。ENDが空欄なら最後までです。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "START": {
+          "type": "STRING",
+          "defaultValue": "0"
+        },
+        "END": {
+          "type": "STRING",
+          "defaultValue": "2"
+        }
+      }
+    },
+    {
+      "opcode": "arraySplice",
+      "blockType": "REPORTER",
+      "text": "[LIST] splice at [START] remove [COUNT] insert [ITEMS]",
+      "description": "Reports a new array in which COUNT items from number START are replaced by the items of the JSON array ITEMS, as `toSpliced` does in JavaScript.",
+      "descriptionJa": "START番からCOUNT個の項目を、JSON配列ITEMSの項目で置き換えた新しい配列を返します。JavaScriptの`toSpliced`と同じです。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "START": {
+          "type": "STRING",
+          "defaultValue": "1"
+        },
+        "COUNT": {
+          "type": "STRING",
+          "defaultValue": "1"
+        },
+        "ITEMS": {
+          "type": "STRING",
+          "defaultValue": "[]"
+        }
+      }
+    },
+    {
+      "opcode": "arrayReplace",
+      "blockType": "REPORTER",
+      "text": "[LIST] with item [INDEX] as [VALUE]",
+      "description": "Reports a new array in which the item with number INDEX from 0 is VALUE, as `with` does in JavaScript. A number outside the array is an error.",
+      "descriptionJa": "0から数えたINDEX番の項目をVALUEに置き換えた新しい配列を返します。JavaScriptの`with`と同じです。範囲外の番号はエラーです。",
+      "arguments": {
+        "LIST": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "INDEX": {
+          "type": "STRING",
+          "defaultValue": "0"
+        },
+        "VALUE": {
+          "type": "STRING",
+          "defaultValue": "9"
         }
       }
     },
@@ -524,6 +810,68 @@
       "items": [
         "no",
         "yes"
+      ]
+    },
+    "functionValues": {
+      "acceptReporters": true,
+      "items": "functionMenu"
+    },
+    "arrayFunctionMethods": {
+      "acceptReporters": false,
+      "items": [
+        "map",
+        "flatMap",
+        "filter",
+        "find",
+        "findIndex",
+        "findLast",
+        "findLastIndex",
+        "groupBy",
+        {
+          "text": "sort",
+          "value": "toSorted"
+        }
+      ]
+    },
+    "arrayTestMethods": {
+      "acceptReporters": false,
+      "items": [
+        "some",
+        "every"
+      ]
+    },
+    "arrayReduceMethods": {
+      "acceptReporters": false,
+      "items": [
+        "reduce",
+        "reduceRight"
+      ]
+    },
+    "arrayPlainMethods": {
+      "acceptReporters": false,
+      "items": [
+        "length",
+        {
+          "text": "reverse",
+          "value": "toReversed"
+        },
+        {
+          "text": "sort",
+          "value": "toSorted"
+        },
+        "keys",
+        "entries"
+      ]
+    },
+    "arrayValueMethods": {
+      "acceptReporters": false,
+      "items": [
+        "at",
+        "concat",
+        "flat",
+        "indexOf",
+        "join",
+        "lastIndexOf"
       ]
     }
   }

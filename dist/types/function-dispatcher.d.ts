@@ -50,6 +50,8 @@ export interface InvokeRequest {
     /** Thread of the calling block, if any. */
     caller?: RuntimeThread | undefined;
     returnSchema?: unknown;
+    /** What is wrong with a returned value that the schema alone cannot tell. */
+    checkReturn?: ((value: unknown) => string[]) | undefined;
     script?: FunctionScript | undefined;
     /** Default `instant`. */
     runMode?: FunctionRunMode | undefined;

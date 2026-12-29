@@ -5,11 +5,13 @@
  * in the block's own mutation (`mutation.blockInfo`), so a project keeps working and keeps its shape
  * without looking at the function definition.
  */
+import {readFunctionRef, type FunctionRef} from './function-reference.js';
+import {FUNCTION_TYPE_KEYWORD} from './schema-validator.js';
 import type {ScratchApi} from './runtime-api.js';
 import type {FunctionDefinition} from './function-registry.js';
 import type {BlockUtilityLike} from './runtime-types.js';
 
-const PARAMETER_TYPES = ['number', 'integer', 'string', 'boolean'] as const;
+const PARAMETER_TYPES = ['number', 'integer', 'string', 'boolean', 'function'] as const;
 export type CallParameterType = (typeof PARAMETER_TYPES)[number];
 
 export interface CallParameter {
@@ -27,7 +29,7 @@ export interface CallShape {
 
 /**
  * The shape for calling a function, or null when a block cannot express it yet: every argument must
- * be required and of a single number, integer, string, or boolean type.
+ * be required and a function or of a single number, integer, string, or boolean type.
  */
 export function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'parameters'>): CallShape | null {
   const schema = asRecord(definition.parameters);
@@ -37,7 +39,7 @@ export function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'param
   if (required.size !== properties.length) return null;
   const parameters: CallParameter[] = [];
   for (const [name, rule] of properties) {
-    const type = asRecord(rule)?.type;
+    const type = asRecord(rule)?.[FUNCTION_TYPE_KEYWORD] === undefined ? asRecord(rule)?.type : 'function';
     if (!required.has(name) || !isParameterType(type)) return null;
     parameters.push({input: inputName(parameters.length), name, type});
   }
@@ -89,15 +91,19 @@ export function readCallShape(
 export function collectArguments(
   shape: CallShape,
   args: Record<string, unknown>,
-  cast: ScratchApi['Cast']
+  cast: ScratchApi['Cast'],
+  /** The value of a function given by its name. */
+  reference: (name: string) => FunctionRef
 ): Record<string, unknown> {
   // fromEntries defines own properties, so a key such as `__proto__` stays an ordinary argument.
   return Object.fromEntries(
-    shape.parameters.map(({input, name, type}) => [name, convert(args[input], type, cast)])
+    shape.parameters.map(({input, name, type}) => [name, type === 'function'
+      ? readFunctionRef(args[input]) ?? reference(cast.toString(args[input] ?? ''))
+      : convert(args[input], type, cast)])
   );
 }
 
-function convert(value: unknown, type: CallParameterType, cast: ScratchApi['Cast']): unknown {
+function convert(value: unknown, type: Exclude<CallParameterType, 'function'>, cast: ScratchApi['Cast']): unknown {
   switch (type) {
     case 'number':
     case 'integer':

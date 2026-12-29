@@ -17,7 +17,7 @@ export interface ScratchApi {
     projectOpcode?(opcode: string): string;
   };
   vm?: {runtime?: unknown};
-  BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'XML', string>;
+  BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP' | 'XML', string>;
   ArgumentType: Record<'STRING' | 'NUMBER' | 'BOOLEAN' | 'IMAGE', string>;
   Cast: {
     toString(value: unknown): string;

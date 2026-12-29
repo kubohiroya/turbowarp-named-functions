@@ -6,16 +6,20 @@
 * Supported keywords: type, properties, required, additionalProperties (boolean), items, enum,
 * const, minimum, maximum, minLength, maxLength, minItems, maxItems. Other keywords, such as
 * description and title, are ignored.
+*
+* `x-function` marks a value that must be a function. Only its form is checked here; whether a given function
+* fits needs the functions of the project, see `function-reference.ts`.
 */
+var FUNCTION_TYPE_KEYWORD = "x-function";
 function validateAgainstSchema(value, schema, path = "$") {
-	const rule = asRecord$1(schema);
+	const rule = asRecord$2(schema);
 	if (!rule) throw new Error(`${path} must be a JSON Schema object`);
 	assertSchemaNode(rule, path);
 	return validateValue(value, rule, path);
 }
 /** Reject malformed schemas before a function definition or call can use them. */
 function validateSchemaDefinition(schema, label = "schema") {
-	const rule = asRecord$1(schema);
+	const rule = asRecord$2(schema);
 	if (!rule) throw new Error(`${label} must be a JSON object`);
 	assertSchemaNode(rule, label);
 }
@@ -41,9 +45,9 @@ function validateValue(value, rule, path) {
 		if (typeof rule.maxItems === "number" && value.length > rule.maxItems) errors.push(`${path} must have at most ${rule.maxItems} items`);
 		if (rule.items !== void 0) value.forEach((item, index) => errors.push(...validateValue(item, rule.items, `${path}[${index}]`)));
 	}
-	const object = asRecord$1(value);
+	const object = asRecord$2(value);
 	if (object) {
-		const properties = asRecord$1(rule.properties) ?? {};
+		const properties = asRecord$2(rule.properties) ?? {};
 		if (Array.isArray(rule.required)) {
 			for (const name of rule.required) if (typeof name === "string" && !Object.hasOwn(object, name)) errors.push(`${path}.${name} is required`);
 		}
@@ -67,10 +71,10 @@ function assertSchemaNode(rule, path) {
 		if (types.length === 0 || types.some((type) => typeof type !== "string" || !validTypes.has(type))) throw new Error(`${path}.type must be a supported JSON Schema type or non-empty type array`);
 	}
 	if (rule.properties !== void 0) {
-		const properties = asRecord$1(rule.properties);
+		const properties = asRecord$2(rule.properties);
 		if (!properties) throw new Error(`${path}.properties must be an object`);
 		for (const [name, child] of Object.entries(properties)) {
-			const childRule = asRecord$1(child);
+			const childRule = asRecord$2(child);
 			if (!childRule) throw new Error(`${path}.properties.${name} must be a JSON Schema object`);
 			assertSchemaNode(childRule, `${path}.properties.${name}`);
 		}
@@ -78,9 +82,18 @@ function assertSchemaNode(rule, path) {
 	if (rule.required !== void 0 && (!Array.isArray(rule.required) || rule.required.some((name) => typeof name !== "string"))) throw new Error(`${path}.required must be an array of strings`);
 	if (rule.additionalProperties !== void 0 && typeof rule.additionalProperties !== "boolean") throw new Error(`${path}.additionalProperties must be a boolean`);
 	if (rule.items !== void 0) {
-		const items = asRecord$1(rule.items);
+		const items = asRecord$2(rule.items);
 		if (!items) throw new Error(`${path}.items must be a JSON Schema object`);
 		assertSchemaNode(items, `${path}.items`);
+	}
+	const functionType = rule[FUNCTION_TYPE_KEYWORD];
+	if (functionType !== void 0) {
+		const label = `${path}.${FUNCTION_TYPE_KEYWORD}`;
+		const signature = asRecord$2(functionType);
+		if (!signature) throw new Error(`${label} must be an object with args and returns`);
+		if (signature.args !== void 0 && !Array.isArray(signature.args)) throw new Error(`${label}.args must be an array of JSON Schema objects`);
+		const parts = [...(signature.args ?? []).map((part, index) => [`args[${index}]`, part]), ...signature.returns === void 0 ? [] : [["returns", signature.returns]]];
+		for (const [name, part] of parts) validateSchemaDefinition(part, `${label}.${name}`);
 	}
 	if (rule.enum !== void 0 && (!Array.isArray(rule.enum) || rule.enum.length === 0)) throw new Error(`${path}.enum must be a non-empty array`);
 	for (const keyword of ["minimum", "maximum"]) if (rule[keyword] !== void 0 && (typeof rule[keyword] !== "number" || !Number.isFinite(rule[keyword]))) throw new Error(`${path}.${keyword} must be a finite number`);
@@ -99,7 +112,7 @@ function assertSchemaNode(rule, path) {
 }
 function matchesType(value, type) {
 	switch (type) {
-		case "object": return asRecord$1(value) !== null;
+		case "object": return asRecord$2(value) !== null;
 		case "array": return Array.isArray(value);
 		case "string": return typeof value === "string";
 		case "number": return typeof value === "number" && Number.isFinite(value);
@@ -112,7 +125,7 @@ function matchesType(value, type) {
 function deepEqual(left, right) {
 	return JSON.stringify(left) === JSON.stringify(right);
 }
-function asRecord$1(value) {
+function asRecord$2(value) {
 	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 /**
@@ -272,6 +285,7 @@ var FunctionDispatcher = class {
 			name: request.name,
 			args: request.args,
 			...request.returnSchema === void 0 ? {} : { returnSchema: request.returnSchema },
+			...request.checkReturn ? { checkReturn: request.checkReturn } : {},
 			chain,
 			...request.script ? { script: request.script } : {},
 			promise,
@@ -333,6 +347,7 @@ var FunctionDispatcher = class {
 	settleWithValue(invocation, value) {
 		if (invocation.returnSchema !== void 0) {
 			const errors = validateAgainstSchema(value, invocation.returnSchema);
+			if (errors.length === 0) errors.push(...invocation.checkReturn?.(value) ?? []);
 			if (errors.length > 0) {
 				this.settle(invocation, /* @__PURE__ */ new Error(`Invalid return value for ${invocation.name}: ${errors.join("; ")}`));
 				return;
@@ -407,6 +422,172 @@ function stackBelow(block, blocks) {
 		nextId = next.next ?? null;
 	}
 	return stack;
+}
+//#endregion
+//#region src/function-reference.ts
+/**
+* Functions as values.
+*
+* A function value is a reference, `{"$function": "add"}`, so it can be kept in a variable, a list, or a
+* saved project as JSON text. A reference to a function of one sprite also names that sprite, because
+* another sprite may have a different function of the same name. What a function takes and returns is
+* read from its definition, never from the reference.
+*
+* JSON Schema has no type for functions. A schema says that a value must be one with the keyword
+* `x-function`, which validators that do not know it ignore:
+*
+*   {"x-function": {"args": [{"type": "number"}], "returns": {"type": "number"}}}
+*
+* `args` is a list because functions are matched by position: `compare(a, b)` and `compare(x, y)` fit
+* the same signature.
+*/
+function toFunctionRef(definition) {
+	return definition.scope === "global" ? { $function: definition.name } : {
+		$function: definition.name,
+		sprite: definition.targetName
+	};
+}
+/** Reads a reference from JSON or from its text; null for anything else, such as a plain function name. */
+function readFunctionRef(value) {
+	let candidate = value;
+	if (typeof value === "string") {
+		if (!value.trimStart().startsWith("{")) return null;
+		try {
+			candidate = JSON.parse(value);
+		} catch {
+			return null;
+		}
+	}
+	const { $function: name, sprite } = asRecord$1(candidate) ?? {};
+	if (typeof name !== "string" || sprite !== void 0 && typeof sprite !== "string") return null;
+	return sprite === void 0 ? { $function: name } : {
+		$function: name,
+		sprite
+	};
+}
+/** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
+function resolveFunctionRef(functions, ref, caller) {
+	if (ref.sprite !== void 0) {
+		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === ref.$function && definition.targetName === ref.sprite);
+		if (own) return caller && sameSprite(own.target, caller) ? {
+			definition: own,
+			runAs: caller
+		} : void 0;
+	}
+	const found = resolveFunction(functions, ref.$function);
+	return found && (ref.sprite === void 0 || found.definition.targetName === ref.sprite) ? found : void 0;
+}
+/** Turns arguments given as a list into named ones, in the order of the definition. Extra ones are dropped. */
+function namedArguments(args, { parameters }) {
+	const names = Object.keys(asRecord$1(parameters.properties) ?? {});
+	if (!Array.isArray(args) || names.length === 0 && args.length > 0) return args;
+	return Object.fromEntries(names.slice(0, args.length).map((name, index) => [name, args[index]]));
+}
+/** Whether a schema asks for a function anywhere. */
+function hasFunctionType(schema) {
+	const rule = asRecord$1(schema);
+	if (!rule) return false;
+	return rule["x-function"] !== void 0 || hasFunctionType(rule.items) || Object.values(asRecord$1(rule.properties) ?? {}).some(hasFunctionType);
+}
+/**
+* Checks every function inside a value against the signature its schema asks for. `resolve` finds a
+* function as the script that receives the value would.
+*/
+function checkFunctionValues(value, schema, resolve, path = "$") {
+	const expected = asRecord$1(schema[FUNCTION_TYPE_KEYWORD]);
+	if (expected) {
+		const ref = readFunctionRef(typeof value === "string" ? null : value);
+		if (!ref) return [`${path} must be a function, such as {"$function":"add"}`];
+		const definition = resolve(ref);
+		if (typeof definition === "string") return [`${path}: ${definition}`];
+		const issue = signatureIssue(signatureOf(definition), expected);
+		return issue ? [`${path}: function ${definition.name} does not fit: ${issue}`] : [];
+	}
+	if (Array.isArray(value)) {
+		const items = asRecord$1(schema.items);
+		return items ? value.flatMap((item, index) => checkFunctionValues(item, items, resolve, `${path}[${index}]`)) : [];
+	}
+	const object = asRecord$1(value);
+	const properties = asRecord$1(schema.properties);
+	if (!object || !properties) return [];
+	return Object.entries(properties).flatMap(([name, rule]) => Object.hasOwn(object, name) ? checkFunctionValues(object[name], rule, resolve, `${path}.${name}`) : []);
+}
+function signatureOf({ parameters, returns }) {
+	const required = Array.isArray(parameters.required) ? parameters.required : [];
+	return {
+		parameters: Object.entries(asRecord$1(parameters.properties) ?? {}).map(([name, schema]) => ({
+			name,
+			schema,
+			required: required.includes(name)
+		})),
+		returns
+	};
+}
+function signatureOfType(type) {
+	return {
+		parameters: (type.args ?? []).map((schema, index) => ({
+			name: String(index + 1),
+			schema,
+			required: true
+		})),
+		returns: asRecord$1(type.returns) ?? void 0
+	};
+}
+/** Why a function cannot be used where `expected` is asked for, or null when nothing speaks against it. */
+function signatureIssue(actual, expected) {
+	const given = expected.args;
+	if (given) {
+		const missing = actual.parameters.slice(given.length).filter(({ required }) => required);
+		if (missing.length > 0) return `it is given ${given.length} argument${given.length === 1 ? "" : "s"}, but also needs ${missing.map(({ name }) => name).join(", ")}`;
+		for (const [index, { name, schema }] of actual.parameters.slice(0, given.length).entries()) {
+			const issue = typeIssue(given[index], schema, `argument ${name}`, false);
+			if (issue) return issue;
+		}
+	}
+	const returns = asRecord$1(expected.returns);
+	return returns ? typeIssue(actual.returns ?? {}, returns, "its result", true) : null;
+}
+/**
+* Why a value described by `from` may not suit `to`. Types are compared, not limits or allowed values.
+* With `strict`, a type that `from` leaves out is an issue too, because nothing checks it later.
+*/
+function typeIssue(from, to, what, strict) {
+	const wanted = asRecord$1(to[FUNCTION_TYPE_KEYWORD]);
+	const offered = asRecord$1(from[FUNCTION_TYPE_KEYWORD]);
+	if (wanted) {
+		if (offered) {
+			const issue = signatureIssue(signatureOfType(offered), wanted);
+			return issue && `${what}: ${issue}`;
+		}
+		return from.type === void 0 && !strict ? null : `${what} must be declared as a function`;
+	}
+	if (to.type === void 0) return null;
+	const fromTypes = offered ? ["object"] : typesOf(from);
+	if (fromTypes.length === 0) return strict ? `${what} has no declared type, but must be ${typesOf(to).join(" or ")}` : null;
+	const accepted = typesOf(to);
+	const refused = fromTypes.filter((type) => !accepted.includes(type) && !(type === "integer" && accepted.includes("number")));
+	if (refused.length > 0) return `${what} is ${refused.join(" or ")}, but must be ${accepted.join(" or ")}`;
+	const items = asRecord$1(to.items);
+	if (items && fromTypes.includes("array")) {
+		const issue = typeIssue(asRecord$1(from.items) ?? {}, items, `an item of ${what}`, strict);
+		if (issue) return issue;
+	}
+	if (!fromTypes.includes("object") || offered) return null;
+	const properties = asRecord$1(from.properties) ?? {};
+	const always = Array.isArray(from.required) ? from.required : [];
+	for (const name of strict && Array.isArray(to.required) ? to.required : []) if (!always.includes(name)) return `${what} may lack ${name}`;
+	for (const [name, rule] of Object.entries(asRecord$1(to.properties) ?? {})) {
+		if (!Object.hasOwn(properties, name)) continue;
+		const issue = typeIssue(properties[name], rule, `${name} of ${what}`, strict);
+		if (issue) return issue;
+	}
+	return null;
+}
+function typesOf({ type }) {
+	return type === void 0 ? [] : Array.isArray(type) ? type : [type];
+}
+function asRecord$1(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 //#endregion
 //#region src/definition-block.ts
@@ -571,6 +752,7 @@ function readDefinition(block, blocks, targetName, target, options) {
 	const returns = returnsText === void 0 || returnsText.trim() === "" ? void 0 : parseSchema(returnsText, "returns schema", false, options);
 	const exportAs = (stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? "none")) === "tool" ? "tool" : "none";
 	if (exportAs === "tool" && description.length === 0) throw new Error("a function exported as a tool needs a description");
+	if (exportAs === "tool" && hasFunctionType(parameters)) throw new Error("a function exported as a tool cannot take a function as an argument");
 	const { scope } = values;
 	if (exportAs === "tool" && scope !== "global") throw new Error("a function exported as a tool must be for all sprites");
 	return {
@@ -791,6 +973,7 @@ function readDraft(hat, blocks, opcodes, targetName) {
 	const declared = /* @__PURE__ */ new Set();
 	for (const block of stackBelow(hat, blocks)) if (block.opcode === opcodes.property) draft.properties.push(readProperty(block, blocks, declared));
 	else if (block.opcode === opcodes.propertySchema || block.opcode === opcodes.propertyArraySchema) draft.properties.push(readReferenceProperty(block, blocks, declared, block.opcode === opcodes.propertyArraySchema));
+	else if (block.opcode === opcodes.propertyFunction) draft.properties.push(readFunctionProperty(block, blocks, declared));
 	else if (block.opcode === opcodes.constraint) applyConstraint(block, blocks, draft);
 	else if (block.opcode === opcodes.allowedValues) applyAllowedValues(block, blocks, draft);
 	else if (block.opcode === opcodes.additionalProperties) {
@@ -818,6 +1001,24 @@ function readReferenceProperty(block, blocks, declared, asArray) {
 		required: readPresence(block),
 		reference,
 		referenceIsArray: asArray
+	};
+}
+function readFunctionProperty(block, blocks, declared) {
+	const name = readPropertyName(block, blocks, declared);
+	const read = (text, label) => {
+		if (text === "any") return { schema: {} };
+		const build = Object.hasOwn(PROPERTY_TYPES, text) ? PROPERTY_TYPES[text] : void 0;
+		return build ? { schema: build() } : { reference: parseSchemaReference(text, `${label} of function property "${name}"`) };
+	};
+	const args = readLiteralInput(block, blocks, "ARGS").trim();
+	const returns = readLiteralInput(block, blocks, "RETURNS").trim();
+	return {
+		name,
+		required: readPresence(block),
+		signature: {
+			args: args === "" ? [] : args.split(",").map((text, index) => read(text.trim(), `argument ${index + 1}`)),
+			...returns === "" ? {} : { returns: read(returns, "the result") }
+		}
 	};
 }
 function readPropertyName(block, blocks, declared) {
@@ -857,7 +1058,7 @@ function applyAllowedValues(block, blocks, draft) {
 */
 function constraintTarget(draft, label, keyword) {
 	const property = lastProperty(draft, label);
-	if (!property.schema) throw new Error(`${label} cannot be used on property "${property.name}", which uses another schema`);
+	if (!property.schema) throw new Error(`${label} cannot be used on property "${property.name}", which ${property.signature ? "holds a function" : "uses another schema"}`);
 	if (!(property.schema.type === "array")) {
 		if (ARRAY_LEVEL_KEYWORDS.has(keyword)) throw new Error(`${label} can only be used on an array property, not "${property.name}"`);
 		return property.schema;
@@ -898,7 +1099,25 @@ function lowerDraft(draft, byKey, stack) {
 	const properties = {};
 	const required = [];
 	for (const property of draft.properties) {
-		properties[property.name] = property.reference ? lowerReference(property, draft, byKey, nextStack) : property.schema;
+		if (property.signature) {
+			const { args, returns } = property.signature;
+			const lower = (type) => "schema" in type ? type.schema : lowerReference({
+				...property,
+				...type
+			}, draft, byKey, nextStack);
+			properties[property.name] = {
+				type: "object",
+				properties: {
+					$function: { type: "string" },
+					sprite: { type: "string" }
+				},
+				required: ["$function"],
+				[FUNCTION_TYPE_KEYWORD]: {
+					args: args.map(lower),
+					...returns ? { returns: lower(returns) } : {}
+				}
+			};
+		} else properties[property.name] = property.reference ? lowerReference(property, draft, byKey, nextStack) : property.schema;
 		if (property.required) required.push(property.name);
 	}
 	return {
@@ -989,7 +1208,16 @@ var NamedFunctionsImpl = class {
 		return toFunctionTools(this.scan().functions);
 	}
 	isDefined(name, caller) {
-		return resolveFunction(this.scan().functions, name.trim(), caller) !== void 0;
+		return this.resolve(name, caller) !== void 0;
+	}
+	resolve(callee, caller) {
+		return resolveCallee(this.scan().functions, callee, caller);
+	}
+	reference(name, caller) {
+		const { functions } = this.scan();
+		const resolved = resolveCallee(functions, name, caller);
+		if (!resolved) throw new Error(unknownFunctionMessage(functions, name, caller));
+		return toFunctionRef(resolved.definition);
 	}
 	visible(caller) {
 		const functions = visibleFunctions(this.scan().functions, caller);
@@ -998,24 +1226,28 @@ var NamedFunctionsImpl = class {
 	get runsSynchronously() {
 		return this.dispatcher.runsSynchronously;
 	}
-	call(name, args, options = {}) {
-		return outcomeToPromise(this.callNow(name, args, options));
+	call(callee, args, options = {}) {
+		return outcomeToPromise(this.callNow(callee, args, options));
 	}
-	callNow(name, args, options = {}) {
-		const trimmed = name.trim();
-		const scan = this.scan();
+	callNow(callee, given, options = {}) {
+		const { functions } = this.scan();
 		const caller = options.caller?.target;
-		const resolved = resolveFunction(scan.functions, trimmed, caller);
-		if (!resolved) return rejected(unknownFunctionMessage(scan.functions, trimmed, caller));
+		const resolved = resolveCallee(functions, callee, caller);
+		if (!resolved) return rejected(unknownFunctionMessage(functions, callee, caller));
 		const { definition, runAs } = resolved;
-		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${trimmed} is not exported as a tool.`);
+		const { name } = definition;
+		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${name} is not exported as a tool.`);
+		const args = namedArguments(given, definition);
+		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => resolveCallee(functions, ref, runAs)?.definition ?? unknownFunctionMessage(functions, ref, runAs)) : [];
 		const errors = validateAgainstSchema(args, definition.parameters);
-		if (errors.length > 0) return rejected(`Invalid arguments for ${trimmed}: ${errors.join("; ")}`);
+		if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
+		if (errors.length > 0) return rejected(`Invalid arguments for ${name}: ${errors.join("; ")}`);
 		return this.dispatcher.invokeNow({
-			name: trimmed,
+			name,
 			args,
 			caller: options.caller,
 			returnSchema: definition.returns,
+			checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
 			script: {
 				target: runAs,
 				blockId: definition.blockId
@@ -1023,9 +1255,9 @@ var NamedFunctionsImpl = class {
 			runMode: definition.runMode
 		});
 	}
-	start(name, args, options = {}) {
+	start(callee, args, options = {}) {
 		const id = `p_${this.nextPromiseId++}`;
-		const promise = this.acquireSlot().then(() => this.call(name, args, options).finally(() => this.releaseSlot()));
+		const promise = this.acquireSlot().then(() => this.call(callee, args, options).finally(() => this.releaseSlot()));
 		const entry = {
 			promise,
 			settled: false
@@ -1089,9 +1321,17 @@ var NamedFunctionsImpl = class {
 		}
 	}
 };
+function resolveCallee(functions, callee, caller) {
+	const ref = readFunctionRef(callee);
+	return ref ? resolveFunctionRef(functions, ref, caller) : resolveFunction(functions, String(callee).trim(), caller);
+}
 /** Names the sprite that owns a function the caller cannot see, so the fix is obvious. */
-function unknownFunctionMessage(functions, name, caller) {
-	const elsewhere = functions.find((definition) => definition.name === name);
+function unknownFunctionMessage(functions, callee, caller) {
+	const ref = readFunctionRef(callee);
+	const name = ref ? ref.$function : String(callee).trim();
+	const named = functions.filter((definition) => definition.name === name);
+	const elsewhere = (ref?.sprite === void 0 ? void 0 : named.find(({ targetName }) => targetName === ref.sprite)) ?? named[0];
+	if (elsewhere && ref && caller && ref.sprite !== elsewhere.targetName && sameSprite(elsewhere.target, caller)) return `Function ${name} belongs to ${elsewhere.targetName}; a function value for it is ${JSON.stringify(toFunctionRef(elsewhere))}.`;
 	if (!elsewhere) return `Unknown function: ${name}`;
 	return caller ? `Function ${name} belongs to ${elsewhere.targetName}; make it for all sprites to call it from here.` : `Function ${name} belongs to ${elsewhere.targetName}; only functions for all sprites can be called from outside.`;
 }
@@ -1105,4 +1345,4 @@ function messageOf(error) {
 	return error instanceof Error ? error.message : String(error);
 }
 //#endregion
-export { FUNCTION_NAME_PATTERN, MAX_SCHEMA_REFERENCE_DEPTH, MAX_SYNC_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, createNamedFunctions, parseJsonOrText, parseSchemaReference, readArgumentPath, resolveFunction, resolveSchemaReference, sameSprite, scanFunctionDefinitions, scanSchemaDefinitions, toFunctionTools, toScratchValue, upgradeLegacyRunModes, upgradeLegacyScopes, validateAgainstSchema, validateSchemaDefinition, visibleFunctions };
+export { FUNCTION_NAME_PATTERN, MAX_SCHEMA_REFERENCE_DEPTH, MAX_SYNC_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, createNamedFunctions, parseJsonOrText, parseSchemaReference, readArgumentPath, readFunctionRef, resolveFunction, resolveSchemaReference, sameSprite, scanFunctionDefinitions, scanSchemaDefinitions, toFunctionRef, toFunctionTools, toScratchValue, upgradeLegacyRunModes, upgradeLegacyScopes, validateAgainstSchema, validateSchemaDefinition, visibleFunctions };
