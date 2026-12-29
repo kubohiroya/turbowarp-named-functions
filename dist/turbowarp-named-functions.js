@@ -1403,6 +1403,21 @@ function offerFunctionValues(runtime, port) {
 		if (holder[FUNCTION_VALUES_PORT] === port) delete holder[FUNCTION_VALUES_PORT];
 	};
 }
+//#endregion
+//#region src/schema-port.ts
+/**
+* Where another extension finds, on the VM's runtime, the JSON Schema that a name or JSON text stands for, as in the
+* `args schema` of a function. Named Values reads the schema declared for the items of a list this way.
+*/
+var SCHEMAS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/schemas/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerSchemas(runtime, port) {
+	const holder = runtime;
+	holder[SCHEMAS_PORT] = port;
+	return () => {
+		if (holder[SCHEMAS_PORT] === port) delete holder[SCHEMAS_PORT];
+	};
+}
 var block_editor_fixed_inputs_schema_default = {
 	$schema: "https://json-schema.org/draft/2020-12/schema",
 	$id: "https://kubohiroya.github.io/turbowarp-named-functions/schemas/block-editor-fixed-inputs.schema.json",
@@ -3636,6 +3651,7 @@ var NamedFunctionsExtension = class {
 				}
 			}
 		});
+		this.withdrawSchemas = offerSchemas(this.runtime, { schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, "schema", false, { resolveSchema })) });
 		this.upgradeHats();
 		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.on("PROJECT_CHANGED", this.upgradeHats);
@@ -3649,6 +3665,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawCallBlocks();
 		this.withdrawDefinitionBlocks();
 		this.withdrawFunctionValues();
+		this.withdrawSchemas();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
@@ -3714,15 +3731,17 @@ var NamedFunctionsExtension = class {
 	schemaAllowedValues() {}
 	schemaAdditionalProperties() {}
 	schemaJson(args) {
-		return this.guard("", () => {
-			const scan = this.functions.schemas();
-			try {
-				return JSON.stringify(resolveSchemaReference(scan.schemas, this.scratch.Cast.toString(args.NAME), "schema name"));
-			} catch (error) {
-				if (scan.errors.length === 0) throw error;
-				throw new Error(`${messageOf(error)} (invalid schema definitions: ${scan.errors.join("; ")})`);
-			}
-		});
+		return this.guard("", () => this.withSchemas((resolve) => JSON.stringify(resolve(this.scratch.Cast.toString(args.NAME), "schema name"))));
+	}
+	/** Reads the `define schema` stacks of the project as they are now. */
+	withSchemas(read) {
+		const scan = this.functions.schemas();
+		try {
+			return read((reference, label) => resolveSchemaReference(scan.schemas, reference, label));
+		} catch (error) {
+			if (scan.errors.length === 0) throw error;
+			throw new Error(`${messageOf(error)} (invalid schema definitions: ${scan.errors.join("; ")})`);
+		}
 	}
 	isSchemaDefined(args) {
 		try {
