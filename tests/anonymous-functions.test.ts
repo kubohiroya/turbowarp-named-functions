@@ -252,6 +252,72 @@ describe.skipIf(!vmPath).each([
     expect(result.map(String)).toEqual(['10', '']);
   });
 
+
+  describe('what it keeps from around it', () => {
+    const add = (x: string, y: string) => math('add', argument(x), argument(y));
+    const listOf = (value: Block | string) => join('[', join(value, ']'));
+    const adder = lambda('n', giveBack(lambda('x', giveBack(add('x', 'n')))));
+
+    it('reads an argument of the function that made it, which has ended', async () => {
+      expect(await run(set(call(adder, '[10]')), log(call(variable, '[5]')), log(call(variable, '[7]')))).toEqual([15, 17, '']);
+    });
+
+    it('keeps other values for each call that made it', async () => {
+      expect(await run(set(adder), log(join(call(call(variable, '[1]'), '[1]'), call(call(variable, '[100]'), '[1]'))))).toEqual(['2101', '']);
+    });
+
+    it('is a callback that reads the arguments around it', async () => {
+      const scale = lambda('n, list', giveBack(array('map', argument('list'), lambda('x', giveBack(math('multiply', argument('x'), argument('n')))))));
+      expect(await run(log(call(scale, '[3,[1,2,3]]')))).toEqual(['[3,6,9]', '']);
+    });
+
+    it('hands values through a function that does not read them, and hides them behind its own arguments', async () => {
+      const three = lambda('a', giveBack(lambda('b', giveBack(lambda('c', giveBack(join(argument('a'), join(argument('b'), argument('c')))))))));
+      expect(await run(log(call(call(call(three, '["A"]'), '["B"]'), '["C"]')))).toEqual(['ABC', '']);
+      const same = lambda('x', giveBack(lambda('x', giveBack(join('<', argument('x'))))));
+      expect(await run(log(call(call(same, '[1]'), '[2]')), log(call(call(same, '[1]'), '')))).toEqual(['<2', '<', '']);
+    });
+
+    it('keeps functions, and parts of objects', async () => {
+      const compose = lambda('f, g', giveBack(lambda('x', giveBack(call(argument('f'), listOf(call(argument('g'), listOf(argument('x')))))))));
+      const next = lambda('x', giveBack(math('add', argument('x'), '1')));
+      expect(await run(log(call(call(compose, join('[', join(join(double, ','), join(next, ']')))), '[5]')))).toEqual([12, '']);
+      const part = lambda('o', giveBack(lambda('', giveBack(argument('o.at.x')))));
+      expect(await run(log(call(call(part, '[{"at":{"x":3}}]'), '')))).toEqual([3, '']);
+    });
+
+    it('grows by the same size for each function around a function', async () => {
+      const wrap = lambda('f', giveBack(lambda('', giveBack(argument('f')))));
+      const lengths = async (times: number) => {
+        let value: Block = lambda('', giveBack('1'));
+        for (let i = 0; i < times; i++) value = call(wrap, listOf(value));
+        return Number((await run(log({op: 'operator_length', inputs: {STRING: value}})))[0]);
+      };
+      const [two, four, six] = [await lengths(2), await lengths(4), await lengths(6)];
+      expect(six! - four!).toBeLessThan((four! - two!) * 1.2);
+    });
+
+    it('takes an argument that another block chooses, and leaves all of them as its own', async () => {
+      const chosen = lambda('ab', giveBack(lambda('x', giveBack(join(own('functionArgument', {PATH: join('a', 'b')}), own('functionArgumentsJson'))))));
+      expect(await run(log(call(call(chosen, '["v"]'), '[1]')))).toEqual(['v{"x":1}', '']);
+    });
+
+    it('keeps the current item and its number, but not in place of its own', async () => {
+      const item = own('currentItem');
+      const number = own('currentItemNumber');
+      const each = (LIST: string, ...body: Block[]): Block => ({...own('forEachItem', {LIST}), body});
+      const show = lambda('', giveBack(join(item, join('/', number))));
+      expect(await run(each('["a","b"]', log(call(show, '')), set(show)), log(call(variable, '')))).toEqual(['a/0', 'b/1', 'b/1', '']);
+      const nested = lambda('', each('["c"]', log(item)), giveBack(lambda('', giveBack(item))));
+      expect(await run(each('["a"]', log(call(call(nested, ''), ''))))).toEqual(['c', 'a', '']);
+    });
+
+    it('does not see a value it was not given', async () => {
+      const f = lambda('', giveBack(join('<', argument('n'))));
+      expect(await run(log(call(f, '')), log(own('isDefined', {NAME: f})))).toEqual(['<', true, '']);
+    });
+  });
+
   const equal = (kind: string, A: string | Block, B: string | Block, FUNCTION?: Block) => own(kind, {A, B, ...(FUNCTION && {FUNCTION})});
   const list = (name: string): Block => own('listAsArray', {}, {NAME: [name, null]});
 

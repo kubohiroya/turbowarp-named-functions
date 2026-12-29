@@ -1,5 +1,6 @@
 import type { RuntimeLike, RuntimeTarget, RuntimeThread } from './runtime-types.js';
 import type { FunctionRunMode } from './function-registry.js';
+import type { Captured } from './function-reference.js';
 /**
  * Runs `define function` hats as named functions.
  *
@@ -50,6 +51,8 @@ export interface FunctionScript {
 export interface InvokeRequest {
     name: string;
     args: unknown;
+    /** What the function kept from the script that made it. */
+    captured?: Captured | undefined;
     /** Thread of the calling block, if any. */
     caller?: RuntimeThread | undefined;
     returnSchema?: unknown;
@@ -120,6 +123,8 @@ export declare class FunctionDispatcher {
     /** Hat predicate: true only for a script that a call started. The thread is bound before its hat runs. */
     matchHat(name: string, thread: RuntimeThread | undefined): boolean;
     argumentsFor(thread: RuntimeThread | undefined): unknown;
+    /** What the running function kept from the script that made it, if anything. */
+    capturedFor(thread: RuntimeThread | undefined): Captured | undefined;
     returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
     cancelAll(reason: string): void;
     get pendingCount(): number;

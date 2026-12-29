@@ -276,6 +276,9 @@ describe.runIf(available)('compiled calls on a real VM', () => {
     'an anonymous function in a function': [{f: {args: {list: {type: 'string'}}, body: [give(each('arrayWithFunction', 'map', arg('list'), anonymous('x', [give(add(arg('x'), '1'))])))]}},
       [set('r', call('f', ['list', 'string', '[1,2]']))]],
     'an anonymous function that reads the arguments around it': [{f: {body: [give(each('arrayWithFunction', 'map', '[1]', anonymous('x', [give(join(arg('n'), arg('x')))])))]}}, [set('r', call1('f', '5'))], false],
+    'an anonymous function that reads the arguments around it, for items': [
+      {f: {body: [give(each('arrayWithFunction', 'map', '[1,2,3]', anonymous('x', [give(add(arg('x'), arg('n')))])))]}},
+      [set('r', call1('f', '5')), set('s', map('f', '[10,20]'))], false],
     'an anonymous function with an argument twice': [{}, [set('r', each('arrayWithFunction', 'map', '[1]', anonymous('x, x', [give('1')])))], false],
     'parts of an object': [{}, [
       set('r', each('arrayWithFunction', 'map', '[{"hp":10,"at":{"x":1}},{"hp":20}]', anonymous('enemy', [give(join(arg('enemy.hp'), join('/', arg('enemy.at.x'))))]))),

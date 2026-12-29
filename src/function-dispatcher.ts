@@ -1,5 +1,6 @@
 import type {RuntimeLike, RuntimeTarget, RuntimeThread, ThreadExecutionPort} from './runtime-types.js';
 import type {FunctionRunMode} from './function-registry.js';
+import type {Captured} from './function-reference.js';
 import {validateAgainstSchema} from './schema-validator.js';
 
 /**
@@ -55,6 +56,8 @@ export interface FunctionScript {
 export interface InvokeRequest {
   name: string;
   args: unknown;
+  /** What the function kept from the script that made it. */
+  captured?: Captured | undefined;
   /** Thread of the calling block, if any. */
   caller?: RuntimeThread | undefined;
   returnSchema?: unknown;
@@ -76,6 +79,7 @@ export type CallOutcome =
 interface Invocation {
   name: string;
   args: unknown;
+  captured: Captured | undefined;
   returnSchema?: unknown;
   checkReturn?: (value: unknown) => string[];
   /** Thread of the calling block, once the call is left to settle later. */
@@ -197,6 +201,11 @@ export class FunctionDispatcher {
     return invocation.args;
   }
 
+  /** What the running function kept from the script that made it, if anything. */
+  public capturedFor(thread: RuntimeThread | undefined): Captured | undefined {
+    return thread && this.byThread.get(thread)?.captured;
+  }
+
   public returnFrom(thread: RuntimeThread | undefined, value: unknown): void {
     const invocation = thread ? this.byThread.get(thread) : undefined;
     if (!invocation) throw new Error('return can only be used inside a running function.');
@@ -306,6 +315,7 @@ export class FunctionDispatcher {
     return {
       name: request.name,
       args: request.args,
+      captured: request.captured,
       ...(request.returnSchema === undefined ? {} : {returnSchema: request.returnSchema}),
       ...(request.checkReturn ? {checkReturn: request.checkReturn} : {}),
       waitingCaller: undefined,

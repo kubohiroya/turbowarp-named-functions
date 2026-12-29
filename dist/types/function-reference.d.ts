@@ -5,6 +5,15 @@ export interface FunctionRef {
     $function: string;
     /** The sprite that defines the function, when only that sprite can call it. */
     sprite?: string;
+    /** What a function without a name keeps from the script that made it. */
+    with?: Captured;
+}
+/** Values from around a function without a name, as they were when its block ran. */
+export interface Captured {
+    /** Arguments of the functions around it, by name. */
+    args?: Record<string, unknown>;
+    /** `current item` and its number. */
+    item?: readonly [value: unknown, number: number];
 }
 export declare function toFunctionRef(definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId'>>): FunctionRef;
 /** Reads a reference from JSON or from its text; null for anything else, such as a plain function name. */

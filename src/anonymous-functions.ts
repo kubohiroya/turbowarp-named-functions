@@ -5,13 +5,15 @@
  * block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
  * so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
  * found again by its id on every call, and stops working when the block is deleted.
+ * What the script reads from the functions around it is in the value too; see `closures.ts`.
  */
 import {readLiteralInput} from './block-literals.js';
 import {sameSprite, type FunctionDefinition, type ResolvedFunction} from './function-registry.js';
 import type {BlockUtilityLike, RuntimeTarget, SerializedBlock} from './runtime-types.js';
 
 const PREFIX = '#';
-const BODY = 'SUBSTACK';
+/** The input with the script of the function. */
+export const ANONYMOUS_BODY = 'SUBSTACK';
 /** Stands in messages where another function has its name. */
 const SHOWN_NAME = 'anonymous function';
 
@@ -46,7 +48,7 @@ export function readAnonymousFunction(target: RuntimeTarget, block: SerializedBl
     targetName: target.getName?.() ?? (target.isStage ? 'Stage' : 'sprite'),
     target,
     blockId: block.id,
-    anonymous: {firstBlockId: block.inputs?.[BODY]?.block ?? null}
+    anonymous: {firstBlockId: block.inputs?.[ANONYMOUS_BODY]?.block ?? null}
   };
 }
 
@@ -99,7 +101,7 @@ export function runningAnonymousBlock(
     if (block.opcode === opcode) found.push(block);
     for (const [name, input] of Object.entries(block.inputs ?? {})) {
       // The scripts inside a block do not run as part of it.
-      if (!name.startsWith(BODY)) visit(input.block);
+      if (!name.startsWith(ANONYMOUS_BODY)) visit(input.block);
     }
   };
   visit(running);

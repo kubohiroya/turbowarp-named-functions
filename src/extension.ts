@@ -31,7 +31,6 @@ import {
   createNamedFunctions,
   type CallOutcome,
   parseJsonOrText,
-  readArgumentPath,
   resolveSchemaReference,
   toScratchValue,
   type NamedFunctions,
@@ -41,8 +40,12 @@ import {
   upgradeLegacyScopes
 } from './composition.js';
 import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
-import {anonymousParameters, runningAnonymousBlock} from './anonymous-functions.js';
-import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, SerializedBlock} from './runtime-types.js';
+import {runningAnonymousBlock} from './anonymous-functions.js';
+import {showBlockWarnings, type BlockWarnings} from './block-warnings.js';
+import {closureIssues, closureIssueText} from './closure-issues.js';
+import {capture, freeReads, parametersOf, readVisibleArgument, type ClosureOpcodes} from './closures.js';
+import {readFunctionRef} from './function-reference.js';
+import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, RuntimeThread} from './runtime-types.js';
 
 type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP';
 type ArgumentTypeName = 'STRING' | 'NUMBER' | 'BOOLEAN';
@@ -216,6 +219,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
   private readonly argumentRenames = new ArgumentRenames();
   private formsInJapanese = false;
+  private warnings: BlockWarnings | undefined;
+  private givenVm: ScratchApi['vm'];
+  private readonly refreshWarnings = () => this.warnings?.schedule();
   private readonly releaseFixedInputEditors = () => {
     this.fixedInputEditorsReleased = true;
   };
@@ -295,6 +301,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime.on('PROJECT_CHANGED', this.schedulePaletteRefresh);
     this.runtime.on('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
     this.runtime.on('PROJECT_LOADED', this.restoreFixedInputEditors);
+    this.showWarnings();
   }
 
   public dispose(): void {
@@ -312,6 +319,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
     this.runtime.off?.('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
     this.runtime.off?.('PROJECT_LOADED', this.restoreFixedInputEditors);
+    this.runtime.off?.('PROJECT_LOADED', this.refreshWarnings);
+    this.runtime.off?.('PROJECT_CHANGED', this.refreshWarnings);
+    this.givenVm?.off?.('workspaceUpdate', this.refreshWarnings);
+    this.warnings?.dispose();
     this.fixedInputEditorsReleased = false;
     this.unregisterFixedInputEditors();
     this.functions.release();
@@ -319,6 +330,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public getInfo(): Record<string, unknown> {
     this.followLanguage();
+    this.refreshWarnings();
     const shapes = this.callShapes();
     const editedArguments = this.editedArguments();
     this.paletteShapes = this.paletteKey(shapes, editedArguments);
@@ -372,8 +384,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     } catch {
       return '';
     }
-    const known = name !== null && typeof values === 'object' && values !== null && Object.hasOwn(values, name);
-    return known ? toScratchValue((values as Record<string, unknown>)[name]) : '';
+    const has = (holder: unknown): holder is Record<string, unknown> =>
+      name !== null && typeof holder === 'object' && holder !== null && Object.hasOwn(holder, name);
+    const holder = [values, this.functions.capturedFor(util?.thread)?.args].find(has);
+    return holder ? toScratchValue(holder[name!]) : '';
   }
 
   /**
@@ -427,7 +441,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public functionArgument(args: Args, util?: Util): string | number | boolean {
     return this.guard('', () =>
-      toScratchValue(readArgumentPath(this.functions.argumentsFor(util?.thread), this.scratch.Cast.toString(args.PATH)))
+      toScratchValue(readVisibleArgument(
+        this.functions.argumentsFor(util?.thread), this.functions.capturedFor(util?.thread), this.scratch.Cast.toString(args.PATH)
+      ))
     );
   }
 
@@ -514,16 +530,17 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   public currentItem(_args: Args, util?: Util): string | number | boolean {
-    const loop = this.innermostLoop(util);
-    return loop ? toScratchValue(loop.items[loop.index]) : '';
+    return toScratchValue(this.itemAround(util?.thread)?.[0]);
   }
 
   public currentItemNumber(_args: Args, util?: Util): number | '' {
-    return this.innermostLoop(util)?.index ?? '';
+    return this.itemAround(util?.thread)?.[1] ?? '';
   }
 
-  private innermostLoop(util?: Util): ItemLoop | undefined {
-    return util?.thread && this.itemLoops.get(util.thread)?.at(-1);
+  /** The item of the innermost loop of the script, or the one its function captured, and its number. */
+  private itemAround(thread: RuntimeThread | undefined): readonly [unknown, number] | undefined {
+    const loop = thread && this.itemLoops.get(thread)?.at(-1);
+    return loop ? [loop.items[loop.index], loop.index] : this.functions.capturedFor(thread)?.item;
   }
 
   // ---- methods of a JavaScript array ---------------------------------------------------------
@@ -648,8 +665,32 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       const block = runningAnonymousBlock(args, util, this.inProject(ANONYMOUS_FUNCTION_OPCODE));
       // A block in the palette is not part of the sprite.
       if (!target || !block) throw new Error('Drag the anonymous function out of the palette to use it.');
-      return JSON.stringify(this.functions.anonymousReference(block.id, target));
+      const {thread} = util!;
+      const around = {args: this.argumentsAround(thread), captured: this.functions.capturedFor(thread), item: this.itemAround(thread)};
+      const captured = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+      return JSON.stringify(this.functions.anonymousReference(block.id, target, captured));
     });
+  }
+
+  /** Undefined for a script that is not a function. */
+  private argumentsAround(thread: RuntimeThread | undefined): unknown {
+    try {
+      return this.functions.argumentsFor(thread);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private closureOpcodes(): ClosureOpcodes {
+    const own = (name: string) => this.inProject(`${extensionConfig.id}_${name}`);
+    return {
+      anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
+      argumentPath: own('functionArgument'),
+      argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
+      forEachItem: own('forEachItem'),
+      currentItem: own('currentItem'),
+      currentItemNumber: own('currentItemNumber')
+    };
   }
 
   /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
@@ -738,6 +779,32 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     });
   }
 
+  /** In an editor, marks the blocks that ask an anonymous function for what it cannot do. */
+  private showWarnings(): void {
+    const {gui, vm} = this.scratch;
+    this.givenVm = vm;
+    gui?.getBlockly?.().then((blockly) => {
+      if (this.disposed) return;
+      this.warnings = showBlockWarnings(blockly, () => this.warningTexts());
+      this.runtime.on('PROJECT_LOADED', this.refreshWarnings);
+      this.runtime.on('PROJECT_CHANGED', this.refreshWarnings);
+      // The editor shows another sprite.
+      vm?.on?.('workspaceUpdate', this.refreshWarnings);
+    }).catch(() => undefined);
+  }
+
+  /** By the block, for the sprite that is edited. */
+  private warningTexts(): Map<string, string> {
+    const target = this.runtime.getEditingTarget?.();
+    if (!target) return new Map();
+    const japanese = isJapanese(this.scratch.translate);
+    const named = new Map(this.functions.scan().functions
+      .filter((definition) => sameSprite(definition.target, target))
+      .map(({blockId, parameters}) => [blockId, Object.keys((parameters.properties ?? {}) as object)]));
+    return new Map(closureIssues(target.blocks._blocks, this.inProject(ANONYMOUS_FUNCTION_OPCODE), ({id}) => named.get(id) ?? [])
+      .map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
+  }
+
   /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
   private followLanguage(): void {
     if (this.disposed || this.fixedInputEditorsReleased || isJapanese(this.scratch.translate) === this.formsInJapanese) return;
@@ -813,7 +880,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     start: (shared: Pick<ArrayFunctionRequest, 'definition' | 'call' | 'nextFrame' | 'isCallerRunning'>) => CallOutcome
   ): string | number | boolean | Promise<string | number | boolean> {
     return this.settleCall(() => {
-      const name = this.scratch.Cast.toString(args.FUNCTION).trim();
+      // The text of a function value can be long, and is the same for every item.
+      const text = this.scratch.Cast.toString(args.FUNCTION).trim();
+      const name = readFunctionRef(text) ?? text;
       const caller = util?.thread;
       const options = caller ? {caller} : {};
       const definition = this.functions.resolve(name, caller?.target)?.definition;
@@ -994,7 +1063,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       const opcode = this.inProject(ANONYMOUS_FUNCTION_OPCODE);
       for (const block of Object.values(blocks)) {
         if (block.opcode !== opcode) continue;
-        for (const name of readParameters(block, blocks)) shown.set(JSON.stringify([name, false]), {name, boolean: false});
+        for (const name of parametersOf(block, blocks)) shown.set(JSON.stringify([name, false]), {name, boolean: false});
       }
       return [...shown.values()];
     } catch {
@@ -1077,15 +1146,6 @@ function parseArguments(text: string): unknown {
     return JSON.parse(text) as unknown;
   } catch {
     throw new Error('ARGS must be JSON text, for example {"a":1}.');
-  }
-}
-
-/** No arguments while they cannot be read, such as during an edit. */
-function readParameters(block: SerializedBlock, blocks: Record<string, SerializedBlock>): string[] {
-  try {
-    return anonymousParameters(block, blocks);
-  } catch {
-    return [];
   }
 }
 

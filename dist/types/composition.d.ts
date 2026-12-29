@@ -1,11 +1,11 @@
 import { type CallOutcome } from './function-dispatcher.js';
 import { type FunctionDefinition, type FunctionScan, type FunctionTool, type ResolvedFunction } from './function-registry.js';
-import { type FunctionRef } from './function-reference.js';
+import { type Captured, type FunctionRef } from './function-reference.js';
 import type { SchemaBlockOpcodes, SchemaScan } from './schema-builder.js';
 import type { RuntimeLike, RuntimeTarget, RuntimeThread } from './runtime-types.js';
 export type { FunctionDefinition, FunctionScan, FunctionScanOptions, FunctionRunMode, FunctionScope, FunctionTool, ResolvedFunction } from './function-registry.js';
 export { FUNCTION_NAME_PATTERN, resolveFunction, sameSprite, scanFunctionDefinitions, toFunctionTools, upgradeLegacyRunModes, upgradeLegacyScopes, visibleFunctions } from './function-registry.js';
-export type { FunctionRef } from './function-reference.js';
+export type { Captured, FunctionRef } from './function-reference.js';
 export { readFunctionRef, toFunctionRef } from './function-reference.js';
 export type { SchemaBlockOpcodes, SchemaDefinition, SchemaReference, SchemaScan } from './schema-builder.js';
 export { MAX_SCHEMA_REFERENCE_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, parseSchemaReference, resolveSchemaReference, scanSchemaDefinitions } from './schema-builder.js';
@@ -80,8 +80,11 @@ export interface NamedFunctions {
     resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined;
     /** The value of a function that `caller` can call, to keep and call later. Throws for an unknown one. */
     reference(name: string, caller?: RuntimeTarget): FunctionRef;
-    /** The value of the function in an `anonymousFunctionOpcode` block of this sprite. Throws for a broken one. */
-    anonymousReference(blockId: string, target: RuntimeTarget): FunctionRef;
+    /**
+     * The value of the function in an `anonymousFunctionOpcode` block of this sprite. Throws for a broken one.
+     * `captured` is kept in the value, and `capturedFor` gives it back while the function runs.
+     */
+    anonymousReference(blockId: string, target: RuntimeTarget, captured?: Captured): FunctionRef;
     /**
      * Calls a function and waits for its result. The function is given by its name, or as a function value
      * or its JSON text. Arguments are an object, or a list in the order of the definition, and are always
@@ -108,6 +111,8 @@ export interface NamedFunctions {
     /** Call from the `define function` hat predicate. */
     matchHat(name: string, thread: RuntimeThread | undefined): boolean;
     argumentsFor(thread: RuntimeThread | undefined): unknown;
+    /** What the running function kept from the script that made it. */
+    capturedFor(thread: RuntimeThread | undefined): Captured | undefined;
     returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
     cancelAll(reason: string): void;
     release(): void;

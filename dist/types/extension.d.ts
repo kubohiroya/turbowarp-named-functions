@@ -65,6 +65,9 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
     private readonly argumentRenames;
     private formsInJapanese;
+    private warnings;
+    private givenVm;
+    private readonly refreshWarnings;
     private readonly releaseFixedInputEditors;
     private readonly restoreFixedInputEditors;
     constructor({ scratch, ...deps }: NamedFunctionsExtensionDependencies);
@@ -110,7 +113,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     forEachItem(args: Args, util: Util): void;
     currentItem(_args: Args, util?: Util): string | number | boolean;
     currentItemNumber(_args: Args, util?: Util): number | '';
-    private innermostLoop;
+    /** The item of the innermost loop of the script, or the one its function captured, and its number. */
+    private itemAround;
     arrayWithFunction(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     arrayTest(args: Args, util?: Util): boolean | Promise<boolean>;
     arrayReduce(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
@@ -141,6 +145,9 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     functionReference(args: Args, util?: Util): string;
     /** The function whose script is inside this block, as a value. The script does not run here. */
     anonymousFunction(args: Args, util?: Util): string;
+    /** Undefined for a script that is not a function. */
+    private argumentsAround;
+    private closureOpcodes;
     /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
     functionMenu(targetId?: string | null): Array<{
         text: string;
@@ -153,6 +160,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     isDefined(args: Args, util?: Util): boolean;
     lastError(): string;
     private offerCalls;
+    /** In an editor, marks the blocks that ask an anonymous function for what it cannot do. */
+    private showWarnings;
+    /** By the block, for the sprite that is edited. */
+    private warningTexts;
     /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
     private followLanguage;
     /** Registers every data editor; the returned function removes them all. */
