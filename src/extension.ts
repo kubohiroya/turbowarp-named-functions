@@ -15,6 +15,7 @@ import {
   type DefinitionValues
 } from './definition-block.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
+import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
 import {offerFunctionValues} from './function-value-port.js';
 import {offerSchemas} from './schema-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
@@ -179,6 +180,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawDefinitionBlocks: () => void;
   private readonly withdrawFunctionValues: () => void;
   private readonly withdrawSchemas: () => void;
+  private readonly withdrawFunctionCalls: () => void;
   private unregisterFixedInputEditors: () => void;
   /**
    * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -242,6 +244,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawSchemas = offerSchemas(this.runtime, {
       schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, 'schema', false, {resolveSchema}))
     });
+    this.withdrawFunctionCalls = this.offerCalls();
     this.upgradeHats();
     this.runtime.on('PROJECT_LOADED', this.upgradeHats);
     this.runtime.on('PROJECT_CHANGED', this.upgradeHats);
@@ -257,6 +260,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawDefinitionBlocks();
     this.withdrawFunctionValues();
     this.withdrawSchemas();
+    this.withdrawFunctionCalls();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
@@ -620,6 +624,32 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   // ---- internals ----------------------------------------------------------------------------
+
+  private offerCalls(): () => void {
+    const opcodes = {
+      path: this.inProject(`${extensionConfig.id}_functionArgument`),
+      named: this.inProject(NAMED_ARGUMENT_OPCODE)
+    };
+    const targetOf = (id: string) => this.runtime.getTargetById?.(id);
+    return offerFunctionCalls(this.runtime, {
+      returnOpcode: this.inProject(`${extensionConfig.id}_returnValue`),
+      argumentName: (block, blocks) => readArgumentBlock(block, blocks, opcodes),
+      resolve: (callee, targetId) => {
+        const target = targetOf(targetId);
+        const definition = target && this.functions.resolve(callee, target)?.definition;
+        if (!definition?.target.id) return undefined;
+        const {name, blockId, parameters, returns} = definition;
+        return {name, blockId, targetId: definition.target.id, parameters, ...(returns ? {returns} : {})};
+      },
+      call: (callee, args, targetId) => {
+        const target = targetOf(targetId);
+        return target
+          ? this.functions.call(callee, args, {target})
+          : Promise.reject(new Error('The sprite that asked for this call is gone.'));
+      },
+      adopt: (promise) => this.functions.adopt(promise)
+    });
+  }
 
   /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
   private followLanguage(): void {

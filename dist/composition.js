@@ -1416,7 +1416,7 @@ var NamedFunctionsImpl = class {
 		return outcomeToPromise(this.callNow(callee, args, options));
 	}
 	callNow(callee, given, options = {}) {
-		const caller = options.caller?.target;
+		const caller = options.caller ? options.caller.target : options.target;
 		let resolved;
 		try {
 			resolved = this.find(callee, caller);
@@ -1452,8 +1452,10 @@ var NamedFunctionsImpl = class {
 		});
 	}
 	start(callee, args, options = {}) {
+		return this.adopt(this.acquireSlot().then(() => this.call(callee, args, options).finally(() => this.releaseSlot())));
+	}
+	adopt(promise) {
 		const id = `p_${this.nextPromiseId++}`;
-		const promise = this.acquireSlot().then(() => this.call(callee, args, options).finally(() => this.releaseSlot()));
 		const entry = {
 			promise,
 			settled: false

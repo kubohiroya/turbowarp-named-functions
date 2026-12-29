@@ -2,6 +2,7 @@ import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {anonymousParameters} from '../src/anonymous-functions.js';
 import {ANONYMOUS_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
+import {FUNCTION_CALLS_PORT, type FunctionCallsPort} from '../src/function-calls-port.js';
 import type {RuntimeTarget, RuntimeThread, SerializedBlock} from '../src/runtime-types.js';
 import {FakeRuntime} from './helpers/fake-runtime.js';
 
@@ -66,6 +67,15 @@ describe('the anonymous function block', () => {
   it.each([['x, y', ['x', 'y']], ['値、番号', ['値', '番号']], [' ', []], ['x,,y,', ['x', 'y']]])('reads the arguments %j', (given, names) => {
     const {f, ...rest} = sprite('Cat', {f: given}).blocks._blocks;
     expect(anonymousParameters(f!, rest)).toEqual(names);
+  });
+
+  it('can be called by another extension when no script runs', () => {
+    const cat = sprite('Cat', {f: 'result'});
+    const {runtime, pushed} = make(cat);
+    const port = (runtime as unknown as Record<symbol, FunctionCallsPort>)[FUNCTION_CALLS_PORT]!;
+    expect(port.resolve(valueOf('f', 'Cat'), 'Cat')).toMatchObject({targetId: 'Cat', blockId: 'f', parameters: {properties: {result: {}}}});
+    void port.call(valueOf('f', 'Cat'), {result: [1]}, 'Cat');
+    expect(pushed).toEqual([['f-body', cat]]);
   });
 
   it('says what is wrong with its arguments', () => {
