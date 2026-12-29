@@ -20,33 +20,27 @@ import {validateAgainstSchema} from './schema-validator.js';
  *
  * A function that runs `frames` is always left to the sequencer, so the stage is redrawn as it goes.
  *
- * Without the port (stock TurboWarp), a call starts every `define function` hat; the hat predicate lets
- * only the script whose NAME matches the invocation being started continue, and binds that thread to
- * the invocation. Extension hats are not restarted while running, so calls to the same name are queued
- * and run one at a time. The next invocation is started only between steps (or directly from outside a
- * step). Inside a step, the hats that failed their predicate and the script that just returned still
- * count as running threads, so starting hats there would silently skip them.
+ * Without the port (stock TurboWarp), a call starts the function's script as a thread of its own, which the
+ * sequencer runs from the next frame. The result is the same, recursion included; each call takes a frame.
  *
- * A function without a name has no hat: its script is inside a block. It always starts as a thread of its
- * own, so without the port it only runs later, and nothing is queued.
+ * The sequencer also runs, within a frame, the threads added during it. A function that never stops calling
+ * itself would therefore keep one frame going for ever, with no stop button. So calls that nest deeper than
+ * `MAX_DEPTH_PER_FRAME` within a frame start their script in the next one.
  *
- * Each invocation records the chain of function names that led to it. Without the port, calling a name
- * that is already in the chain would wait for itself in the per-name queue, so it fails immediately as
- * reentrant.
+ * A call has no time limit unless the host sets one. A function that never returns is stopped as any other
+ * script is: with the stop button.
  */
 
 export interface FunctionDispatcherOptions {
-  hatOpcodes: readonly string[];
-  /** Names that have a `define function` hat. Used to fail fast on unknown names. */
-  knownNames: () => Pick<ReadonlySet<string>, 'has'>;
   /** Compile a function that the VM left to the interpreter. Default true. */
   compileFunctions?: boolean;
+  /** Fails a call that has not settled after this long. Default: no limit. */
   timeoutMs?: number;
   setTimer?: (callback: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
 }
 
-/** Where a function's `define function` script is. Needed to run it through the port. */
+/** Where a function's `define function` script is. */
 export interface FunctionScript {
   target: RuntimeTarget;
   blockId: string;
@@ -60,7 +54,7 @@ export interface InvokeRequest {
   returnSchema?: unknown;
   /** What is wrong with a returned value that the schema alone cannot tell. */
   checkReturn?: ((value: unknown) => string[]) | undefined;
-  script?: FunctionScript | undefined;
+  script: FunctionScript;
   /** The function has no hat, and `script` is where its blocks start. */
   anonymous?: boolean | undefined;
   /** Default `instant`. */
@@ -78,25 +72,28 @@ interface Invocation {
   args: unknown;
   returnSchema?: unknown;
   checkReturn?: (value: unknown) => string[];
-  chain: readonly string[];
-  script?: FunctionScript;
+  /** 1 for a call from outside any function, and one more for each function it is made from. */
+  depth: number;
   promise: Promise<unknown>;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   thread: RuntimeThread | null;
-  startedAtStep: number;
+  /** The frame the call was made in, and how many calls led to it within that frame. */
+  frame: number;
+  depthInFrame: number;
   timer: unknown;
   settled: boolean;
   outcome: CallOutcome | null;
 }
-
-export const DEFAULT_FUNCTION_TIMEOUT_MS = 30_000;
 
 /**
  * Calls nested deeper than this run on later frames instead of inside the calling block, so deep
  * recursion cannot overflow the JavaScript stack.
  */
 export const MAX_SYNC_DEPTH = 128;
+
+/** Calls nested deeper than this within one frame start in the next one. */
+export const MAX_DEPTH_PER_FRAME = 50;
 
 export function outcomeToPromise(outcome: CallOutcome): Promise<unknown> {
   if (outcome.state === 'fulfilled') return Promise.resolve(outcome.value);
@@ -105,17 +102,16 @@ export function outcomeToPromise(outcome: CallOutcome): Promise<unknown> {
 }
 
 export class FunctionDispatcher {
-  private readonly queue: Invocation[] = [];
-  private readonly running = new Map<string, Invocation>();
-  /** Invocations started through the port. Several may run the same function at once. */
-  private readonly direct = new Set<Invocation>();
+  /** Calls that have not settled. Several may run the same function at once. */
+  private readonly running = new Set<Invocation>();
+  /** Calls whose script starts after this frame. */
+  private nextFrame: Array<{invocation: Invocation; request: InvokeRequest}> = [];
+  private frame = 0;
   private readonly byThread = new Map<RuntimeThread, Invocation>();
   private readonly port: ThreadExecutionPort | null;
   /** Interpreted scripts whose calling block is on the JavaScript stack right now. */
   private interpretedCallers = 0;
-  private starting: Invocation | null = null;
-  private step = 0;
-  private readonly timeoutMs: number;
+  private readonly timeoutMs: number | undefined;
   private readonly setTimer: (callback: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
   private readonly onAfterExecute = () => this.afterStep();
@@ -123,9 +119,9 @@ export class FunctionDispatcher {
 
   public constructor(
     private readonly runtime: RuntimeLike,
-    private readonly options: FunctionDispatcherOptions
+    private readonly options: FunctionDispatcherOptions = {}
   ) {
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_FUNCTION_TIMEOUT_MS;
+    this.timeoutMs = options.timeoutMs;
     this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
     this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
     const port = runtime.getThreadExecutionPort?.();
@@ -134,67 +130,41 @@ export class FunctionDispatcher {
     runtime.on('PROJECT_STOP_ALL', this.onStopAll);
   }
 
-  /** True when calls can run inside the calling block. Any function may then recurse. */
+  /** True when calls can run inside the calling block. */
   public get runsSynchronously(): boolean {
     return this.port !== null;
   }
 
-  /**
-   * Starts a named function. `caller` is the thread of the block making the call, if any; it is used
-   * to detect reentrant calls.
-   */
-  public invoke(name: string, args: unknown, caller?: RuntimeThread, returnSchema?: unknown): Promise<unknown> {
-    return outcomeToPromise(this.invokeNow({name, args, caller, returnSchema}));
+  /** Whether the thread runs a function. */
+  public runsFunction(thread: RuntimeThread | undefined): boolean {
+    return thread !== undefined && this.byThread.has(thread);
   }
 
   /**
-   * Starts a named function and reports right away whether it already settled. With the port and a
-   * `script`, a function that does not wait settles before this returns, unless it runs `frames` or
-   * neither it nor its caller is compiled.
+   * Starts a function and reports right away whether it already settled. With the port, a function that
+   * does not wait settles before this returns, unless it runs `frames` or neither it nor its caller is
+   * compiled.
    */
   public invokeNow(request: InvokeRequest): CallOutcome {
-    const {name, caller} = request;
-    if (!request.anonymous && !this.options.knownNames().has(name)) {
-      return {state: 'rejected', error: new Error(`Unknown function: ${name}`)};
-    }
-    const parentChain = caller ? (this.byThread.get(caller)?.chain ?? []) : [];
-    const chain = [...parentChain, name];
-    if (request.script && (this.port || request.anonymous)) {
-      return this.runDirect(this.port, request, chain);
-    }
-    if (parentChain.includes(name)) {
-      return {
-        state: 'rejected',
-        error: new Error(
-          `Reentrant call: ${chain.join(' -> ')}. Recursion needs the TurboWarp Plus runtime; ` +
-            'use a custom block for recursion here.'
-        )
-      };
-    }
-    const invocation = this.createInvocation(request, chain);
+    const {caller} = request;
+    const outer = caller && this.byThread.get(caller);
+    const depth = (outer?.depth ?? 0) + 1;
+    const depthInFrame = outer?.frame === this.frame ? outer.depthInFrame + 1 : 1;
+    const invocation = this.createInvocation(request, depth, depthInFrame);
+    // A call that settles now is reported through the returned outcome, not the promise.
+    invocation.promise.catch(() => undefined);
+    this.running.add(invocation);
+    const runsInsideCall = this.port !== null && request.runMode !== 'frames' && depth <= MAX_SYNC_DEPTH;
+    if (!runsInsideCall && depthInFrame > MAX_DEPTH_PER_FRAME) this.nextFrame.push({invocation, request});
+    else this.run(invocation, request, runsInsideCall);
+    if (invocation.outcome) return invocation.outcome;
     this.armTimer(invocation);
-    this.queue.push(invocation);
-    this.pump();
-    return invocation.outcome ?? {state: 'pending', promise: invocation.promise};
+    return {state: 'pending', promise: invocation.promise};
   }
 
-  /** Hat predicate: true only for the script that should run the invocation being started. */
+  /** Hat predicate: true only for a script that a call started. The thread is bound before its hat runs. */
   public matchHat(name: string, thread: RuntimeThread | undefined): boolean {
-    if (!thread) return false;
-    const bound = this.byThread.get(thread);
-    // A script started through the port is bound before its hat runs.
-    if (bound) return bound.name === name.trim();
-    const invocation = this.starting;
-    if (!invocation || invocation.name !== name.trim()) return false;
-    // Several sprites may each have their own function of this name; only the resolved one runs.
-    const script = invocation.script;
-    if (script && (thread.topBlock !== script.blockId || (thread.target && thread.target !== script.target))) {
-      return false;
-    }
-    invocation.thread = thread;
-    this.byThread.set(thread, invocation);
-    this.starting = null;
-    return true;
+    return thread !== undefined && this.byThread.get(thread)?.name === name.trim();
   }
 
   public argumentsFor(thread: RuntimeThread | undefined): unknown {
@@ -210,14 +180,12 @@ export class FunctionDispatcher {
   }
 
   public cancelAll(reason: string): void {
-    for (const invocation of [...this.queue, ...this.running.values(), ...this.direct]) {
-      this.settle(invocation, new Error(reason));
-    }
-    if (this.starting) this.settle(this.starting, new Error(reason));
+    this.nextFrame = [];
+    for (const invocation of [...this.running]) this.settle(invocation, new Error(reason));
   }
 
   public get pendingCount(): number {
-    return this.queue.length + this.running.size + this.direct.size;
+    return this.running.size;
   }
 
   public release(): void {
@@ -226,33 +194,24 @@ export class FunctionDispatcher {
     this.runtime.off?.('PROJECT_STOP_ALL', this.onStopAll);
   }
 
-  private runDirect(port: ThreadExecutionPort | null, request: InvokeRequest, chain: readonly string[]): CallOutcome {
-    const invocation = this.createInvocation(request, chain);
-    // A call that settles now is reported through the returned outcome, not the promise.
-    invocation.promise.catch(() => undefined);
-    const script = request.script as FunctionScript;
+  private run(invocation: Invocation, request: InvokeRequest, insideCall: boolean): void {
     try {
-      const thread = this.startThread(port, script, request.anonymous === true);
+      const thread = this.startThread(this.port, request.script, request.anonymous === true);
       invocation.thread = thread;
       this.byThread.set(thread, invocation);
-      this.direct.add(invocation);
-      const runsInsideCall = request.runMode !== 'frames' && chain.length <= MAX_SYNC_DEPTH;
-      if (port && runsInsideCall && this.runInsideCall(port, thread, request.caller) === 'done') {
+      if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === 'done') {
         // The script ended without `return`.
         this.settleWithValue(invocation, null);
       }
     } catch (error) {
       this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
     }
-    if (invocation.outcome) return invocation.outcome;
-    this.armTimer(invocation);
-    return {state: 'pending', promise: invocation.promise};
   }
 
   private startThread(port: ThreadExecutionPort | null, {blockId, target}: FunctionScript, anonymous: boolean): RuntimeThread {
     if (port && !anonymous) return port.startScript(blockId, target);
     const thread = this.runtime._pushThread?.(blockId, target);
-    if (!thread) throw new Error('This runtime cannot run an anonymous function.');
+    if (!thread) throw new Error('This runtime cannot run a function.');
     return thread;
   }
 
@@ -276,7 +235,7 @@ export class FunctionDispatcher {
     }
   }
 
-  private createInvocation(request: InvokeRequest, chain: readonly string[]): Invocation {
+  private createInvocation(request: InvokeRequest, depth: number, depthInFrame: number): Invocation {
     let resolve: (value: unknown) => void = () => undefined;
     let reject: (error: Error) => void = () => undefined;
     const promise = new Promise<unknown>((resolvePromise, rejectPromise) => {
@@ -288,13 +247,13 @@ export class FunctionDispatcher {
       args: request.args,
       ...(request.returnSchema === undefined ? {} : {returnSchema: request.returnSchema}),
       ...(request.checkReturn ? {checkReturn: request.checkReturn} : {}),
-      chain,
-      ...(request.script ? {script: request.script} : {}),
+      depth,
       promise,
       resolve,
       reject,
       thread: null,
-      startedAtStep: -1,
+      frame: this.frame,
+      depthInFrame,
       timer: null,
       settled: false,
       outcome: null
@@ -302,51 +261,37 @@ export class FunctionDispatcher {
   }
 
   private armTimer(invocation: Invocation): void {
-    if (invocation.settled) return;
+    if (this.timeoutMs === undefined) return;
     invocation.timer = this.setTimer(
       () => this.settle(invocation, new Error(`Function ${invocation.name} timed out.`)),
       this.timeoutMs
     );
   }
 
-  private pump(): void {
-    if (this.starting) return;
-    const index = this.queue.findIndex((invocation) => !this.running.has(invocation.name));
-    if (index < 0) return;
-    const [invocation] = this.queue.splice(index, 1);
-    if (!invocation) return;
-    this.running.set(invocation.name, invocation);
-    this.starting = invocation;
-    invocation.startedAtStep = this.step;
-    for (const opcode of this.options.hatOpcodes) this.runtime.startHats(opcode);
-  }
-
   private afterStep(): void {
-    this.step += 1;
-    const starting = this.starting;
-    // A started hat is evaluated within the current or the next step.
-    if (starting && this.step - starting.startedAtStep > 2) {
-      this.settle(starting, new Error(`Function ${starting.name} did not start. Is its script already running?`));
+    this.frame += 1;
+    if (this.running.size === 0) return;
+    const alive = new Set(this.runtime.threads);
+    for (const invocation of [...this.running]) {
+      // The script ended without `return`.
+      if (invocation.thread && !alive.has(invocation.thread)) this.settleWithValue(invocation, null);
     }
-    for (const invocation of [...this.running.values(), ...this.direct]) {
-      if (invocation.thread && !this.runtime.threads.includes(invocation.thread)) {
-        // The script ended without `return`.
-        this.settleWithValue(invocation, null);
-      }
+    const waiting = this.nextFrame;
+    this.nextFrame = [];
+    for (const {invocation, request} of waiting) {
+      if (invocation.settled) continue;
+      invocation.frame = this.frame;
+      invocation.depthInFrame = 1;
+      this.run(invocation, request, false);
     }
-    this.pump();
   }
 
   private settle(invocation: Invocation, error: Error | null, value?: unknown): void {
     if (invocation.settled) return;
     invocation.settled = true;
     if (invocation.timer !== null) this.clearTimer(invocation.timer);
-    const queued = this.queue.indexOf(invocation);
-    if (queued >= 0) this.queue.splice(queued, 1);
-    if (this.running.get(invocation.name) === invocation) this.running.delete(invocation.name);
-    this.direct.delete(invocation);
+    this.running.delete(invocation);
     if (invocation.thread) this.byThread.delete(invocation.thread);
-    if (this.starting === invocation) this.starting = null;
     if (error) {
       invocation.outcome = {state: 'rejected', error};
       invocation.reject(error);

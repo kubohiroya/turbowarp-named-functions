@@ -18,31 +18,25 @@ import type { FunctionRunMode } from './function-registry.js';
  *
  * A function that runs `frames` is always left to the sequencer, so the stage is redrawn as it goes.
  *
- * Without the port (stock TurboWarp), a call starts every `define function` hat; the hat predicate lets
- * only the script whose NAME matches the invocation being started continue, and binds that thread to
- * the invocation. Extension hats are not restarted while running, so calls to the same name are queued
- * and run one at a time. The next invocation is started only between steps (or directly from outside a
- * step). Inside a step, the hats that failed their predicate and the script that just returned still
- * count as running threads, so starting hats there would silently skip them.
+ * Without the port (stock TurboWarp), a call starts the function's script as a thread of its own, which the
+ * sequencer runs from the next frame. The result is the same, recursion included; each call takes a frame.
  *
- * A function without a name has no hat: its script is inside a block. It always starts as a thread of its
- * own, so without the port it only runs later, and nothing is queued.
+ * The sequencer also runs, within a frame, the threads added during it. A function that never stops calling
+ * itself would therefore keep one frame going for ever, with no stop button. So calls that nest deeper than
+ * `MAX_DEPTH_PER_FRAME` within a frame start their script in the next one.
  *
- * Each invocation records the chain of function names that led to it. Without the port, calling a name
- * that is already in the chain would wait for itself in the per-name queue, so it fails immediately as
- * reentrant.
+ * A call has no time limit unless the host sets one. A function that never returns is stopped as any other
+ * script is: with the stop button.
  */
 export interface FunctionDispatcherOptions {
-    hatOpcodes: readonly string[];
-    /** Names that have a `define function` hat. Used to fail fast on unknown names. */
-    knownNames: () => Pick<ReadonlySet<string>, 'has'>;
     /** Compile a function that the VM left to the interpreter. Default true. */
     compileFunctions?: boolean;
+    /** Fails a call that has not settled after this long. Default: no limit. */
     timeoutMs?: number;
     setTimer?: (callback: () => void, ms: number) => unknown;
     clearTimer?: (handle: unknown) => void;
 }
-/** Where a function's `define function` script is. Needed to run it through the port. */
+/** Where a function's `define function` script is. */
 export interface FunctionScript {
     target: RuntimeTarget;
     blockId: string;
@@ -55,7 +49,7 @@ export interface InvokeRequest {
     returnSchema?: unknown;
     /** What is wrong with a returned value that the schema alone cannot tell. */
     checkReturn?: ((value: unknown) => string[]) | undefined;
-    script?: FunctionScript | undefined;
+    script: FunctionScript;
     /** The function has no hat, and `script` is where its blocks start. */
     anonymous?: boolean | undefined;
     /** Default `instant`. */
@@ -72,59 +66,55 @@ export type CallOutcome = {
     state: 'pending';
     promise: Promise<unknown>;
 };
-export declare const DEFAULT_FUNCTION_TIMEOUT_MS = 30000;
 /**
  * Calls nested deeper than this run on later frames instead of inside the calling block, so deep
  * recursion cannot overflow the JavaScript stack.
  */
 export declare const MAX_SYNC_DEPTH = 128;
+/** Calls nested deeper than this within one frame start in the next one. */
+export declare const MAX_DEPTH_PER_FRAME = 50;
 export declare function outcomeToPromise(outcome: CallOutcome): Promise<unknown>;
 export declare class FunctionDispatcher {
     private readonly runtime;
     private readonly options;
-    private readonly queue;
+    /** Calls that have not settled. Several may run the same function at once. */
     private readonly running;
-    /** Invocations started through the port. Several may run the same function at once. */
-    private readonly direct;
+    /** Calls whose script starts after this frame. */
+    private nextFrame;
+    private frame;
     private readonly byThread;
     private readonly port;
     /** Interpreted scripts whose calling block is on the JavaScript stack right now. */
     private interpretedCallers;
-    private starting;
-    private step;
     private readonly timeoutMs;
     private readonly setTimer;
     private readonly clearTimer;
     private readonly onAfterExecute;
     private readonly onStopAll;
-    constructor(runtime: RuntimeLike, options: FunctionDispatcherOptions);
-    /** True when calls can run inside the calling block. Any function may then recurse. */
+    constructor(runtime: RuntimeLike, options?: FunctionDispatcherOptions);
+    /** True when calls can run inside the calling block. */
     get runsSynchronously(): boolean;
+    /** Whether the thread runs a function. */
+    runsFunction(thread: RuntimeThread | undefined): boolean;
     /**
-     * Starts a named function. `caller` is the thread of the block making the call, if any; it is used
-     * to detect reentrant calls.
-     */
-    invoke(name: string, args: unknown, caller?: RuntimeThread, returnSchema?: unknown): Promise<unknown>;
-    /**
-     * Starts a named function and reports right away whether it already settled. With the port and a
-     * `script`, a function that does not wait settles before this returns, unless it runs `frames` or
-     * neither it nor its caller is compiled.
+     * Starts a function and reports right away whether it already settled. With the port, a function that
+     * does not wait settles before this returns, unless it runs `frames` or neither it nor its caller is
+     * compiled.
      */
     invokeNow(request: InvokeRequest): CallOutcome;
-    /** Hat predicate: true only for the script that should run the invocation being started. */
+    /** Hat predicate: true only for a script that a call started. The thread is bound before its hat runs. */
     matchHat(name: string, thread: RuntimeThread | undefined): boolean;
     argumentsFor(thread: RuntimeThread | undefined): unknown;
     returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
     cancelAll(reason: string): void;
     get pendingCount(): number;
     release(): void;
-    private runDirect;
+    private run;
     private startThread;
     /** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
     private runInsideCall;
     private createInvocation;
     private armTimer;
-    private pump;
     private afterStep;
     private settle;
     private settleWithValue;

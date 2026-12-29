@@ -1,16 +1,20 @@
 import type {SchemaBlockOpcodes} from '../../src/schema-builder.js';
 import type {RuntimeLike, RuntimeTarget, RuntimeThread, SerializedBlock} from '../../src/runtime-types.js';
 
-/** Minimal stand-in for the TurboWarp runtime: records startHats calls and lets tests drive steps. */
+/** Minimal stand-in for the TurboWarp runtime: records the scripts it starts and lets tests drive steps. */
 export class FakeRuntime implements RuntimeLike {
   public targets: RuntimeTarget[] = [];
   public threads: RuntimeThread[] = [];
-  public readonly startedHats: string[] = [];
+  /** Top blocks of the scripts that calls started, in order. */
+  public readonly startedScripts: string[] = [];
+  private readonly waiting = new Set<RuntimeThread>();
   private readonly listeners = new Map<string, Array<(...args: unknown[]) => void>>();
 
-  public startHats(opcode: string): RuntimeThread[] {
-    this.startedHats.push(opcode);
-    return [];
+  public _pushThread(blockId: string, target: RuntimeTarget): RuntimeThread {
+    const thread = this.spawnThread(blockId, target);
+    this.startedScripts.push(blockId);
+    this.waiting.add(thread);
+    return thread;
   }
 
   public on(event: string, listener: (...args: unknown[]) => void): void {
@@ -37,16 +41,22 @@ export class FakeRuntime implements RuntimeLike {
     return thread;
   }
 
-  /** Starts a thread at a `define function` hat, as the VM does: on the hat, as its sprite. */
-  public spawnHatThread(opcode: string, name: string, target?: RuntimeTarget): RuntimeThread {
+  /** The oldest thread that a call started at a `define function` hat and that no test has run yet. */
+  public startedThread(opcode: string, name: string, target?: RuntimeTarget): RuntimeThread {
     for (const candidate of target ? [target] : this.targets) {
       for (const block of Object.values(candidate.blocks._blocks)) {
         const input = block.inputs?.NAME;
         const text = input?.shadow ? candidate.blocks._blocks[input.shadow]?.fields?.TEXT?.value : undefined;
-        if (block.opcode === opcode && text === name) return this.spawnThread(block.id, candidate);
+        if (block.opcode === opcode && text === name) {
+          for (const thread of this.waiting) {
+            if (thread.topBlock !== block.id || thread.target?.sprite !== candidate.sprite) continue;
+            this.waiting.delete(thread);
+            return thread;
+          }
+        }
       }
     }
-    throw new Error(`No define function hat named ${name}`);
+    throw new Error(`No call started ${name}`);
   }
 
   public getTargetById(id: string): RuntimeTarget | undefined {

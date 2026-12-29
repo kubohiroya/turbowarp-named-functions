@@ -36,7 +36,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 - Use the array methods of JavaScript, such as `map`, `find`, `sort`, `groupBy`, and `includes`, on JSON arrays
 - Checks arguments against the schema before the function runs, without generating code.
 - Optionally checks returned values against the same JSON Schema subset.
-- On the TurboWarp Plus runtime, runs a call inside the calling block and lets functions call themselves. On stock TurboWarp, reports such recursion as an error instead of waiting forever.
+- Lets functions call themselves. On the TurboWarp Plus runtime, a call runs inside the calling block; on stock TurboWarp, it takes at least one frame.
 - Provides a Composition API so other extensions can bundle the same capability with their own blocks.
 
 ## Requirements and safety
@@ -62,7 +62,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.22.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.23.0
 ```
 
 Standalone bundle:
@@ -629,17 +629,17 @@ Reports the most recent function error, or an empty string.
 | Which sprite runs the function | A sprite's own function runs as the caller (a clone runs it as itself). A function for all sprites runs as the sprite or stage that defines it. |
 | A sprite calls another sprite's function | The call fails with `Function f belongs to Cat; make it for all sprites to call it from here.` |
 | A call starts (TurboWarp Plus runtime) | The function's script starts directly and runs inside the calling block. |
-| A call starts (stock TurboWarp) | Every `define function` hat is started; only the one whose NAME matches continues. |
+| A call starts (stock TurboWarp) | The function's script starts as a script of its own, and the calling block waits for its result. |
 | Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits or runs frame by frame, or a call nested deeper than 128 levels, settles on a later frame. |
 | Timing (stock TurboWarp) | Each call takes at least one frame, because the function runs as its own script. Use custom blocks for tight loops. |
 | Run mode (TurboWarp Plus runtime) | `all at once` (the default, also for hats saved before run modes existed) runs the function inside the calling block. If the compiler is off, the function is compiled for this. `frame by frame` runs it as its own script: motion and other changes are drawn along the way, and the caller waits at least one frame for each call. On stock TurboWarp the setting has no effect. |
-| Several calls to the same function | On the TurboWarp Plus runtime, each call runs on its own. On stock TurboWarp, they run one at a time in order; different functions run concurrently. |
-| A function calls itself, directly or through other functions | Works on the TurboWarp Plus runtime. A function that cannot be compiled takes at least one frame for each call, so deep recursion or many calls take longer. On stock TurboWarp, the call fails with `Reentrant call: a -> b -> a`; use a custom block for recursion there. |
+| Several calls to the same function | Each call runs on its own, so they run concurrently. |
+| A function calls itself, directly or through other functions | Works everywhere. On the TurboWarp Plus runtime it runs inside the calling block. On stock TurboWarp, and for a function that cannot be compiled, each call takes at least one frame, so many calls take longer. |
 | Arguments do not match the schema | The call fails before the script starts; `last function error` explains which field. |
 | A return value does not match RETURNS | The call fails; `last function error` reports the expected type and JSON path. Ending without `return` is checked as `null`. |
 | The script ends without `return` | The result is empty (`null`). |
-| A function takes longer than 30 seconds | The call fails with a timeout. |
-| More than 8 started calls at once | Further `start function` calls wait for a free slot. |
+| A function never finishes, such as one that calls itself without an end | It goes on, without a time limit, until the project is stopped. The stage keeps being redrawn and the stop button works. |
+| More than 8 started calls at once | Further `start function` calls wait for a free slot. Calls started inside a function are not counted, so a function can start others and await them. |
 | Project stop | Running calls fail and promise references are cleared. |
 | Invalid `define function` hats (non-literal inputs, invalid schema, duplicate names) | The function is not defined; `function [NAME] defined?` reports false. |
 
@@ -670,7 +670,6 @@ The blocks that use a function work like this:
 
 - The arguments of the function are used in the order of its definition. `map` and `filter` give the item to the first one, and the number of the item, from 0, to the second one if there is one. `reduce` gives the result so far to the first and the item to the second. A function with three or more required arguments cannot be used.
 - Items are handled one at a time, in order. The number of items is not limited. When handling them takes longer than 0.5 seconds, the block lets the project run a frame before it goes on, so the stage is redrawn and the stop button works. Other scripts run in between.
-- Inside another named function, the whole block has to finish within the 30 seconds that the call of that function can take.
 - A function used with `filter` must return true or false.
 - When an item fails, the block stops there and reports empty text. `last function error` has the number of the item, from 0, and the reason.
 - When the list is empty text, as after a nested block failed, `last function error` also quotes the function error before it.
@@ -895,10 +894,10 @@ functions.release();
 Beyond the table, the composition object and options expose:
 
 - `createNamedFunctions` option `compileFunctions` (default `true`): with the compiler off, compile a function that runs all at once so that it can run inside the calling block. The standalone extension turns it off when the page URL has the `named_functions_nocompile` parameter, for telling a compiler problem apart from a problem in the project.
-- `createNamedFunctions` options `timeoutMs` (per-call timeout, default 30000), `maxInFlight` (concurrent `start`ed calls, default 8), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
+- `createNamedFunctions` options `timeoutMs` (fails a call that has not settled after this long; no limit by default), `maxInFlight` (concurrent `start`ed calls, default 8; starts made inside a function are not counted), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
 - Definitions are read again only after the project changed, so the time of a call does not grow with the blocks of the project. Every edit through the VM counts as a change. A tool that writes into `blocks._blocks` itself has to call `blocks.resetCache()` or `runtime.emitProjectChanged()` afterwards, as the VM needs for its own caches. What `scan`, `schemas`, `tools`, `visible`, and `resolve` return is a copy.
 - `callNow(name, args, options)` calls a function and returns a `CallOutcome` at once: `{state: 'fulfilled', value}`, `{state: 'rejected', error}` or `{state: 'pending', promise}`. On the TurboWarp Plus VM a function that does not wait is already settled when it returns.
-- `runsSynchronously` is `true` when functions may recurse and calls can run inside the calling block (TurboWarp Plus VM). A function that runs frame by frame, or that cannot be compiled and is called from an interpreted script, still settles on a later frame.
+- `runsSynchronously` is `true` when calls can run inside the calling block (TurboWarp Plus VM). Functions may recurse either way. A function that runs frame by frame, or that cannot be compiled and is called from an interpreted script, still settles on a later frame.
 - A hat with a `RUN` field of `frames` runs frame by frame; without the field, or with `instant`, all at once. `upgradeLegacyRunModes` writes `instant` into hats saved without it.
 - `visible(caller)` lists the functions a script of `caller` can call, its sprite's own functions first, then the all-sprites ones.
 - `validateSchemaDefinition(schema, label)` throws when a schema is malformed; `validateAgainstSchema` checks a value. Both are exported.

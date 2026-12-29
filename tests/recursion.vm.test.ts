@@ -1,6 +1,7 @@
 // Runs recursive functions on a real headless VM, called from a script, with and without the compiler.
 // Also covers how a function runs: all at once or frame by frame, and compiled on demand or not.
-// See vm-integration.test.ts for SCRATCH_VM_PATH. Needs the thread execution port of the Plus VM.
+// See vm-integration.test.ts for SCRATCH_VM_PATH. Without the thread execution port of the Plus VM, as on stock
+// TurboWarp, the results are the same and arrive on later frames.
 import {createRequire} from 'node:module';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {CALL_BLOCKS_PORT, type CallBlocksPort} from '../src/call-block-port.js';
@@ -16,6 +17,7 @@ type Block = Record<string, unknown>;
 interface VM {
   runtime: RuntimeLike & {
     greenFlag(): void;
+    stopAll(): void;
     _step(): void;
     requestRedraw(): void;
     getSpriteTargetByName(name: string): {
@@ -74,6 +76,7 @@ const functions: Record<string, Node[]> = {
   // Two functions that call each other, each with a value to keep during the call.
   ping: [when('1', '0'), giveBack(add(n(), call('pong', minus('1'))))],
   pong: [when('1', '0'), giveBack(add(multiply(n(), '100'), call('ping', minus('1'))))],
+  endless: [giveBack(call('endless', n()))],
   walk: [
     node('control_repeat', {TIMES: n()}, {branches: {SUBSTACK: [node('motion_movesteps', {STEPS: '10'})]}}),
     giveBack(node('motion_xposition'))
@@ -107,6 +110,8 @@ interface RunOptions {
   /** Functions the VM fails to compile. */
   uncompilable?: string[];
   compileFunctions?: boolean;
+  /** Presses the stop button after this many frames. */
+  stopAfter?: number;
 }
 
 function buildProject(expression: Node, slow: string[], shown?: ShownBlocks) {
@@ -211,20 +216,19 @@ function failToCompile(names: string[]): () => void {
   };
 }
 
-describe.skipIf(!hasPort()).each([
-  {compiler: true, arguments: 'as text'},
-  {compiler: false, arguments: 'as text'},
-  {compiler: true, arguments: 'as blocks'},
-  {compiler: false, arguments: 'as blocks'}
-])(
-  'recursion on a real Plus VM (compiler: $compiler, arguments $arguments)',
-  ({compiler, arguments: style}) => {
+const ports = hasPort() ? [true, false] : [false];
+const cases = ports.flatMap((port) => [true, false].flatMap((compiler) =>
+  ['as text', 'as blocks'].map((style) => ({port, compiler, style}))));
+
+describe.skipIf(!vmPath).each(cases)(
+  'recursion on a real VM (execution port: $port, compiler: $compiler, arguments $style)',
+  ({port, compiler, style}) => {
     afterEach(() => {
       vi.unstubAllGlobals();
     });
 
     /** Clicks the green flag and counts the frames until the script has finished. */
-    async function run(expression: Node, {frames: slow = [], uncompilable = [], compileFunctions}: RunOptions = {}) {
+    async function run(expression: Node, {frames: slow = [], uncompilable = [], compileFunctions, stopAfter}: RunOptions = {}) {
       vi.stubGlobal('Scratch', {
         BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop'},
         ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
@@ -233,6 +237,7 @@ describe.skipIf(!hasPort()).each([
       });
       const vm = createVM();
       vm.setCompilerOptions({enabled: compiler});
+      if (!port) (vm.runtime as {getThreadExecutionPort?: unknown}).getThreadExecutionPort = undefined;
       const extension = new NamedFunctionsExtension({
         runtime: vm.runtime, ...(compileFunctions === undefined ? {} : {compileFunctions})
       });
@@ -255,6 +260,12 @@ describe.skipIf(!hasPort()).each([
         while (read('error') === 'unset' && frames < 2000) {
           vm.runtime._step();
           frames += 1;
+          if (frames === stopAfter) {
+            const running = vm.runtime.threads.length;
+            vm.runtime.stopAll();
+            vm.runtime._step();
+            return {result: read('result'), error: read('error'), frames, running, left: vm.runtime.threads.length};
+          }
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
         return {result: read('result'), error: read('error'), frames};
@@ -276,7 +287,14 @@ describe.skipIf(!hasPort()).each([
       const {result, error, frames} = await run(expression);
       expect({result: Number(result), error}).toEqual({result: expected, error: ''});
       // Compiled code keeps values in local variables, so the result arrives in the same frame.
-      expect(frames).toBe(1);
+      if (port) expect(frames).toBe(1);
+      else expect(frames).toBeGreaterThan(1);
+    });
+
+    it('goes on until it is stopped when a function never stops calling itself', async () => {
+      const {error, running, left} = await run(call('endless', '1'), {stopAfter: 40});
+      expect(running).toBeGreaterThan(40);
+      expect({error, left}).toEqual({error: 'unset', left: 0});
     });
 
     it.each([
@@ -291,11 +309,11 @@ describe.skipIf(!hasPort()).each([
     it('does not compile when told not to', async () => {
       const {result, frames} = await run(call('fact', '5'), {compileFunctions: false});
       expect(Number(result)).toBe(120);
-      if (compiler) expect(frames).toBe(1);
+      if (compiler && port) expect(frames).toBe(1);
       else expect(frames).toBeGreaterThan(1);
     });
 
-    it('draws the way only when the function runs frame by frame', async () => {
+    it.runIf(port)('draws the way only when the function runs frame by frame', async () => {
       expect(await run(call('walk', '5'))).toEqual({result: 50, error: '', frames: 1});
       const slow = await run(call('walk', '5'), {frames: ['walk']});
       expect(slow).toMatchObject({result: 50, error: ''});

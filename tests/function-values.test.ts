@@ -64,7 +64,7 @@ describe('arguments as a list', () => {
   it('follow the order of the definition, and extra ones are dropped', async () => {
     const {runtime, functions, Cat} = setup([{name: 'f', scope: 'sprite', schema: object({b: number, a: number})}]);
     const result = functions.call('f', [1, 2, 3], {caller: {target: Cat}});
-    const thread = runtime.spawnHatThread(HAT, 'f', Cat);
+    const thread = runtime.startedThread(HAT, 'f', Cat);
     expect(functions.matchHat('f', thread)).toBe(true);
     expect(functions.argumentsFor(thread)).toEqual({b: 1, a: 2});
     functions.returnFrom(thread, 0);
@@ -138,7 +138,7 @@ describe('the type of a function', () => {
     const run = async (name: string) => {
       const result = functions.call('pick', {}, {caller: {target: Cat}});
       const settled = result.then(() => 'ok', (error: Error) => error.message);
-      const thread = runtime.spawnHatThread(HAT, 'pick', Cat);
+      const thread = runtime.startedThread(HAT, 'pick', Cat);
       functions.matchHat('pick', thread);
       functions.returnFrom(thread, {$function: name});
       runtime.endThread(thread);
@@ -182,7 +182,7 @@ describe('the type of a function', () => {
 
 it('does not start a script for a refused function', () => {
   const {runtime, tryCall} = setup([{name: 'use', schema: takes({})}]);
-  const start = vi.spyOn(runtime, 'startHats');
+  const start = vi.spyOn(runtime, '_pushThread');
   tryCall('use', {f: {$function: 'gone'}});
   expect(start).not.toHaveBeenCalled();
 });
