@@ -837,7 +837,6 @@
       "arguments": {
         "NAME": {
           "type": "STRING",
-          "defaultValue": "",
           "menu": "listNames"
         }
       }

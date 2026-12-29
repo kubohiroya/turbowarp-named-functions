@@ -59,7 +59,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.24.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.24.1
 ```
 
 ## クイックスタート
@@ -589,7 +589,7 @@ Scratchのリストを、配列を受け取るブロックに渡せるJSON配列
 |---|---|
 | 種類 | 値ブロック |
 | Opcode | `listAsArray` |
-| `NAME` | 文字列, 既定値: ``, 選択肢: このスプライトが呼べる関数 |
+| `NAME` | 文字列, 既定値: 最初の選択肢, 選択肢: このスプライトが使えるリスト |
 
 ### `start function [NAME] with [ARGS]`
 

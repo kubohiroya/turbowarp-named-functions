@@ -38,8 +38,10 @@ interface Locale {
   blockTypes: Record<string, string>;
   argumentTypes: Record<string, string>;
   defaultLabel: string;
+  firstChoice: string;
   choicesLabel: string;
-  dynamicChoices: string;
+  /** What a menu lists, by the method that fills it. */
+  dynamicChoices: Record<string, string>;
 }
 
 const START = '<!-- BEGIN GENERATED BLOCKS -->';
@@ -57,8 +59,9 @@ const LOCALES: Locale[] = [
     blockTypes: {COMMAND: 'Command', REPORTER: 'Reporter', BOOLEAN: 'Boolean', HAT: 'Hat', LOOP: 'Loop'},
     argumentTypes: {STRING: 'String', NUMBER: 'Number', BOOLEAN: 'Boolean'},
     defaultLabel: 'default',
+    firstChoice: 'the first choice',
     choicesLabel: 'choices',
-    dynamicChoices: 'the functions this sprite can call'
+    dynamicChoices: {functionMenu: 'the functions this sprite can call', listMenu: 'the lists this sprite can use'}
   },
   {
     file: 'README.ja.md',
@@ -70,8 +73,9 @@ const LOCALES: Locale[] = [
     blockTypes: {COMMAND: 'コマンド', REPORTER: '値ブロック', BOOLEAN: '真偽値ブロック', HAT: 'ハット', LOOP: '繰り返しブロック'},
     argumentTypes: {STRING: '文字列', NUMBER: '数値', BOOLEAN: '真偽値'},
     defaultLabel: '既定値',
+    firstChoice: '最初の選択肢',
     choicesLabel: '選択肢',
-    dynamicChoices: 'このスプライトが呼べる関数'
+    dynamicChoices: {functionMenu: 'このスプライトが呼べる関数', listMenu: 'このスプライトが使えるリスト'}
   }
 ];
 
@@ -111,7 +115,7 @@ if (errors.length > 0) {
 }
 
 function formatChoices(menu: MenuDefinition, locale: Locale): string {
-  if (typeof menu.items === 'string') return locale.dynamicChoices;
+  if (typeof menu.items === 'string') return locale.dynamicChoices[menu.items]!;
   return menu.items
     .map((item) => (typeof item === 'string' ? `\`${item}\`` : `\`${item.value}\` (${item.text})`))
     .join(', ');
@@ -125,7 +129,7 @@ function renderBlock(block: BlockDefinition, locale: Locale): string {
   for (const [name, argument] of Object.entries(block.arguments ?? {})) {
     const parts = [
       locale.argumentTypes[argument.type] ?? argument.type,
-      `${locale.defaultLabel}: \`${formatDefault(argument.defaultValue)}\``
+      `${locale.defaultLabel}: ${argument.defaultValue === undefined ? locale.firstChoice : `\`${formatDefault(argument.defaultValue)}\``}`
     ];
     const menu = argument.menu ? definitions.menus?.[argument.menu] : undefined;
     if (menu) parts.push(`${locale.choicesLabel}: ${formatChoices(menu, locale)}`);
@@ -185,10 +189,10 @@ function renderSiteBlock(block: BlockDefinition, help: string): string {
     const choices = items === undefined
       ? ''
       : typeof items === 'string'
-        ? LOCALES[0]!.dynamicChoices
+        ? LOCALES[0]!.dynamicChoices[items]!
         : `<ul>${items.map((item) => `<li><code>${escapeHtml(typeof item === 'string' ? item : item.value)}</code></li>`).join('')}</ul>`;
     return `<tr><th scope="row"><code>${escapeHtml(name)}</code></th><td>${argument.type}</td>` +
-      `<td><code>${escapeHtml(String(argument.defaultValue))}</code></td><td>${choices}</td></tr>`;
+      `<td>${argument.defaultValue === undefined ? LOCALES[0]!.firstChoice : `<code>${escapeHtml(String(argument.defaultValue))}</code>`}</td><td>${choices}</td></tr>`;
   });
   const table = rows.length === 0
     ? '<p>This block has no arguments.</p>'

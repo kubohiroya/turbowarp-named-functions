@@ -93,6 +93,14 @@ describe('the menu of lists', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it('lets a new block start with the first list instead of an empty name', () => {
+    const extension = new NamedFunctionsExtension({runtime: new FakeRuntime()});
+    const {blocks} = extension.getInfo() as {blocks: {opcode: string; arguments: Record<string, object>}[]};
+    // The VM writes any default, also an empty one, into the block; without one the menu picks its first item.
+    expect(blocks.find(({opcode}) => opcode === 'listAsArray')?.arguments.NAME).not.toHaveProperty('defaultValue');
+    extension.dispose();
+  });
+
   it('has the lists of the edited sprite and those for all sprites', () => {
     const target = (id: string, isStage: boolean, variables: object): RuntimeTarget =>
       ({id, isStage, isOriginal: true, sprite: {}, getName: () => id, variables, blocks: {_blocks: {}}}) as RuntimeTarget;
