@@ -19,6 +19,868 @@ var extensionConfig = {
 	docsURI: "https://kubohiroya.github.io/turbowarp-named-functions/",
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
+//#endregion
+//#region src/block-literals.ts
+function readLiteralInput(block, blocks, inputName) {
+	const input = block.inputs?.[inputName];
+	if (!input) throw new Error(`${inputName} is missing`);
+	if (input.block && input.block !== input.shadow) throw new Error(`${inputName} must be literal text, not a reporter block`);
+	const shadowId = input.shadow ?? input.block;
+	const shadow = shadowId ? blocks[shadowId] : void 0;
+	const field = shadow?.fields ? Object.values(shadow.fields)[0] : void 0;
+	if (!field) throw new Error(`${inputName} is missing`);
+	return String(field.value ?? "");
+}
+function readOptionalLiteralInput(block, blocks, inputName) {
+	if (!block.inputs?.[inputName]) return void 0;
+	return readLiteralInput(block, blocks, inputName);
+}
+/** Reads a dropdown that does not accept reporters; the VM stores it as a field on the block. */
+function readMenuField(block, fieldName) {
+	const field = block.fields?.[fieldName];
+	if (!field) throw new Error(`${fieldName} is missing`);
+	return String(field.value ?? "");
+}
+/**
+* The blocks stacked under `block`, in order. Shadow blocks are skipped, and a `next` chain that
+* loops or leaves the container stops the walk instead of hanging.
+*/
+function stackBelow(block, blocks) {
+	const stack = [];
+	const seen = /* @__PURE__ */ new Set([block.id]);
+	let nextId = block.next ?? null;
+	while (nextId) {
+		if (seen.has(nextId)) break;
+		seen.add(nextId);
+		const next = blocks[nextId];
+		if (!next) break;
+		if (next.shadow !== true) stack.push(next);
+		nextId = next.next ?? null;
+	}
+	return stack;
+}
+//#endregion
+//#region src/schema-validator.ts
+/**
+* A small JSON Schema validator for function arguments and returns. It interprets the schema at run time and
+* never generates code, so it also works where `eval` is unavailable (for example Cloudflare Workers).
+*
+* Supported keywords: type, properties, required, additionalProperties (boolean), items, enum,
+* const, minimum, maximum, minLength, maxLength, minItems, maxItems. Other keywords, such as
+* description and title, are ignored.
+*
+* `x-function` marks a value that must be a function. Only its form is checked here; whether a given function
+* fits needs the functions of the project, see `function-reference.ts`.
+*/
+var FUNCTION_TYPE_KEYWORD = "x-function";
+function validateAgainstSchema(value, schema, path = "$") {
+	const rule = asRecord$3(schema);
+	if (!rule) throw new Error(`${path} must be a JSON Schema object`);
+	assertSchemaNode(rule, path);
+	return validateValue(value, rule, path);
+}
+/** Reject malformed schemas before a function definition or call can use them. */
+function validateSchemaDefinition(schema, label = "schema") {
+	const rule = asRecord$3(schema);
+	if (!rule) throw new Error(`${label} must be a JSON object`);
+	assertSchemaNode(rule, label);
+}
+function validateValue(value, rule, path) {
+	const errors = [];
+	if (rule.type !== void 0) {
+		const types = Array.isArray(rule.type) ? rule.type : [rule.type];
+		if (!types.some((type) => matchesType(value, type))) return [`${path} must be ${types.join(" or ")}`];
+	}
+	if (Array.isArray(rule.enum) && !rule.enum.some((candidate) => deepEqual$1(candidate, value))) errors.push(`${path} must be one of ${rule.enum.map((item) => JSON.stringify(item)).join(", ")}`);
+	if ("const" in rule && !deepEqual$1(rule.const, value)) errors.push(`${path} must be ${JSON.stringify(rule.const)}`);
+	if (typeof value === "number") {
+		if (typeof rule.minimum === "number" && value < rule.minimum) errors.push(`${path} must be >= ${rule.minimum}`);
+		if (typeof rule.maximum === "number" && value > rule.maximum) errors.push(`${path} must be <= ${rule.maximum}`);
+	}
+	if (typeof value === "string") {
+		const length = [...value].length;
+		if (typeof rule.minLength === "number" && length < rule.minLength) errors.push(`${path} must have at least ${rule.minLength} characters`);
+		if (typeof rule.maxLength === "number" && length > rule.maxLength) errors.push(`${path} must have at most ${rule.maxLength} characters`);
+	}
+	if (Array.isArray(value)) {
+		if (typeof rule.minItems === "number" && value.length < rule.minItems) errors.push(`${path} must have at least ${rule.minItems} items`);
+		if (typeof rule.maxItems === "number" && value.length > rule.maxItems) errors.push(`${path} must have at most ${rule.maxItems} items`);
+		if (rule.items !== void 0) value.forEach((item, index) => errors.push(...validateValue(item, rule.items, `${path}[${index}]`)));
+	}
+	const object = asRecord$3(value);
+	if (object) {
+		const properties = asRecord$3(rule.properties) ?? {};
+		if (Array.isArray(rule.required)) {
+			for (const name of rule.required) if (typeof name === "string" && !Object.hasOwn(object, name)) errors.push(`${path}.${name} is required`);
+		}
+		for (const [name, child] of Object.entries(object)) if (Object.hasOwn(properties, name)) errors.push(...validateValue(child, properties[name], `${path}.${name}`));
+		else if (rule.additionalProperties === false) errors.push(`${path}.${name} is not allowed`);
+	}
+	return errors;
+}
+function assertSchemaNode(rule, path) {
+	const validTypes = /* @__PURE__ */ new Set([
+		"object",
+		"array",
+		"string",
+		"number",
+		"integer",
+		"boolean",
+		"null"
+	]);
+	if (rule.type !== void 0) {
+		const types = Array.isArray(rule.type) ? rule.type : [rule.type];
+		if (types.length === 0 || types.some((type) => typeof type !== "string" || !validTypes.has(type))) throw new Error(`${path}.type must be a supported JSON Schema type or non-empty type array`);
+	}
+	if (rule.properties !== void 0) {
+		const properties = asRecord$3(rule.properties);
+		if (!properties) throw new Error(`${path}.properties must be an object`);
+		for (const [name, child] of Object.entries(properties)) {
+			const childRule = asRecord$3(child);
+			if (!childRule) throw new Error(`${path}.properties.${name} must be a JSON Schema object`);
+			assertSchemaNode(childRule, `${path}.properties.${name}`);
+		}
+	}
+	if (rule.required !== void 0 && (!Array.isArray(rule.required) || rule.required.some((name) => typeof name !== "string"))) throw new Error(`${path}.required must be an array of strings`);
+	if (rule.additionalProperties !== void 0 && typeof rule.additionalProperties !== "boolean") throw new Error(`${path}.additionalProperties must be a boolean`);
+	if (rule.items !== void 0) {
+		const items = asRecord$3(rule.items);
+		if (!items) throw new Error(`${path}.items must be a JSON Schema object`);
+		assertSchemaNode(items, `${path}.items`);
+	}
+	const functionType = rule[FUNCTION_TYPE_KEYWORD];
+	if (functionType !== void 0) {
+		const label = `${path}.${FUNCTION_TYPE_KEYWORD}`;
+		const signature = asRecord$3(functionType);
+		if (!signature) throw new Error(`${label} must be an object with args and returns`);
+		if (signature.args !== void 0 && !Array.isArray(signature.args)) throw new Error(`${label}.args must be an array of JSON Schema objects`);
+		const parts = [...(signature.args ?? []).map((part, index) => [`args[${index}]`, part]), ...signature.returns === void 0 ? [] : [["returns", signature.returns]]];
+		for (const [name, part] of parts) validateSchemaDefinition(part, `${label}.${name}`);
+	}
+	if (rule.enum !== void 0 && (!Array.isArray(rule.enum) || rule.enum.length === 0)) throw new Error(`${path}.enum must be a non-empty array`);
+	for (const keyword of ["minimum", "maximum"]) if (rule[keyword] !== void 0 && (typeof rule[keyword] !== "number" || !Number.isFinite(rule[keyword]))) throw new Error(`${path}.${keyword} must be a finite number`);
+	for (const keyword of [
+		"minLength",
+		"maxLength",
+		"minItems",
+		"maxItems"
+	]) {
+		const value = rule[keyword];
+		if (value !== void 0 && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) throw new Error(`${path}.${keyword} must be a non-negative integer`);
+	}
+	if (typeof rule.minimum === "number" && typeof rule.maximum === "number" && rule.minimum > rule.maximum) throw new Error(`${path}.minimum cannot exceed maximum`);
+	if (typeof rule.minLength === "number" && typeof rule.maxLength === "number" && rule.minLength > rule.maxLength) throw new Error(`${path}.minLength cannot exceed maxLength`);
+	if (typeof rule.minItems === "number" && typeof rule.maxItems === "number" && rule.minItems > rule.maxItems) throw new Error(`${path}.minItems cannot exceed maxItems`);
+}
+function matchesType(value, type) {
+	switch (type) {
+		case "object": return asRecord$3(value) !== null;
+		case "array": return Array.isArray(value);
+		case "string": return typeof value === "string";
+		case "number": return typeof value === "number" && Number.isFinite(value);
+		case "integer": return typeof value === "number" && Number.isInteger(value);
+		case "boolean": return typeof value === "boolean";
+		case "null": return value === null;
+		default: return false;
+	}
+}
+function deepEqual$1(left, right) {
+	return JSON.stringify(left) === JSON.stringify(right);
+}
+function asRecord$3(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
+//#region src/call-inputs.ts
+/**
+* The saved shape of a `call` block that has one input per argument.
+*
+* Every such block has the same opcode. What it calls, and which input holds which argument, travels
+* in the block's own mutation (`mutation.blockInfo`), so a project keeps working and keeps its shape
+* without looking at the function definition.
+*/
+var PARAMETER_TYPES = [
+	"number",
+	"integer",
+	"string",
+	"boolean",
+	"function"
+];
+/**
+* The shape for calling a function, or null when a block cannot express it yet: every argument must
+* be required and a function or of a single number, integer, string, or boolean type.
+*/
+function callShapeOf(definition) {
+	const schema = asRecord$2(definition.parameters);
+	if (!schema || schema.type !== "object") return null;
+	const properties = Object.entries(asRecord$2(schema.properties) ?? {});
+	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+	if (required.size !== properties.length) return null;
+	const parameters = [];
+	for (const [name, rule] of properties) {
+		const type = asRecord$2(rule)?.["x-function"] === void 0 ? asRecord$2(rule)?.type : "function";
+		if (!required.has(name) || !isParameterType(type)) return null;
+		parameters.push({
+			input: inputName(parameters.length),
+			name,
+			type
+		});
+	}
+	return {
+		name: definition.name,
+		parameters
+	};
+}
+/** Inputs are named by position: an argument name can be any JSON key. */
+var inputName = (index) => `ARG${index + 1}`;
+/** Block text such as `call add a [ARG1] b [ARG2]`. `after` is for languages with words after the name. */
+function callBlockText(shape, before, after = "") {
+	return [...[
+		before,
+		label(shape.name),
+		...after ? [after] : []
+	], ...shape.parameters.map(({ input, name }) => `${label(name)} [${input}]`)].join(" ");
+}
+/** The `mutation.blockInfo` of the running dynamic block. */
+function savedBlockInfo(args, util) {
+	return asRecord$2((asRecord$2(args.mutation) ?? mutationOnStack(util))?.blockInfo);
+}
+/** Reads the shape of the running block, or null when the block carries none. */
+function readCallShape(args, util) {
+	const saved = asRecord$2(savedBlockInfo(args, util)?.namedFunction);
+	if (!saved || typeof saved.name !== "string" || !Array.isArray(saved.parameters)) return null;
+	const parameters = [];
+	for (const entry of saved.parameters) {
+		const parameter = asRecord$2(entry);
+		if (typeof parameter?.input !== "string" || typeof parameter.name !== "string" || !isParameterType(parameter.type)) return null;
+		parameters.push({
+			input: parameter.input,
+			name: parameter.name,
+			type: parameter.type
+		});
+	}
+	return {
+		name: saved.name,
+		parameters
+	};
+}
+/** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
+function collectArguments(shape, args, cast, reference) {
+	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, type === "function" ? readFunctionRef(args[input]) ?? reference(cast.toString(args[input] ?? "")) : convert(args[input], type, cast)]));
+}
+function convert(value, type, cast) {
+	switch (type) {
+		case "number":
+		case "integer": return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
+		case "boolean": return cast.toBoolean(value ?? false);
+		case "string": return cast.toString(value ?? "");
+	}
+}
+function mutationOnStack(util) {
+	const thread = util?.thread;
+	const blockId = thread?.peekStack?.();
+	const blocks = (thread?.blockContainer ?? thread?.target?.blocks)?._blocks;
+	return blockId ? asRecord$2(blocks?.[blockId]?.mutation) : null;
+}
+/** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
+function label(text) {
+	return text.replaceAll("[", "［").replaceAll("]", "］").replaceAll("%", "％");
+}
+function isParameterType(type) {
+	return PARAMETER_TYPES.includes(type);
+}
+function asRecord$2(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
+//#region src/definition-block.ts
+/**
+* The `define` hat that shows its arguments as blocks, and those argument blocks.
+*
+* Both are dynamic blocks. The hat keeps everything a `define function` hat has inputs for in its own
+* mutation (`mutation.blockInfo.namedDefinition`), and its text and inputs are made from that. Each
+* input holds an argument block as a shadow; an editor that copies it when dragged, as it does with the
+* arguments of a custom block, gives the script its value blocks.
+*/
+/** The arguments a hat shows: every property of the schema, whatever its type. */
+function definitionArguments(schema) {
+	const properties = asRecord$1(schema?.properties) ?? {};
+	return Object.entries(properties).map(([name, rule], index) => ({
+		input: inputName(index),
+		name,
+		boolean: asRecord$1(rule)?.type === "boolean"
+	}));
+}
+/**
+* The new name of each renamed argument, for an edit that did not follow the names. Only a name that gave way
+* to a new one in the same place, with every other argument staying where it was, counts as renamed.
+*/
+function renamedArguments(before, after) {
+	if (before.length !== after.length) return [];
+	const changed = before.flatMap((from, index) => from === after[index] ? [] : [[from, after[index]]]);
+	return changed.some(([from, to]) => after.includes(from) || before.includes(to)) ? [] : changed;
+}
+/** What the form knows about renamed arguments, kept for the blocks that call the function. */
+var ArgumentRenames = class {
+	constructor() {
+		this.known = /* @__PURE__ */ new Map();
+	}
+	note(name, before, after, renames) {
+		this.known.set(this.key(name, before, after), renames);
+	}
+	/** From the last edit in the form between these arguments, or else from their places. */
+	find(name, before, after) {
+		return this.known.get(this.key(name, before, after)) ?? renamedArguments(before, after);
+	}
+	/** A call may list the arguments in another order than the definition. */
+	key(name, before, after) {
+		return JSON.stringify([
+			name,
+			[...before].sort(),
+			[...after].sort()
+		]);
+	}
+};
+/** Block text such as `define add [ARG1] [ARG2]`. `after` is for languages with words after the name. */
+function definitionBlockText(name, parameters, before, after = "") {
+	return [
+		before,
+		label(name),
+		...parameters.map(({ input }) => `[${input}]`),
+		...after ? [after] : []
+	].join(" ");
+}
+/** The definition values in a block's mutation, or null when it has none, such as a `define function` hat. */
+function readDefinitionValues(mutation) {
+	const saved = asRecord$1(asRecord$1(asRecord$1(mutation)?.blockInfo)?.namedDefinition);
+	if (!saved) return null;
+	const text = (key) => typeof saved[key] === "string" ? saved[key] : "";
+	return {
+		name: text("name"),
+		scope: saved.scope === "sprite" ? "sprite" : "global",
+		description: text("description"),
+		schema: text("schema"),
+		returns: text("returns"),
+		exportAs: saved.exportAs === "tool" ? "tool" : "none",
+		runMode: saved.runMode === "frames" ? "frames" : "instant"
+	};
+}
+/** The function the running hat defines. */
+function readRunningDefinition(args, util) {
+	const own = asRecord$1(savedBlockInfo(args, util)?.namedDefinition);
+	if (typeof own?.name === "string") return own.name;
+	const thread = util?.thread;
+	return readDefinitionValues((thread?.topBlock ? thread.target?.blocks._blocks[thread.topBlock] : void 0)?.mutation)?.name ?? null;
+}
+/** The argument the running argument block stands for. */
+function readArgumentName(args, util) {
+	const name = savedBlockInfo(args, util)?.argumentName;
+	return typeof name === "string" ? name : null;
+}
+/** XML of a hat with its argument blocks, as the palette and an editor take it. */
+function definitionBlockXml(hat, parameters) {
+	const mutation = (info) => `<mutation blockInfo="${escapeXml(JSON.stringify(info))}"></mutation>`;
+	const values = parameters.map(({ input, type, info }) => `<value name="${escapeXml(input)}"><shadow type="${escapeXml(type)}">${mutation(info)}</shadow></value>`);
+	return `<block type="${escapeXml(hat.type)}">${mutation(hat.info)}${values.join("")}</block>`;
+}
+function escapeXml(text) {
+	return text.replace(/[<>&'"]/gu, (character) => `&#${character.charCodeAt(0)};`);
+}
+function asRecord$1(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+//#endregion
+//#region src/function-registry.ts
+var FUNCTION_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
+var MAX_DESCRIPTION_LENGTH = 1024;
+/**
+* Reads every `define function` hat in the project. NAME, DESCRIPTION, and SCHEMA are part of the
+* tool contract sent to the model before any script runs, so they must be literal text.
+*/
+function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
+	const scanned = [];
+	const errors = [];
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const targetName = target.getName?.() ?? (target.isStage ? "Stage" : "sprite");
+		const blocks = target.blocks._blocks;
+		for (const block of Object.values(blocks)) {
+			if (!isHat(block, hatOpcode)) continue;
+			const where = `${targetName} (block ${block.id})`;
+			try {
+				scanned.push({
+					definition: readDefinition(block, blocks, targetName, target, options),
+					where
+				});
+			} catch (error) {
+				errors.push(`${where}: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+	}
+	const functions = [];
+	const globals = /* @__PURE__ */ new Map();
+	for (const { definition, where } of scanned) {
+		if (definition.scope !== "global") continue;
+		const previous = globals.get(definition.name);
+		if (previous !== void 0) {
+			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
+			continue;
+		}
+		globals.set(definition.name, where);
+		functions.push(definition);
+	}
+	const locals = /* @__PURE__ */ new Map();
+	for (const { definition, where } of scanned) {
+		if (definition.scope !== "sprite") continue;
+		const global = globals.get(definition.name);
+		if (global !== void 0) {
+			errors.push(`${where}: function "${definition.name}" is already defined for all sprites in ${global}`);
+			continue;
+		}
+		const own = locals.get(definition.target) ?? /* @__PURE__ */ new Map();
+		locals.set(definition.target, own);
+		const previous = own.get(definition.name);
+		if (previous !== void 0) {
+			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
+			continue;
+		}
+		own.set(definition.name, where);
+		functions.push(definition);
+	}
+	functions.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+	return {
+		functions,
+		errors
+	};
+}
+/**
+* Writes `SCOPE = global` into `define function` hats saved before SCOPE existed, so the stored
+* value matches what the block shows (the menu's first choice) and a change made on the block is
+* kept: the VM ignores a change to a field the block does not have. Each sprite is checked once;
+* pass the same `checked` set every time.
+*/
+function upgradeLegacyScopes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "SCOPE", "global");
+}
+/** Writes `RUN = instant` into hats saved before RUN existed, as `upgradeLegacyScopes` does for SCOPE. */
+function upgradeLegacyRunModes(targets, hatOpcode, checked) {
+	return fillMissingField(targets, hatOpcode, checked, "RUN", "instant");
+}
+function fillMissingField(targets, hatOpcode, checked, name, value) {
+	let upgraded = 0;
+	for (const target of targets) {
+		if (target.isOriginal === false || checked.has(target)) continue;
+		checked.add(target);
+		for (const block of Object.values(target.blocks._blocks)) {
+			if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.[name]) continue;
+			block.fields = {
+				...block.fields,
+				[name]: {
+					name,
+					value
+				}
+			};
+			upgraded += 1;
+		}
+	}
+	return upgraded;
+}
+/**
+* Whether naming the hat `blockId` of `target` as `name` with `scope` would clash with another
+* `define function` hat, under the same rules as `scanFunctionDefinitions`: a global name is unique
+* in the project, and a sprite name is unique in its sprite and differs from every global name.
+* Hats whose NAME is not literal text are not compared.
+*/
+function hasNameConflict(targets, hatOpcode, candidate) {
+	const name = candidate.name.trim();
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const blocks = target.blocks._blocks;
+		for (const block of Object.values(blocks)) {
+			if (!isHat(block, hatOpcode) || block.id === candidate.blockId) continue;
+			let other;
+			let otherScope;
+			try {
+				({name: other, scope: otherScope} = readHat(block, blocks));
+				other = other.trim();
+			} catch {
+				continue;
+			}
+			if (other !== name) continue;
+			if (candidate.scope === "global" || otherScope === "global" || sameSprite(target, candidate.target)) return true;
+		}
+	}
+	return false;
+}
+/** True when both are the same sprite: the original, one of its clones, or the stage itself. */
+function sameSprite(left, right) {
+	return left === right || left.sprite !== void 0 && left.sprite === right.sprite;
+}
+/**
+* Finds the function a call names. A caller's own sprite function runs as the caller (a clone runs it
+* as itself, as with a custom block); a global function runs as the sprite or stage that defines it.
+* Without a caller (a call from outside the project), only global functions are visible.
+*/
+function resolveFunction(functions, name, caller) {
+	if (caller) {
+		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === name && sameSprite(definition.target, caller));
+		if (own) return {
+			definition: own,
+			runAs: caller
+		};
+	}
+	const global = functions.find((definition) => definition.scope === "global" && definition.name === name);
+	return global ? {
+		definition: global,
+		runAs: global.target
+	} : void 0;
+}
+/** Functions a script of `caller` can call: its sprite's own functions, then the global ones. */
+function visibleFunctions(functions, caller) {
+	return functions.filter((definition) => definition.scope === "global" || caller !== void 0 && sameSprite(definition.target, caller));
+}
+function toFunctionTools(functions) {
+	return functions.filter((definition) => definition.exportAs === "tool").map((definition) => ({
+		type: "function",
+		name: definition.name,
+		description: definition.description,
+		parameters: definition.parameters
+	}));
+}
+function readDefinition(block, blocks, targetName, target, options) {
+	const values = readHat(block, blocks);
+	const name = values.name.trim();
+	if (!FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
+	const description = readHatText(block, blocks, "DESCRIPTION", "description").trim();
+	if (description.length > 1024) throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
+	const parameters = parseSchema(readHatText(block, blocks, "SCHEMA", "schema"), "args schema", true, options);
+	const stored = readDefinitionValues(block.mutation);
+	const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, "RETURNS");
+	const returns = returnsText === void 0 || returnsText.trim() === "" ? void 0 : parseSchema(returnsText, "returns schema", false, options);
+	const exportAs = (stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? "none")) === "tool" ? "tool" : "none";
+	if (exportAs === "tool" && description.length === 0) throw new Error("a function exported as a tool needs a description");
+	if (exportAs === "tool" && hasFunctionType(parameters)) throw new Error("a function exported as a tool cannot take a function as an argument");
+	const { scope } = values;
+	if (exportAs === "tool" && scope !== "global") throw new Error("a function exported as a tool must be for all sprites");
+	return {
+		name,
+		scope,
+		description,
+		parameters,
+		...returns ? { returns } : {},
+		exportAs,
+		runMode: stored?.runMode ?? readRunMode(block),
+		targetName,
+		target,
+		blockId: block.id
+	};
+}
+function isHat(block, hatOpcode) {
+	return block.topLevel !== false && (typeof hatOpcode === "string" ? block.opcode === hatOpcode : hatOpcode.includes(block.opcode));
+}
+/** A hat that shows its arguments keeps its values in the mutation; `define function` in its inputs. */
+function readHatText(block, blocks, input, key) {
+	return readDefinitionValues(block.mutation)?.[key] ?? readLiteralInput(block, blocks, input);
+}
+function readHat(block, blocks) {
+	return {
+		name: readHatText(block, blocks, "NAME", "name"),
+		scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
+	};
+}
+/** RUN is a menu field, absent from hats saved before it existed. */
+function readRunMode(block) {
+	const value = block.fields?.RUN?.value;
+	if (value === void 0 || value === null || value === "instant") return "instant";
+	if (value === "frames") return "frames";
+	throw new Error(`unknown run mode "${String(value)}"`);
+}
+/** SCOPE is a menu field. Hats saved before it existed have none and keep their global meaning. */
+function readScope(block) {
+	const value = block.fields?.SCOPE?.value;
+	if (value === void 0 || value === null || value === "global") return "global";
+	if (value === "sprite") return "sprite";
+	throw new Error(`unknown function scope "${String(value)}"`);
+}
+/**
+* SCHEMA and RETURNS hold either JSON Schema text or, when the consumer supports it, the name of a
+* `define schema` hat. Text that is not JSON is treated as a name, so existing JSON projects are
+* unaffected.
+*/
+function parseSchema(text, label, requireObjectType, options) {
+	let value;
+	try {
+		value = JSON.parse(text);
+	} catch {
+		if (options.resolveSchema) return resolveNamed(text, label, requireObjectType, options.resolveSchema);
+		throw new Error(`${label} must be valid JSON`);
+	}
+	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
+	const schema = value;
+	if (requireObjectType && schema.type !== "object") throw new Error("args schema must have \"type\": \"object\"");
+	validateSchemaDefinition(schema, label);
+	return schema;
+}
+function resolveNamed(text, label, requireObjectType, resolveSchema) {
+	const schema = resolveSchema(text, label);
+	if (requireObjectType && schema.type !== "object") throw new Error("args schema must have \"type\": \"object\"");
+	validateSchemaDefinition(schema, label);
+	return schema;
+}
+//#endregion
+//#region src/anonymous-functions.ts
+/**
+* Functions without a name, written where they are used.
+*
+* The block holds the script of the function and reports a function value for it, like the `function`
+* block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
+* so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
+* found again by its id on every call, and stops working when the block is deleted.
+*/
+var PREFIX$1 = "#";
+var BODY = "SUBSTACK";
+/** Stands in messages where another function has its name. */
+var SHOWN_NAME = "anonymous function";
+var anonymousFunctionId = (name) => name.startsWith(PREFIX$1) ? name.slice(1) : null;
+/** What `$function` holds in the value of the function in this block. */
+var anonymousReferenceName = (blockId) => PREFIX$1 + blockId;
+/** The arguments of the block, typed as `x, y`. */
+function anonymousParameters(block, blocks) {
+	const names = readLiteralInput(block, blocks, "PARAMETERS").split(/[,、，]/u).map((name) => name.trim()).filter((name) => name !== "");
+	const repeated = names.find((name, index) => names.indexOf(name) !== index);
+	if (repeated !== void 0) throw new Error(`An anonymous function has two arguments called ${repeated}.`);
+	return names;
+}
+/** Throws when the arguments cannot be read. */
+function readAnonymousFunction(target, block) {
+	const blocks = target.blocks._blocks;
+	return {
+		name: SHOWN_NAME,
+		scope: "sprite",
+		description: "",
+		parameters: {
+			type: "object",
+			properties: Object.fromEntries(anonymousParameters(block, blocks).map((name) => [name, {}]))
+		},
+		exportAs: "none",
+		runMode: "instant",
+		targetName: target.getName?.() ?? (target.isStage ? "Stage" : "sprite"),
+		target,
+		blockId: block.id,
+		anonymous: { firstBlockId: block.inputs?.[BODY]?.block ?? null }
+	};
+}
+/**
+* Finds the function by its value. Any sprite that was given the value can call it. It runs as the sprite
+* that holds the block, or as the caller when that is a clone of the same sprite.
+*/
+function resolveAnonymousFunction(targets, opcode, blockId, sprite, caller) {
+	for (const target of targets) {
+		if (target.isOriginal === false) continue;
+		const block = Object.hasOwn(target.blocks._blocks, blockId) ? target.blocks._blocks[blockId] : void 0;
+		if (block?.opcode !== opcode) continue;
+		const definition = readAnonymousFunction(target, block);
+		if (sprite !== void 0 && definition.targetName !== sprite) continue;
+		return {
+			definition,
+			runAs: caller && sameSprite(target, caller) ? caller : target
+		};
+	}
+}
+/**
+* The anonymous function block that is running. Compiled code puts the id of this very block on the stack.
+* The interpreter leaves the statement there, which may hold several of these blocks; its arguments
+* object, one per block, then tells them apart.
+*/
+function runningAnonymousBlock(args, util, opcode) {
+	const thread = util?.thread;
+	const container = thread?.target?.blocks;
+	const running = thread?.peekStack?.();
+	if (!container || !running) return void 0;
+	const blocks = container._blocks;
+	const found = [];
+	const visit = (id) => {
+		const block = id ? blocks[id] : void 0;
+		if (!block) return;
+		if (block.opcode === opcode) found.push(block);
+		for (const [name, input] of Object.entries(block.inputs ?? {})) if (!name.startsWith(BODY)) visit(input.block);
+	};
+	visit(running);
+	if (found.length < 2 || blocks[running]?.opcode === opcode) return found[0];
+	const cached = container._cache?._executeCached;
+	return found.find(({ id }) => cached?.[id]?._argValues === args);
+}
+//#endregion
+//#region src/function-reference.ts
+/**
+* Functions as values.
+*
+* A function value is a reference, `{"$function": "add"}`, so it can be kept in a variable, a list, or a
+* saved project as JSON text. A reference to a function of one sprite also names that sprite, because
+* another sprite may have a different function of the same name. What a function takes and returns is
+* read from its definition, never from the reference.
+*
+* JSON Schema has no type for functions. A schema says that a value must be one with the keyword
+* `x-function`, which validators that do not know it ignore:
+*
+*   {"x-function": {"args": [{"type": "number"}], "returns": {"type": "number"}}}
+*
+* `args` is a list because functions are matched by position: `compare(a, b)` and `compare(x, y)` fit
+* the same signature.
+*/
+function toFunctionRef(definition) {
+	if (definition.anonymous && definition.blockId !== void 0) return {
+		$function: anonymousReferenceName(definition.blockId),
+		sprite: definition.targetName
+	};
+	return definition.scope === "global" ? { $function: definition.name } : {
+		$function: definition.name,
+		sprite: definition.targetName
+	};
+}
+/** Reads a reference from JSON or from its text; null for anything else, such as a plain function name. */
+function readFunctionRef(value) {
+	let candidate = value;
+	if (typeof value === "string") {
+		if (!value.trimStart().startsWith("{")) return null;
+		try {
+			candidate = JSON.parse(value);
+		} catch {
+			return null;
+		}
+	}
+	const { $function: name, sprite } = asRecord(candidate) ?? {};
+	if (typeof name !== "string" || sprite !== void 0 && typeof sprite !== "string") return null;
+	return sprite === void 0 ? { $function: name } : {
+		$function: name,
+		sprite
+	};
+}
+/** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
+function resolveFunctionRef(functions, ref, caller) {
+	if (ref.sprite !== void 0) {
+		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === ref.$function && definition.targetName === ref.sprite);
+		if (own) return caller && sameSprite(own.target, caller) ? {
+			definition: own,
+			runAs: caller
+		} : void 0;
+	}
+	const found = resolveFunction(functions, ref.$function);
+	return found && (ref.sprite === void 0 || found.definition.targetName === ref.sprite) ? found : void 0;
+}
+/** Turns arguments given as a list into named ones, in the order of the definition. Extra ones are dropped. */
+function namedArguments(args, { parameters }) {
+	const names = Object.keys(asRecord(parameters.properties) ?? {});
+	if (!Array.isArray(args) || names.length === 0 && args.length > 0) return args;
+	return Object.fromEntries(names.slice(0, args.length).map((name, index) => [name, args[index]]));
+}
+/** Whether a schema asks for a function anywhere. */
+function hasFunctionType(schema) {
+	const rule = asRecord(schema);
+	if (!rule) return false;
+	return rule["x-function"] !== void 0 || hasFunctionType(rule.items) || Object.values(asRecord(rule.properties) ?? {}).some(hasFunctionType);
+}
+/**
+* Checks every function inside a value against the signature its schema asks for. `resolve` finds a
+* function as the script that receives the value would.
+*/
+function checkFunctionValues(value, schema, resolve, path = "$") {
+	const expected = asRecord(schema[FUNCTION_TYPE_KEYWORD]);
+	if (expected) {
+		const ref = readFunctionRef(typeof value === "string" ? null : value);
+		if (!ref) return [`${path} must be a function, such as {"$function":"add"}`];
+		const definition = resolve(ref);
+		if (typeof definition === "string") return [`${path}: ${definition}`];
+		const issue = signatureIssue(signatureOf$1(definition), expected);
+		return issue ? [`${path}: function ${definition.name} does not fit: ${issue}`] : [];
+	}
+	if (Array.isArray(value)) {
+		const items = asRecord(schema.items);
+		return items ? value.flatMap((item, index) => checkFunctionValues(item, items, resolve, `${path}[${index}]`)) : [];
+	}
+	const object = asRecord(value);
+	const properties = asRecord(schema.properties);
+	if (!object || !properties) return [];
+	return Object.entries(properties).flatMap(([name, rule]) => Object.hasOwn(object, name) ? checkFunctionValues(object[name], rule, resolve, `${path}.${name}`) : []);
+}
+function signatureOf$1({ parameters, returns, anonymous }) {
+	const required = Array.isArray(parameters.required) ? parameters.required : [];
+	return {
+		parameters: Object.entries(asRecord(parameters.properties) ?? {}).map(([name, schema]) => ({
+			name,
+			schema,
+			required: required.includes(name)
+		})),
+		returns,
+		undeclared: anonymous !== void 0
+	};
+}
+function signatureOfType(type) {
+	return {
+		parameters: (type.args ?? []).map((schema, index) => ({
+			name: String(index + 1),
+			schema,
+			required: true
+		})),
+		returns: asRecord(type.returns) ?? void 0
+	};
+}
+/** Why a function cannot be used where `expected` is asked for, or null when nothing speaks against it. */
+function signatureIssue(actual, expected) {
+	const given = expected.args;
+	if (given) {
+		const missing = actual.parameters.slice(given.length).filter(({ required }) => required);
+		if (missing.length > 0) return `it is given ${given.length} argument${given.length === 1 ? "" : "s"}, but also needs ${missing.map(({ name }) => name).join(", ")}`;
+		for (const [index, { name, schema }] of actual.parameters.slice(0, given.length).entries()) {
+			const issue = typeIssue(given[index], schema, `argument ${name}`, false);
+			if (issue) return issue;
+		}
+	}
+	const returns = asRecord(expected.returns);
+	return returns && !actual.undeclared ? typeIssue(actual.returns ?? {}, returns, "its result", true) : null;
+}
+/**
+* Why a value described by `from` may not suit `to`. Types are compared, not limits or allowed values.
+* With `strict`, a type that `from` leaves out is an issue too, because nothing checks it later.
+*/
+function typeIssue(from, to, what, strict) {
+	const wanted = asRecord(to[FUNCTION_TYPE_KEYWORD]);
+	const offered = asRecord(from[FUNCTION_TYPE_KEYWORD]);
+	if (wanted) {
+		if (offered) {
+			const issue = signatureIssue(signatureOfType(offered), wanted);
+			return issue && `${what}: ${issue}`;
+		}
+		return from.type === void 0 && !strict ? null : `${what} must be declared as a function`;
+	}
+	if (to.type === void 0) return null;
+	const fromTypes = offered ? ["object"] : typesOf(from);
+	if (fromTypes.length === 0) return strict ? `${what} has no declared type, but must be ${typesOf(to).join(" or ")}` : null;
+	const accepted = typesOf(to);
+	const refused = fromTypes.filter((type) => !accepted.includes(type) && !(type === "integer" && accepted.includes("number")));
+	if (refused.length > 0) return `${what} is ${refused.join(" or ")}, but must be ${accepted.join(" or ")}`;
+	const items = asRecord(to.items);
+	if (items && fromTypes.includes("array")) {
+		const issue = typeIssue(asRecord(from.items) ?? {}, items, `an item of ${what}`, strict);
+		if (issue) return issue;
+	}
+	if (!fromTypes.includes("object") || offered) return null;
+	const properties = asRecord(from.properties) ?? {};
+	const always = Array.isArray(from.required) ? from.required : [];
+	for (const name of strict && Array.isArray(to.required) ? to.required : []) if (!always.includes(name)) return `${what} may lack ${name}`;
+	for (const [name, rule] of Object.entries(asRecord(to.properties) ?? {})) {
+		if (!Object.hasOwn(properties, name)) continue;
+		const issue = typeIssue(properties[name], rule, `${name} of ${what}`, strict);
+		if (issue) return issue;
+	}
+	return null;
+}
+function typesOf({ type }) {
+	return type === void 0 ? [] : Array.isArray(type) ? type : [type];
+}
+function asRecord(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 function applyToList(request) {
 	const items = parseList(request.list, request.previousError);
@@ -243,135 +1105,34 @@ function argumentNames(operation, { name, parameters }) {
 	return names.slice(0, 2);
 }
 //#endregion
-//#region src/schema-validator.ts
+//#region src/function-calls-port.ts
 /**
-* A small JSON Schema validator for function arguments and returns. It interprets the schema at run time and
-* never generates code, so it also works where `eval` is unavailable (for example Cloudflare Workers).
-*
-* Supported keywords: type, properties, required, additionalProperties (boolean), items, enum,
-* const, minimum, maximum, minLength, maxLength, minItems, maxItems. Other keywords, such as
-* description and title, are ignored.
-*
-* `x-function` marks a value that must be a function. Only its form is checked here; whether a given function
-* fits needs the functions of the project, see `function-reference.ts`.
+* Where another extension finds, on the VM's runtime, the functions of the project: to read the script of
+* one and to call one when no script of the caller is running any more, such as when work that a script
+* started has finished.
 */
-var FUNCTION_TYPE_KEYWORD = "x-function";
-function validateAgainstSchema(value, schema, path = "$") {
-	const rule = asRecord$3(schema);
-	if (!rule) throw new Error(`${path} must be a JSON Schema object`);
-	assertSchemaNode(rule, path);
-	return validateValue(value, rule, path);
-}
-/** Reject malformed schemas before a function definition or call can use them. */
-function validateSchemaDefinition(schema, label = "schema") {
-	const rule = asRecord$3(schema);
-	if (!rule) throw new Error(`${label} must be a JSON object`);
-	assertSchemaNode(rule, label);
-}
-function validateValue(value, rule, path) {
-	const errors = [];
-	if (rule.type !== void 0) {
-		const types = Array.isArray(rule.type) ? rule.type : [rule.type];
-		if (!types.some((type) => matchesType(value, type))) return [`${path} must be ${types.join(" or ")}`];
+var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+/** Reads `function argument [a]` with typed text, or a block that stands for one argument. */
+function readArgumentBlock(block, blocks, opcodes) {
+	if (block.opcode === opcodes.named) {
+		const info = block.mutation?.blockInfo;
+		return typeof info?.argumentName === "string" ? info.argumentName : void 0;
 	}
-	if (Array.isArray(rule.enum) && !rule.enum.some((candidate) => deepEqual$1(candidate, value))) errors.push(`${path} must be one of ${rule.enum.map((item) => JSON.stringify(item)).join(", ")}`);
-	if ("const" in rule && !deepEqual$1(rule.const, value)) errors.push(`${path} must be ${JSON.stringify(rule.const)}`);
-	if (typeof value === "number") {
-		if (typeof rule.minimum === "number" && value < rule.minimum) errors.push(`${path} must be >= ${rule.minimum}`);
-		if (typeof rule.maximum === "number" && value > rule.maximum) errors.push(`${path} must be <= ${rule.maximum}`);
-	}
-	if (typeof value === "string") {
-		const length = [...value].length;
-		if (typeof rule.minLength === "number" && length < rule.minLength) errors.push(`${path} must have at least ${rule.minLength} characters`);
-		if (typeof rule.maxLength === "number" && length > rule.maxLength) errors.push(`${path} must have at most ${rule.maxLength} characters`);
-	}
-	if (Array.isArray(value)) {
-		if (typeof rule.minItems === "number" && value.length < rule.minItems) errors.push(`${path} must have at least ${rule.minItems} items`);
-		if (typeof rule.maxItems === "number" && value.length > rule.maxItems) errors.push(`${path} must have at most ${rule.maxItems} items`);
-		if (rule.items !== void 0) value.forEach((item, index) => errors.push(...validateValue(item, rule.items, `${path}[${index}]`)));
-	}
-	const object = asRecord$3(value);
-	if (object) {
-		const properties = asRecord$3(rule.properties) ?? {};
-		if (Array.isArray(rule.required)) {
-			for (const name of rule.required) if (typeof name === "string" && !Object.hasOwn(object, name)) errors.push(`${path}.${name} is required`);
-		}
-		for (const [name, child] of Object.entries(object)) if (Object.hasOwn(properties, name)) errors.push(...validateValue(child, properties[name], `${path}.${name}`));
-		else if (rule.additionalProperties === false) errors.push(`${path}.${name} is not allowed`);
-	}
-	return errors;
-}
-function assertSchemaNode(rule, path) {
-	const validTypes = /* @__PURE__ */ new Set([
-		"object",
-		"array",
-		"string",
-		"number",
-		"integer",
-		"boolean",
-		"null"
-	]);
-	if (rule.type !== void 0) {
-		const types = Array.isArray(rule.type) ? rule.type : [rule.type];
-		if (types.length === 0 || types.some((type) => typeof type !== "string" || !validTypes.has(type))) throw new Error(`${path}.type must be a supported JSON Schema type or non-empty type array`);
-	}
-	if (rule.properties !== void 0) {
-		const properties = asRecord$3(rule.properties);
-		if (!properties) throw new Error(`${path}.properties must be an object`);
-		for (const [name, child] of Object.entries(properties)) {
-			const childRule = asRecord$3(child);
-			if (!childRule) throw new Error(`${path}.properties.${name} must be a JSON Schema object`);
-			assertSchemaNode(childRule, `${path}.properties.${name}`);
-		}
-	}
-	if (rule.required !== void 0 && (!Array.isArray(rule.required) || rule.required.some((name) => typeof name !== "string"))) throw new Error(`${path}.required must be an array of strings`);
-	if (rule.additionalProperties !== void 0 && typeof rule.additionalProperties !== "boolean") throw new Error(`${path}.additionalProperties must be a boolean`);
-	if (rule.items !== void 0) {
-		const items = asRecord$3(rule.items);
-		if (!items) throw new Error(`${path}.items must be a JSON Schema object`);
-		assertSchemaNode(items, `${path}.items`);
-	}
-	const functionType = rule[FUNCTION_TYPE_KEYWORD];
-	if (functionType !== void 0) {
-		const label = `${path}.${FUNCTION_TYPE_KEYWORD}`;
-		const signature = asRecord$3(functionType);
-		if (!signature) throw new Error(`${label} must be an object with args and returns`);
-		if (signature.args !== void 0 && !Array.isArray(signature.args)) throw new Error(`${label}.args must be an array of JSON Schema objects`);
-		const parts = [...(signature.args ?? []).map((part, index) => [`args[${index}]`, part]), ...signature.returns === void 0 ? [] : [["returns", signature.returns]]];
-		for (const [name, part] of parts) validateSchemaDefinition(part, `${label}.${name}`);
-	}
-	if (rule.enum !== void 0 && (!Array.isArray(rule.enum) || rule.enum.length === 0)) throw new Error(`${path}.enum must be a non-empty array`);
-	for (const keyword of ["minimum", "maximum"]) if (rule[keyword] !== void 0 && (typeof rule[keyword] !== "number" || !Number.isFinite(rule[keyword]))) throw new Error(`${path}.${keyword} must be a finite number`);
-	for (const keyword of [
-		"minLength",
-		"maxLength",
-		"minItems",
-		"maxItems"
-	]) {
-		const value = rule[keyword];
-		if (value !== void 0 && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) throw new Error(`${path}.${keyword} must be a non-negative integer`);
-	}
-	if (typeof rule.minimum === "number" && typeof rule.maximum === "number" && rule.minimum > rule.maximum) throw new Error(`${path}.minimum cannot exceed maximum`);
-	if (typeof rule.minLength === "number" && typeof rule.maxLength === "number" && rule.minLength > rule.maxLength) throw new Error(`${path}.minLength cannot exceed maxLength`);
-	if (typeof rule.minItems === "number" && typeof rule.maxItems === "number" && rule.minItems > rule.maxItems) throw new Error(`${path}.minItems cannot exceed maxItems`);
-}
-function matchesType(value, type) {
-	switch (type) {
-		case "object": return asRecord$3(value) !== null;
-		case "array": return Array.isArray(value);
-		case "string": return typeof value === "string";
-		case "number": return typeof value === "number" && Number.isFinite(value);
-		case "integer": return typeof value === "number" && Number.isInteger(value);
-		case "boolean": return typeof value === "boolean";
-		case "null": return value === null;
-		default: return false;
+	if (block.opcode !== opcodes.path) return void 0;
+	try {
+		const path = readLiteralInput(block, blocks, "PATH").trim();
+		return path === "" || path.includes(".") ? void 0 : path;
+	} catch {
+		return;
 	}
 }
-function deepEqual$1(left, right) {
-	return JSON.stringify(left) === JSON.stringify(right);
-}
-function asRecord$3(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerFunctionCalls(runtime, port) {
+	const holder = runtime;
+	holder[FUNCTION_CALLS_PORT] = port;
+	return () => {
+		if (holder[FUNCTION_CALLS_PORT] === port) delete holder[FUNCTION_CALLS_PORT];
+	};
 }
 /** `Thread.STATUS_RUNNING` of the VM. */
 var RUNNING = 0;
@@ -628,6 +1389,537 @@ function parseJsonOrText(text) {
 	}
 }
 //#endregion
+//#region src/compiled-calls.ts
+/**
+* Calls a function the way the compiler calls a custom block: its script becomes a JavaScript function, and
+* a call becomes a call of that function, with no thread, no arguments object, and no promise.
+*
+* It needs the compiler of the TurboWarp Plus VM (`VirtualMachine.getHostParts().compiler`). Its classes are
+* extended here, so the VM knows nothing about functions. Every other call goes through `FunctionDispatcher`,
+* and both ways give the same results and the same errors.
+*
+* A function is called this way when, for itself and for every function it can reach:
+* - it is defined in the calling sprite, runs `instant`, and takes only required numbers, integers, strings
+*   and Booleans;
+* - its script holds only the blocks in `PLAIN_BLOCKS` and calls of other such functions. None of them waits,
+*   uses the thread, or belongs to another extension.
+*
+* Recursion does not use the JavaScript stack. A function that can call itself compiles to a generator that
+* hands each call to `drive`, which keeps the waiting ones in an array. So the depth has no limit but memory,
+* and a function that never stops calling itself still lets the stage redraw and the stop button work.
+*/
+/** Blocks the compiler turns into JavaScript of their own, and that neither wait nor use the thread. */
+var PLAIN_BLOCKS = /* @__PURE__ */ new Set([
+	"math_angle",
+	"math_integer",
+	"math_number",
+	"math_positive_number",
+	"math_whole_number",
+	"text",
+	"operator_add",
+	"operator_subtract",
+	"operator_multiply",
+	"operator_divide",
+	"operator_random",
+	"operator_gt",
+	"operator_lt",
+	"operator_equals",
+	"operator_and",
+	"operator_or",
+	"operator_not",
+	"operator_join",
+	"operator_letter_of",
+	"operator_length",
+	"operator_contains",
+	"operator_mod",
+	"operator_round",
+	"operator_mathop",
+	"data_variable",
+	"data_setvariableto",
+	"data_changevariableby",
+	"data_listcontents",
+	"data_addtolist",
+	"data_deleteoflist",
+	"data_deletealloflist",
+	"data_insertatlist",
+	"data_replaceitemoflist",
+	"data_itemoflist",
+	"data_itemnumoflist",
+	"data_lengthoflist",
+	"data_listcontainsitem",
+	"data_listindexall",
+	"data_listindexrandom",
+	"control_if",
+	"control_if_else",
+	"control_repeat",
+	"control_repeat_until",
+	"control_while",
+	"control_for_each",
+	"control_forever"
+]);
+var STATUS_YIELD_TICK = 3;
+/** As the VM: how long a script that runs without screen refresh goes on. */
+var SLICE_MS = 500;
+var CHECK_TIME_EVERY = 100;
+/** Deeper than this, the depth grows by at most `DEPTH_PER_FRAME` a frame, so endless recursion fills the memory slowly. */
+var FREE_DEPTH = 1e5;
+var DEPTH_PER_FRAME = 2e3;
+/** The reason a call has no result. Returned, not thrown: the script that made the call goes on. */
+var Failure = class {
+	constructor(message) {
+		this.message = message;
+	}
+};
+/** A call of a function that can call itself, handed to `drive`. */
+var Call = class {
+	constructor(fn, args) {
+		this.fn = fn;
+		this.args = args;
+	}
+};
+var PREFIX = "named:";
+/** On the runtime, for each extension that calls functions this way: several can be loaded, each with its own opcodes. */
+var LINKS = "namedFunctionLinks";
+var PATCHED = Symbol.for("kubohiroya.turbowarp-named-functions.compiled-calls");
+var linksOf = (runtime) => Object.values(runtime[LINKS] ?? {});
+/** Offers compiled calls to the scripts of a runtime. The returned function withdraws them. */
+function offerCompiledCalls(options) {
+	extendCompiler(options.parts);
+	const holder = options.runtime;
+	const calls = new CompiledCalls(options);
+	const links = holder[LINKS] ?? (holder[LINKS] = {});
+	links[calls.id] = calls;
+	return () => {
+		delete links[calls.id];
+		calls.release();
+	};
+}
+var CompiledCalls = class {
+	constructor(options) {
+		this.options = options;
+		this.plans = /* @__PURE__ */ new WeakMap();
+		this.used = /* @__PURE__ */ new Map();
+		this.checking = false;
+		this.onChange = () => {
+			if (this.checking || this.used.size === 0) return;
+			this.checking = true;
+			queueMicrotask(() => {
+				this.checking = false;
+				this.dropOutdated();
+			});
+		};
+		this.finish = (value) => {
+			const { error } = this.options;
+			if (value instanceof Failure) {
+				error.last = value.message;
+				return "";
+			}
+			error.last = "";
+			return typeof value === "number" ? value : toScratchValue(value);
+		};
+		this.drive = function* (runtime, fn, args) {
+			const waiting = [];
+			let running = fn(...args);
+			let value;
+			let calls = 0;
+			let deeper = 0;
+			for (;;) {
+				const step = running.next(value);
+				value = void 0;
+				if (step.done) {
+					value = step.value;
+					const caller = waiting.pop();
+					if (!caller) return value;
+					running = caller;
+				} else if (step.value instanceof Call) {
+					waiting.push(running);
+					running = step.value.fn(...step.value.args);
+					if (waiting.length > FREE_DEPTH && ++deeper >= DEPTH_PER_FRAME) {
+						deeper = 0;
+						nextFrame(runtime);
+						yield;
+					} else if (++calls >= CHECK_TIME_EVERY) {
+						calls = 0;
+						if (isLate(runtime)) yield;
+					}
+				} else yield step.value;
+			}
+		};
+		this.map = function* (runtime, fn, how, places, list) {
+			let items;
+			try {
+				items = parseList(String(list), this.options.error.last);
+			} catch (error) {
+				return new Failure(error.message);
+			}
+			const results = [];
+			for (let index = 0; index < items.length; index++) {
+				const args = [];
+				args[places[0]] = items[index];
+				if (places.length > 1) args[places[1]] = index;
+				const result = how === "plain" ? fn(...args) : how === "yields" ? yield* fn(...args) : yield new Call(fn, args);
+				if (result instanceof Failure) return new Failure(`Item ${index} (from 0): ${result.message}`);
+				results.push(result);
+				if (index % CHECK_TIME_EVERY === 99 && isLate(runtime)) yield;
+			}
+			return results;
+		};
+		this.Call = Call;
+		this.convert = {
+			number: (value) => typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value,
+			boolean: (value) => toBoolean(value ?? false),
+			string: (value) => String(value ?? "")
+		};
+		this.id = options.opcodes.callWithInputs;
+		options.runtime.on("PROJECT_CHANGED", this.onChange);
+	}
+	release() {
+		this.options.runtime.off?.("PROJECT_CHANGED", this.onChange);
+		for (const { target } of this.used.values()) resetCode(target);
+		this.used.clear();
+	}
+	plan(blockId, target) {
+		return this.plansOf(target).get(blockId);
+	}
+	/** The call a block makes, or null when it is left to the block itself. */
+	callOf(block, target) {
+		const { opcodes } = this.options;
+		if (block.opcode === opcodes.callWithInputs) {
+			const shape = readCallShape({ mutation: block.mutation }, void 0);
+			const plan = shape && this.reach(shape.name, target);
+			if (!plan || !fits(shape, plan)) return null;
+			return {
+				variant: variantOf(plan),
+				inputs: shape.parameters.map(({ input }) => input),
+				convert: shape.parameters.map(({ type }) => type === "integer" ? "number" : type)
+			};
+		}
+		if (block.opcode === opcodes.map) {
+			const plan = this.reach(String(block.fields?.FUNCTION?.value ?? "").trim(), target);
+			if (!plan) return null;
+			try {
+				const map = argumentNames("map", plan.definition).map((name) => plan.parameters.indexOf(name));
+				return map.length === plan.parameters.length ? {
+					variant: variantOf(plan),
+					inputs: ["LIST"],
+					convert: [],
+					map
+				} : null;
+			} catch {
+				return null;
+			}
+		}
+		return null;
+	}
+	argumentOf(block, blocks) {
+		const { argumentPath: path, argumentNamed: named } = this.options.opcodes;
+		return readArgumentBlock(block, blocks, {
+			path,
+			named
+		});
+	}
+	plansOf(target) {
+		const version = target.blocks._cache?.scripts;
+		let plans = version && this.plans.get(version);
+		if (!plans) {
+			plans = /* @__PURE__ */ new Map();
+			if (version) this.plans.set(version, plans);
+		}
+		return plans;
+	}
+	/** The function, when it and every function it can reach are called this way. */
+	reach(name, caller) {
+		if (!caller.blocks._cache?.scripts) return null;
+		const plans = this.plansOf(caller);
+		const found = /* @__PURE__ */ new Map();
+		const visit = (callee, from) => {
+			const definition = this.options.resolve(callee, from)?.definition;
+			if (!definition || !sameSprite(definition.target, caller)) return null;
+			const { blockId, target } = definition;
+			const known = plans.get(blockId) ?? found.get(blockId);
+			if (known !== void 0) return known;
+			if (plans.has(blockId)) return null;
+			const plan = this.read(definition);
+			if (!plan) return null;
+			found.set(blockId, plan);
+			this.used.set(`${target.id}/${callee}`, {
+				target,
+				name: callee,
+				signature: signatureOf(definition)
+			});
+			return this.calleesIn(definition, plan).every((next) => next !== null && visit(next, definition.target)) ? plan : null;
+		};
+		const plan = visit(name, caller);
+		if (plan) for (const [id, reached] of found) plans.set(id, reached);
+		return plan;
+	}
+	read(definition) {
+		const { parameters, returns, runMode, anonymous, name } = definition;
+		const { properties, required } = parameters;
+		const entries = Object.entries(properties ?? {});
+		if (anonymous || runMode !== "instant" || hasFunctionType(parameters) || returns && hasFunctionType(returns)) return null;
+		if (!entries.every(([key, rule]) => required?.includes(key) && isSimple(rule.type))) return null;
+		if (required?.some((key) => !Object.hasOwn(properties ?? {}, key))) return null;
+		const names = entries.map(([key]) => key);
+		const check = (value) => {
+			const errors = returns ? validateAgainstSchema(value, returns) : [];
+			return errors.length === 0 ? value : new Failure(`Invalid return value for ${name}: ${errors.join("; ")}`);
+		};
+		return {
+			definition,
+			parameters: names,
+			helpers: {
+				valid: entries.map(([, rule]) => validator(rule)),
+				invalid: (values) => {
+					const given = Object.fromEntries(names.map((key, at) => [key, values[at]]));
+					return new Failure(`Invalid arguments for ${name}: ${validateAgainstSchema(given, parameters).join("; ")}`);
+				},
+				give: (value) => {
+					const given = typeof value === "number" && Number.isFinite(value) ? value || 0 : parseJsonOrText(String(value));
+					return returns ? check(given) : given;
+				},
+				end: () => check(null)
+			}
+		};
+	}
+	/** The functions a script calls; null for a block that keeps the function from being called this way. */
+	calleesIn({ blockId, target }, plan) {
+		const blocks = target.blocks._blocks;
+		const { opcodes } = this.options;
+		const callees = [];
+		const visit = (id) => {
+			for (let block = id ? blocks[id] : void 0; block; block = block.next ? blocks[block.next] : void 0) {
+				const name = this.argumentOf(block, blocks);
+				if (name !== void 0) {
+					if (!plan.parameters.includes(name)) callees.push(null);
+					continue;
+				}
+				if (block.opcode === opcodes.callWithInputs) callees.push(readCallShape({ mutation: block.mutation }, void 0)?.name ?? null);
+				else if (block.opcode === opcodes.map) callees.push(String(block.fields?.FUNCTION?.value ?? "").trim());
+				else if (block.opcode !== opcodes.returnValue && !PLAIN_BLOCKS.has(block.opcode)) callees.push(null);
+				for (const input of Object.values(block.inputs ?? {})) visit(input.block);
+			}
+		};
+		visit(blocks[blockId]?.next);
+		return callees;
+	}
+	/** A change in another sprite can give a name, or a schema given by its name, another meaning. */
+	dropOutdated() {
+		for (const [key, { target, name, signature }] of this.used) {
+			const resolved = this.options.runtime.targets.includes(target) ? this.options.resolve(name, target) : void 0;
+			if (resolved && signatureOf(resolved.definition) === signature) continue;
+			this.used.delete(key);
+			resetCode(target);
+		}
+	}
+};
+var signatureOf = ({ blockId, target, parameters, returns, scope, runMode }) => JSON.stringify([
+	target.id,
+	blockId,
+	scope,
+	runMode,
+	parameters,
+	returns
+]);
+var variantOf = ({ definition: { blockId } }) => `W${PREFIX}${blockId}`;
+var blockIdOf = (variant) => variant.startsWith(`W${PREFIX}`) ? variant.slice(7) : null;
+var resetCode = ({ blocks }) => blocks.resetCache?.();
+var isLate = (runtime) => runtime.sequencer.timer.timeElapsed() > SLICE_MS;
+var nextFrame = (runtime) => {
+	const thread = runtime.sequencer.activeThread;
+	if (thread) thread.status = STATUS_YIELD_TICK;
+};
+var toBoolean = (value) => typeof value === "string" ? value !== "" && value !== "0" && value.toLowerCase() !== "false" : Boolean(value);
+var isSimple = (type) => type === "number" || type === "integer" || type === "string" || type === "boolean";
+/** A block placed before the definition changed keeps its own shape. */
+var fits = (shape, { parameters }) => shape.parameters.length === parameters.length && shape.parameters.every(({ name }, at) => name === parameters[at]);
+function validator(rule) {
+	if (Object.keys(rule).some((key) => ![
+		"type",
+		"title",
+		"description"
+	].includes(key))) return (value) => validateAgainstSchema(value, rule).length === 0;
+	switch (rule.type) {
+		case "number": return (value) => typeof value === "number" && Number.isFinite(value);
+		case "integer": return Number.isInteger;
+		default: return (value) => typeof value === rule.type;
+	}
+}
+var recursive = /* @__PURE__ */ new WeakSet();
+var analyzed = /* @__PURE__ */ new WeakSet();
+/** Teaches the compiler's classes the calls. A script without them is compiled as before. */
+function extendCompiler(parts) {
+	const marked = parts.JSGenerator.prototype;
+	if (marked[PATCHED]) return;
+	marked[PATCHED] = true;
+	extendTree(parts);
+	extendDependencies(parts);
+	extendCode(parts);
+}
+/** Replaces methods; each new one gets the one it replaces. */
+function override(type, methods) {
+	for (const [name, method] of Object.entries(methods)) {
+		const original = type.prototype[name];
+		type.prototype[name] = function(...args) {
+			return method(this, original.bind(this), ...args);
+		};
+	}
+}
+/** Finds the plan a function's variant was made from. */
+function findPlan(variant, target, runtime) {
+	const blockId = blockIdOf(variant);
+	if (blockId === null) return null;
+	for (const calls of linksOf(runtime)) {
+		const plan = calls.plan(blockId, target);
+		if (plan) return {
+			plan,
+			calls
+		};
+	}
+	throw new Error("The function of a compiled call is gone.");
+}
+/** Blocks → tree. */
+function extendTree({ ScriptTreeGenerator, IntermediateInput, IntermediateStackBlock, InputOpcode, StackOpcode, InputType }) {
+	override(ScriptTreeGenerator, {
+		descendInput(self, original, block, preserveStrings) {
+			const { script, blocks, target, runtime } = self;
+			if (blocks !== target.blocks) return original(block, preserveStrings);
+			for (const calls of linksOf(runtime)) {
+				if (blockIdOf(script.procedureVariant) !== null) {
+					const name = calls.argumentOf(block, blocks._blocks);
+					if (name !== void 0) return new IntermediateInput(InputOpcode.PROCEDURE_ARGUMENT, InputType.ANY, { index: script.arguments.indexOf(name) });
+				}
+				const call = calls.callOf(block, target);
+				if (!call) continue;
+				const { inputs, ...named } = call;
+				if (named.map) script.yields = true;
+				if (!script.dependedProcedures.includes(named.variant)) script.dependedProcedures.push(named.variant);
+				return new IntermediateInput(InputOpcode.PROCEDURE_CALL, InputType.ANY, {
+					named,
+					arguments: inputs.map((input) => self.descendInputOfBlock(block, input, true))
+				});
+			}
+			return original(block, preserveStrings);
+		},
+		descendStackedBlock(self, original, block) {
+			if (blockIdOf(self.script.procedureVariant) !== null && linksOf(self.runtime).some(({ options }) => options.opcodes.returnValue === block.opcode)) return new IntermediateStackBlock(StackOpcode.PROCEDURE_RETURN, { value: self.descendInputOfBlock(block, "VALUE") });
+			return original(block);
+		},
+		setProcedureVariant(self, original, variant) {
+			const found = findPlan(variant, self.target, self.runtime);
+			if (!found) return original(variant);
+			Object.assign(self.script, {
+				procedureVariant: variant,
+				procedureCode: `${PREFIX}${found.plan.definition.name}`,
+				isProcedure: true,
+				warpTimer: true,
+				arguments: found.plan.parameters
+			});
+		},
+		generate(self, original, topBlockId) {
+			const { script, blocks } = self;
+			if (blockIdOf(script.procedureVariant) === null) return original(topBlockId);
+			blocks.populateProcedureCache();
+			script.topBlockId = topBlockId;
+			const first = blocks._blocks[topBlockId]?.next;
+			if (first) script.stack = self.walkStack(first);
+			return script;
+		}
+	});
+}
+/** Which scripts a script needs, and which can wait. */
+function extendDependencies({ IRGenerator }) {
+	override(IRGenerator, {
+		addProcedureDependencies(self, original, variants) {
+			for (const variant of variants) {
+				const blockId = blockIdOf(variant);
+				if (blockId === null || Object.hasOwn(self.procedures, variant) || self.compilingProcedures.has(variant)) continue;
+				self.proceduresToCompile.set(variant, blockId);
+			}
+			original(variants.filter((variant) => blockIdOf(variant) === null));
+		},
+		analyzeScript(self, original, script) {
+			if (!analyzed.has(self)) {
+				analyzed.add(self);
+				markRecursive(self.procedures);
+			}
+			return original(script);
+		}
+	});
+}
+/** A function that can call itself, directly or through others, is a generator run by `drive`. */
+function markRecursive(procedures) {
+	const own = Object.keys(procedures).filter((variant) => blockIdOf(variant) !== null);
+	for (const start of own) {
+		const seen = /* @__PURE__ */ new Set();
+		const next = [...procedures[start].dependedProcedures];
+		for (let variant = next.pop(); variant !== void 0; variant = next.pop()) {
+			if (seen.has(variant)) continue;
+			seen.add(variant);
+			next.push(...procedures[variant]?.dependedProcedures ?? []);
+		}
+		if (!seen.has(start)) continue;
+		recursive.add(procedures[start]);
+		procedures[start].yields = true;
+	}
+}
+/** Tree → JavaScript. */
+function extendCode({ JSGenerator }) {
+	const link = (self, calls, member) => self.evaluateOnce(`runtime.${LINKS}[${JSON.stringify(calls.id)}].${member}`);
+	/** `helpers` of the function being compiled. */
+	const helper = (self, member) => {
+		const found = findPlan(self.script.procedureVariant, self.target, self.target.runtime);
+		if (!found) return null;
+		const blockId = JSON.stringify(blockIdOf(self.script.procedureVariant));
+		return link(self, found.calls, `plan(${blockId}, target).helpers.${member}`);
+	};
+	override(JSGenerator, {
+		descendInput(self, original, input) {
+			const named = input.inputs.named;
+			if (!named) return original(input);
+			const { calls } = findPlan(named.variant, self.target, self.target.runtime);
+			const callee = self.ir.procedures[named.variant];
+			const fn = self.evaluateOnce(`getProcedure(${JSON.stringify(named.variant)})`);
+			const args = input.inputs.arguments.map((argument, at) => named.map ? self.descendInput(argument) : `${link(self, calls, `convert.${named.convert[at]}`)}(${self.descendInput(argument)})`);
+			const finish = link(self, calls, "finish");
+			const nested = recursive.has(self.script);
+			const deep = recursive.has(callee);
+			if (named.map) {
+				const how = deep ? "recursive" : callee.yields ? "yields" : "plain";
+				const map = self.evaluateOnce(`((c) => c.map.bind(c))(runtime.${LINKS}[${JSON.stringify(calls.id)}])`);
+				const values = `runtime, ${fn}, "${how}", ${JSON.stringify(named.map)}, ${args[0]}`;
+				return deep && !nested ? `${finish}((yield* ${link(self, calls, "drive")}(runtime, ${map}, [${values}])))` : `${finish}((yield* ${map}(${values})))`;
+			}
+			if (!deep) return callee.yields ? `${finish}((yield* ${fn}(${args.join(", ")})))` : `${finish}(${fn}(${args.join(", ")}))`;
+			return nested ? `${finish}((yield new ${link(self, calls, "Call")}(${fn}, [${args.join(", ")}])))` : `${finish}((yield* ${link(self, calls, "drive")}(runtime, ${fn}, [${args.join(", ")}])))`;
+		},
+		stopScript(self, original) {
+			const end = helper(self, "end");
+			if (end === null) return original();
+			self.source += `return ${end}();\n`;
+		},
+		stopScriptAndReturn(self, original, value) {
+			const give = helper(self, "give");
+			if (give === null) return original(value);
+			self.source += `return ${give}(${value});\n`;
+		},
+		compile(self, original) {
+			const found = findPlan(self.script.procedureVariant, self.target, self.target.runtime);
+			if (!found) return original();
+			const names = found.plan.parameters.map((_, at) => `p${at}`);
+			if (names.length > 0) {
+				const checks = names.map((name, at) => `${helper(self, `valid[${at}]`)}(${name})`);
+				self.source += `if (!(${checks.join(" && ")})) return ${helper(self, "invalid")}([${names.join(", ")}]);\n`;
+			}
+			const factory = original();
+			const { scope, target: home } = found.plan.definition;
+			if (scope === "sprite") return factory;
+			const compiled = self.target.blocks._cache.compiledProcedures;
+			return (_target, _getProcedure, setFunction) => factory(home, (variant) => compiled.get(variant).getFunction(home), setFunction);
+		}
+	});
+}
+//#endregion
 //#region src/array-methods.ts
 /**
 * The methods of a JavaScript array that take no function. They work on JSON values: nothing changes the
@@ -744,737 +2036,6 @@ function integer(text, problem, whenEmpty) {
 	return Math.trunc(value);
 }
 //#endregion
-//#region src/block-literals.ts
-function readLiteralInput(block, blocks, inputName) {
-	const input = block.inputs?.[inputName];
-	if (!input) throw new Error(`${inputName} is missing`);
-	if (input.block && input.block !== input.shadow) throw new Error(`${inputName} must be literal text, not a reporter block`);
-	const shadowId = input.shadow ?? input.block;
-	const shadow = shadowId ? blocks[shadowId] : void 0;
-	const field = shadow?.fields ? Object.values(shadow.fields)[0] : void 0;
-	if (!field) throw new Error(`${inputName} is missing`);
-	return String(field.value ?? "");
-}
-function readOptionalLiteralInput(block, blocks, inputName) {
-	if (!block.inputs?.[inputName]) return void 0;
-	return readLiteralInput(block, blocks, inputName);
-}
-/** Reads a dropdown that does not accept reporters; the VM stores it as a field on the block. */
-function readMenuField(block, fieldName) {
-	const field = block.fields?.[fieldName];
-	if (!field) throw new Error(`${fieldName} is missing`);
-	return String(field.value ?? "");
-}
-/**
-* The blocks stacked under `block`, in order. Shadow blocks are skipped, and a `next` chain that
-* loops or leaves the container stops the walk instead of hanging.
-*/
-function stackBelow(block, blocks) {
-	const stack = [];
-	const seen = /* @__PURE__ */ new Set([block.id]);
-	let nextId = block.next ?? null;
-	while (nextId) {
-		if (seen.has(nextId)) break;
-		seen.add(nextId);
-		const next = blocks[nextId];
-		if (!next) break;
-		if (next.shadow !== true) stack.push(next);
-		nextId = next.next ?? null;
-	}
-	return stack;
-}
-//#endregion
-//#region src/definition-block.ts
-/**
-* The `define` hat that shows its arguments as blocks, and those argument blocks.
-*
-* Both are dynamic blocks. The hat keeps everything a `define function` hat has inputs for in its own
-* mutation (`mutation.blockInfo.namedDefinition`), and its text and inputs are made from that. Each
-* input holds an argument block as a shadow; an editor that copies it when dragged, as it does with the
-* arguments of a custom block, gives the script its value blocks.
-*/
-/** The arguments a hat shows: every property of the schema, whatever its type. */
-function definitionArguments(schema) {
-	const properties = asRecord$2(schema?.properties) ?? {};
-	return Object.entries(properties).map(([name, rule], index) => ({
-		input: inputName(index),
-		name,
-		boolean: asRecord$2(rule)?.type === "boolean"
-	}));
-}
-/**
-* The new name of each renamed argument, for an edit that did not follow the names. Only a name that gave way
-* to a new one in the same place, with every other argument staying where it was, counts as renamed.
-*/
-function renamedArguments(before, after) {
-	if (before.length !== after.length) return [];
-	const changed = before.flatMap((from, index) => from === after[index] ? [] : [[from, after[index]]]);
-	return changed.some(([from, to]) => after.includes(from) || before.includes(to)) ? [] : changed;
-}
-/** What the form knows about renamed arguments, kept for the blocks that call the function. */
-var ArgumentRenames = class {
-	constructor() {
-		this.known = /* @__PURE__ */ new Map();
-	}
-	note(name, before, after, renames) {
-		this.known.set(this.key(name, before, after), renames);
-	}
-	/** From the last edit in the form between these arguments, or else from their places. */
-	find(name, before, after) {
-		return this.known.get(this.key(name, before, after)) ?? renamedArguments(before, after);
-	}
-	/** A call may list the arguments in another order than the definition. */
-	key(name, before, after) {
-		return JSON.stringify([
-			name,
-			[...before].sort(),
-			[...after].sort()
-		]);
-	}
-};
-/** Block text such as `define add [ARG1] [ARG2]`. `after` is for languages with words after the name. */
-function definitionBlockText(name, parameters, before, after = "") {
-	return [
-		before,
-		label(name),
-		...parameters.map(({ input }) => `[${input}]`),
-		...after ? [after] : []
-	].join(" ");
-}
-/** The definition values in a block's mutation, or null when it has none, such as a `define function` hat. */
-function readDefinitionValues(mutation) {
-	const saved = asRecord$2(asRecord$2(asRecord$2(mutation)?.blockInfo)?.namedDefinition);
-	if (!saved) return null;
-	const text = (key) => typeof saved[key] === "string" ? saved[key] : "";
-	return {
-		name: text("name"),
-		scope: saved.scope === "sprite" ? "sprite" : "global",
-		description: text("description"),
-		schema: text("schema"),
-		returns: text("returns"),
-		exportAs: saved.exportAs === "tool" ? "tool" : "none",
-		runMode: saved.runMode === "frames" ? "frames" : "instant"
-	};
-}
-/** The function the running hat defines. */
-function readRunningDefinition(args, util) {
-	const own = asRecord$2(savedBlockInfo(args, util)?.namedDefinition);
-	if (typeof own?.name === "string") return own.name;
-	const thread = util?.thread;
-	return readDefinitionValues((thread?.topBlock ? thread.target?.blocks._blocks[thread.topBlock] : void 0)?.mutation)?.name ?? null;
-}
-/** The argument the running argument block stands for. */
-function readArgumentName(args, util) {
-	const name = savedBlockInfo(args, util)?.argumentName;
-	return typeof name === "string" ? name : null;
-}
-/** XML of a hat with its argument blocks, as the palette and an editor take it. */
-function definitionBlockXml(hat, parameters) {
-	const mutation = (info) => `<mutation blockInfo="${escapeXml(JSON.stringify(info))}"></mutation>`;
-	const values = parameters.map(({ input, type, info }) => `<value name="${escapeXml(input)}"><shadow type="${escapeXml(type)}">${mutation(info)}</shadow></value>`);
-	return `<block type="${escapeXml(hat.type)}">${mutation(hat.info)}${values.join("")}</block>`;
-}
-function escapeXml(text) {
-	return text.replace(/[<>&'"]/gu, (character) => `&#${character.charCodeAt(0)};`);
-}
-function asRecord$2(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
-}
-//#endregion
-//#region src/function-registry.ts
-var FUNCTION_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
-var MAX_DESCRIPTION_LENGTH = 1024;
-/**
-* Reads every `define function` hat in the project. NAME, DESCRIPTION, and SCHEMA are part of the
-* tool contract sent to the model before any script runs, so they must be literal text.
-*/
-function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
-	const scanned = [];
-	const errors = [];
-	for (const target of targets) {
-		if (target.isOriginal === false) continue;
-		const targetName = target.getName?.() ?? (target.isStage ? "Stage" : "sprite");
-		const blocks = target.blocks._blocks;
-		for (const block of Object.values(blocks)) {
-			if (!isHat(block, hatOpcode)) continue;
-			const where = `${targetName} (block ${block.id})`;
-			try {
-				scanned.push({
-					definition: readDefinition(block, blocks, targetName, target, options),
-					where
-				});
-			} catch (error) {
-				errors.push(`${where}: ${error instanceof Error ? error.message : String(error)}`);
-			}
-		}
-	}
-	const functions = [];
-	const globals = /* @__PURE__ */ new Map();
-	for (const { definition, where } of scanned) {
-		if (definition.scope !== "global") continue;
-		const previous = globals.get(definition.name);
-		if (previous !== void 0) {
-			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
-			continue;
-		}
-		globals.set(definition.name, where);
-		functions.push(definition);
-	}
-	const locals = /* @__PURE__ */ new Map();
-	for (const { definition, where } of scanned) {
-		if (definition.scope !== "sprite") continue;
-		const global = globals.get(definition.name);
-		if (global !== void 0) {
-			errors.push(`${where}: function "${definition.name}" is already defined for all sprites in ${global}`);
-			continue;
-		}
-		const own = locals.get(definition.target) ?? /* @__PURE__ */ new Map();
-		locals.set(definition.target, own);
-		const previous = own.get(definition.name);
-		if (previous !== void 0) {
-			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
-			continue;
-		}
-		own.set(definition.name, where);
-		functions.push(definition);
-	}
-	functions.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
-	return {
-		functions,
-		errors
-	};
-}
-/**
-* Writes `SCOPE = global` into `define function` hats saved before SCOPE existed, so the stored
-* value matches what the block shows (the menu's first choice) and a change made on the block is
-* kept: the VM ignores a change to a field the block does not have. Each sprite is checked once;
-* pass the same `checked` set every time.
-*/
-function upgradeLegacyScopes(targets, hatOpcode, checked) {
-	return fillMissingField(targets, hatOpcode, checked, "SCOPE", "global");
-}
-/** Writes `RUN = instant` into hats saved before RUN existed, as `upgradeLegacyScopes` does for SCOPE. */
-function upgradeLegacyRunModes(targets, hatOpcode, checked) {
-	return fillMissingField(targets, hatOpcode, checked, "RUN", "instant");
-}
-function fillMissingField(targets, hatOpcode, checked, name, value) {
-	let upgraded = 0;
-	for (const target of targets) {
-		if (target.isOriginal === false || checked.has(target)) continue;
-		checked.add(target);
-		for (const block of Object.values(target.blocks._blocks)) {
-			if (block.opcode !== hatOpcode || block.topLevel === false || block.fields?.[name]) continue;
-			block.fields = {
-				...block.fields,
-				[name]: {
-					name,
-					value
-				}
-			};
-			upgraded += 1;
-		}
-	}
-	return upgraded;
-}
-/**
-* Whether naming the hat `blockId` of `target` as `name` with `scope` would clash with another
-* `define function` hat, under the same rules as `scanFunctionDefinitions`: a global name is unique
-* in the project, and a sprite name is unique in its sprite and differs from every global name.
-* Hats whose NAME is not literal text are not compared.
-*/
-function hasNameConflict(targets, hatOpcode, candidate) {
-	const name = candidate.name.trim();
-	for (const target of targets) {
-		if (target.isOriginal === false) continue;
-		const blocks = target.blocks._blocks;
-		for (const block of Object.values(blocks)) {
-			if (!isHat(block, hatOpcode) || block.id === candidate.blockId) continue;
-			let other;
-			let otherScope;
-			try {
-				({name: other, scope: otherScope} = readHat(block, blocks));
-				other = other.trim();
-			} catch {
-				continue;
-			}
-			if (other !== name) continue;
-			if (candidate.scope === "global" || otherScope === "global" || sameSprite(target, candidate.target)) return true;
-		}
-	}
-	return false;
-}
-/** True when both are the same sprite: the original, one of its clones, or the stage itself. */
-function sameSprite(left, right) {
-	return left === right || left.sprite !== void 0 && left.sprite === right.sprite;
-}
-/**
-* Finds the function a call names. A caller's own sprite function runs as the caller (a clone runs it
-* as itself, as with a custom block); a global function runs as the sprite or stage that defines it.
-* Without a caller (a call from outside the project), only global functions are visible.
-*/
-function resolveFunction(functions, name, caller) {
-	if (caller) {
-		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === name && sameSprite(definition.target, caller));
-		if (own) return {
-			definition: own,
-			runAs: caller
-		};
-	}
-	const global = functions.find((definition) => definition.scope === "global" && definition.name === name);
-	return global ? {
-		definition: global,
-		runAs: global.target
-	} : void 0;
-}
-/** Functions a script of `caller` can call: its sprite's own functions, then the global ones. */
-function visibleFunctions(functions, caller) {
-	return functions.filter((definition) => definition.scope === "global" || caller !== void 0 && sameSprite(definition.target, caller));
-}
-function toFunctionTools(functions) {
-	return functions.filter((definition) => definition.exportAs === "tool").map((definition) => ({
-		type: "function",
-		name: definition.name,
-		description: definition.description,
-		parameters: definition.parameters
-	}));
-}
-function readDefinition(block, blocks, targetName, target, options) {
-	const values = readHat(block, blocks);
-	const name = values.name.trim();
-	if (!FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
-	const description = readHatText(block, blocks, "DESCRIPTION", "description").trim();
-	if (description.length > 1024) throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
-	const parameters = parseSchema(readHatText(block, blocks, "SCHEMA", "schema"), "args schema", true, options);
-	const stored = readDefinitionValues(block.mutation);
-	const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, "RETURNS");
-	const returns = returnsText === void 0 || returnsText.trim() === "" ? void 0 : parseSchema(returnsText, "returns schema", false, options);
-	const exportAs = (stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? "none")) === "tool" ? "tool" : "none";
-	if (exportAs === "tool" && description.length === 0) throw new Error("a function exported as a tool needs a description");
-	if (exportAs === "tool" && hasFunctionType(parameters)) throw new Error("a function exported as a tool cannot take a function as an argument");
-	const { scope } = values;
-	if (exportAs === "tool" && scope !== "global") throw new Error("a function exported as a tool must be for all sprites");
-	return {
-		name,
-		scope,
-		description,
-		parameters,
-		...returns ? { returns } : {},
-		exportAs,
-		runMode: stored?.runMode ?? readRunMode(block),
-		targetName,
-		target,
-		blockId: block.id
-	};
-}
-function isHat(block, hatOpcode) {
-	return block.topLevel !== false && (typeof hatOpcode === "string" ? block.opcode === hatOpcode : hatOpcode.includes(block.opcode));
-}
-/** A hat that shows its arguments keeps its values in the mutation; `define function` in its inputs. */
-function readHatText(block, blocks, input, key) {
-	return readDefinitionValues(block.mutation)?.[key] ?? readLiteralInput(block, blocks, input);
-}
-function readHat(block, blocks) {
-	return {
-		name: readHatText(block, blocks, "NAME", "name"),
-		scope: readDefinitionValues(block.mutation)?.scope ?? readScope(block)
-	};
-}
-/** RUN is a menu field, absent from hats saved before it existed. */
-function readRunMode(block) {
-	const value = block.fields?.RUN?.value;
-	if (value === void 0 || value === null || value === "instant") return "instant";
-	if (value === "frames") return "frames";
-	throw new Error(`unknown run mode "${String(value)}"`);
-}
-/** SCOPE is a menu field. Hats saved before it existed have none and keep their global meaning. */
-function readScope(block) {
-	const value = block.fields?.SCOPE?.value;
-	if (value === void 0 || value === null || value === "global") return "global";
-	if (value === "sprite") return "sprite";
-	throw new Error(`unknown function scope "${String(value)}"`);
-}
-/**
-* SCHEMA and RETURNS hold either JSON Schema text or, when the consumer supports it, the name of a
-* `define schema` hat. Text that is not JSON is treated as a name, so existing JSON projects are
-* unaffected.
-*/
-function parseSchema(text, label, requireObjectType, options) {
-	let value;
-	try {
-		value = JSON.parse(text);
-	} catch {
-		if (options.resolveSchema) return resolveNamed(text, label, requireObjectType, options.resolveSchema);
-		throw new Error(`${label} must be valid JSON`);
-	}
-	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
-	const schema = value;
-	if (requireObjectType && schema.type !== "object") throw new Error("args schema must have \"type\": \"object\"");
-	validateSchemaDefinition(schema, label);
-	return schema;
-}
-function resolveNamed(text, label, requireObjectType, resolveSchema) {
-	const schema = resolveSchema(text, label);
-	if (requireObjectType && schema.type !== "object") throw new Error("args schema must have \"type\": \"object\"");
-	validateSchemaDefinition(schema, label);
-	return schema;
-}
-//#endregion
-//#region src/anonymous-functions.ts
-/**
-* Functions without a name, written where they are used.
-*
-* The block holds the script of the function and reports a function value for it, like the `function`
-* block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
-* so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
-* found again by its id on every call, and stops working when the block is deleted.
-*/
-var PREFIX = "#";
-var BODY = "SUBSTACK";
-/** Stands in messages where another function has its name. */
-var SHOWN_NAME = "anonymous function";
-var anonymousFunctionId = (name) => name.startsWith(PREFIX) ? name.slice(1) : null;
-/** What `$function` holds in the value of the function in this block. */
-var anonymousReferenceName = (blockId) => PREFIX + blockId;
-/** The arguments of the block, typed as `x, y`. */
-function anonymousParameters(block, blocks) {
-	const names = readLiteralInput(block, blocks, "PARAMETERS").split(/[,、，]/u).map((name) => name.trim()).filter((name) => name !== "");
-	const repeated = names.find((name, index) => names.indexOf(name) !== index);
-	if (repeated !== void 0) throw new Error(`An anonymous function has two arguments called ${repeated}.`);
-	return names;
-}
-/** Throws when the arguments cannot be read. */
-function readAnonymousFunction(target, block) {
-	const blocks = target.blocks._blocks;
-	return {
-		name: SHOWN_NAME,
-		scope: "sprite",
-		description: "",
-		parameters: {
-			type: "object",
-			properties: Object.fromEntries(anonymousParameters(block, blocks).map((name) => [name, {}]))
-		},
-		exportAs: "none",
-		runMode: "instant",
-		targetName: target.getName?.() ?? (target.isStage ? "Stage" : "sprite"),
-		target,
-		blockId: block.id,
-		anonymous: { firstBlockId: block.inputs?.[BODY]?.block ?? null }
-	};
-}
-/**
-* Finds the function by its value. Any sprite that was given the value can call it. It runs as the sprite
-* that holds the block, or as the caller when that is a clone of the same sprite.
-*/
-function resolveAnonymousFunction(targets, opcode, blockId, sprite, caller) {
-	for (const target of targets) {
-		if (target.isOriginal === false) continue;
-		const block = Object.hasOwn(target.blocks._blocks, blockId) ? target.blocks._blocks[blockId] : void 0;
-		if (block?.opcode !== opcode) continue;
-		const definition = readAnonymousFunction(target, block);
-		if (sprite !== void 0 && definition.targetName !== sprite) continue;
-		return {
-			definition,
-			runAs: caller && sameSprite(target, caller) ? caller : target
-		};
-	}
-}
-/**
-* The anonymous function block that is running. Compiled code puts the id of this very block on the stack.
-* The interpreter leaves the statement there, which may hold several of these blocks; its arguments
-* object, one per block, then tells them apart.
-*/
-function runningAnonymousBlock(args, util, opcode) {
-	const thread = util?.thread;
-	const container = thread?.target?.blocks;
-	const running = thread?.peekStack?.();
-	if (!container || !running) return void 0;
-	const blocks = container._blocks;
-	const found = [];
-	const visit = (id) => {
-		const block = id ? blocks[id] : void 0;
-		if (!block) return;
-		if (block.opcode === opcode) found.push(block);
-		for (const [name, input] of Object.entries(block.inputs ?? {})) if (!name.startsWith(BODY)) visit(input.block);
-	};
-	visit(running);
-	if (found.length < 2 || blocks[running]?.opcode === opcode) return found[0];
-	const cached = container._cache?._executeCached;
-	return found.find(({ id }) => cached?.[id]?._argValues === args);
-}
-//#endregion
-//#region src/function-reference.ts
-/**
-* Functions as values.
-*
-* A function value is a reference, `{"$function": "add"}`, so it can be kept in a variable, a list, or a
-* saved project as JSON text. A reference to a function of one sprite also names that sprite, because
-* another sprite may have a different function of the same name. What a function takes and returns is
-* read from its definition, never from the reference.
-*
-* JSON Schema has no type for functions. A schema says that a value must be one with the keyword
-* `x-function`, which validators that do not know it ignore:
-*
-*   {"x-function": {"args": [{"type": "number"}], "returns": {"type": "number"}}}
-*
-* `args` is a list because functions are matched by position: `compare(a, b)` and `compare(x, y)` fit
-* the same signature.
-*/
-function toFunctionRef(definition) {
-	if (definition.anonymous && definition.blockId !== void 0) return {
-		$function: anonymousReferenceName(definition.blockId),
-		sprite: definition.targetName
-	};
-	return definition.scope === "global" ? { $function: definition.name } : {
-		$function: definition.name,
-		sprite: definition.targetName
-	};
-}
-/** Reads a reference from JSON or from its text; null for anything else, such as a plain function name. */
-function readFunctionRef(value) {
-	let candidate = value;
-	if (typeof value === "string") {
-		if (!value.trimStart().startsWith("{")) return null;
-		try {
-			candidate = JSON.parse(value);
-		} catch {
-			return null;
-		}
-	}
-	const { $function: name, sprite } = asRecord$1(candidate) ?? {};
-	if (typeof name !== "string" || sprite !== void 0 && typeof sprite !== "string") return null;
-	return sprite === void 0 ? { $function: name } : {
-		$function: name,
-		sprite
-	};
-}
-/** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
-function resolveFunctionRef(functions, ref, caller) {
-	if (ref.sprite !== void 0) {
-		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === ref.$function && definition.targetName === ref.sprite);
-		if (own) return caller && sameSprite(own.target, caller) ? {
-			definition: own,
-			runAs: caller
-		} : void 0;
-	}
-	const found = resolveFunction(functions, ref.$function);
-	return found && (ref.sprite === void 0 || found.definition.targetName === ref.sprite) ? found : void 0;
-}
-/** Turns arguments given as a list into named ones, in the order of the definition. Extra ones are dropped. */
-function namedArguments(args, { parameters }) {
-	const names = Object.keys(asRecord$1(parameters.properties) ?? {});
-	if (!Array.isArray(args) || names.length === 0 && args.length > 0) return args;
-	return Object.fromEntries(names.slice(0, args.length).map((name, index) => [name, args[index]]));
-}
-/** Whether a schema asks for a function anywhere. */
-function hasFunctionType(schema) {
-	const rule = asRecord$1(schema);
-	if (!rule) return false;
-	return rule["x-function"] !== void 0 || hasFunctionType(rule.items) || Object.values(asRecord$1(rule.properties) ?? {}).some(hasFunctionType);
-}
-/**
-* Checks every function inside a value against the signature its schema asks for. `resolve` finds a
-* function as the script that receives the value would.
-*/
-function checkFunctionValues(value, schema, resolve, path = "$") {
-	const expected = asRecord$1(schema[FUNCTION_TYPE_KEYWORD]);
-	if (expected) {
-		const ref = readFunctionRef(typeof value === "string" ? null : value);
-		if (!ref) return [`${path} must be a function, such as {"$function":"add"}`];
-		const definition = resolve(ref);
-		if (typeof definition === "string") return [`${path}: ${definition}`];
-		const issue = signatureIssue(signatureOf(definition), expected);
-		return issue ? [`${path}: function ${definition.name} does not fit: ${issue}`] : [];
-	}
-	if (Array.isArray(value)) {
-		const items = asRecord$1(schema.items);
-		return items ? value.flatMap((item, index) => checkFunctionValues(item, items, resolve, `${path}[${index}]`)) : [];
-	}
-	const object = asRecord$1(value);
-	const properties = asRecord$1(schema.properties);
-	if (!object || !properties) return [];
-	return Object.entries(properties).flatMap(([name, rule]) => Object.hasOwn(object, name) ? checkFunctionValues(object[name], rule, resolve, `${path}.${name}`) : []);
-}
-function signatureOf({ parameters, returns, anonymous }) {
-	const required = Array.isArray(parameters.required) ? parameters.required : [];
-	return {
-		parameters: Object.entries(asRecord$1(parameters.properties) ?? {}).map(([name, schema]) => ({
-			name,
-			schema,
-			required: required.includes(name)
-		})),
-		returns,
-		undeclared: anonymous !== void 0
-	};
-}
-function signatureOfType(type) {
-	return {
-		parameters: (type.args ?? []).map((schema, index) => ({
-			name: String(index + 1),
-			schema,
-			required: true
-		})),
-		returns: asRecord$1(type.returns) ?? void 0
-	};
-}
-/** Why a function cannot be used where `expected` is asked for, or null when nothing speaks against it. */
-function signatureIssue(actual, expected) {
-	const given = expected.args;
-	if (given) {
-		const missing = actual.parameters.slice(given.length).filter(({ required }) => required);
-		if (missing.length > 0) return `it is given ${given.length} argument${given.length === 1 ? "" : "s"}, but also needs ${missing.map(({ name }) => name).join(", ")}`;
-		for (const [index, { name, schema }] of actual.parameters.slice(0, given.length).entries()) {
-			const issue = typeIssue(given[index], schema, `argument ${name}`, false);
-			if (issue) return issue;
-		}
-	}
-	const returns = asRecord$1(expected.returns);
-	return returns && !actual.undeclared ? typeIssue(actual.returns ?? {}, returns, "its result", true) : null;
-}
-/**
-* Why a value described by `from` may not suit `to`. Types are compared, not limits or allowed values.
-* With `strict`, a type that `from` leaves out is an issue too, because nothing checks it later.
-*/
-function typeIssue(from, to, what, strict) {
-	const wanted = asRecord$1(to[FUNCTION_TYPE_KEYWORD]);
-	const offered = asRecord$1(from[FUNCTION_TYPE_KEYWORD]);
-	if (wanted) {
-		if (offered) {
-			const issue = signatureIssue(signatureOfType(offered), wanted);
-			return issue && `${what}: ${issue}`;
-		}
-		return from.type === void 0 && !strict ? null : `${what} must be declared as a function`;
-	}
-	if (to.type === void 0) return null;
-	const fromTypes = offered ? ["object"] : typesOf(from);
-	if (fromTypes.length === 0) return strict ? `${what} has no declared type, but must be ${typesOf(to).join(" or ")}` : null;
-	const accepted = typesOf(to);
-	const refused = fromTypes.filter((type) => !accepted.includes(type) && !(type === "integer" && accepted.includes("number")));
-	if (refused.length > 0) return `${what} is ${refused.join(" or ")}, but must be ${accepted.join(" or ")}`;
-	const items = asRecord$1(to.items);
-	if (items && fromTypes.includes("array")) {
-		const issue = typeIssue(asRecord$1(from.items) ?? {}, items, `an item of ${what}`, strict);
-		if (issue) return issue;
-	}
-	if (!fromTypes.includes("object") || offered) return null;
-	const properties = asRecord$1(from.properties) ?? {};
-	const always = Array.isArray(from.required) ? from.required : [];
-	for (const name of strict && Array.isArray(to.required) ? to.required : []) if (!always.includes(name)) return `${what} may lack ${name}`;
-	for (const [name, rule] of Object.entries(asRecord$1(to.properties) ?? {})) {
-		if (!Object.hasOwn(properties, name)) continue;
-		const issue = typeIssue(properties[name], rule, `${name} of ${what}`, strict);
-		if (issue) return issue;
-	}
-	return null;
-}
-function typesOf({ type }) {
-	return type === void 0 ? [] : Array.isArray(type) ? type : [type];
-}
-function asRecord$1(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
-}
-//#endregion
-//#region src/call-inputs.ts
-/**
-* The saved shape of a `call` block that has one input per argument.
-*
-* Every such block has the same opcode. What it calls, and which input holds which argument, travels
-* in the block's own mutation (`mutation.blockInfo`), so a project keeps working and keeps its shape
-* without looking at the function definition.
-*/
-var PARAMETER_TYPES = [
-	"number",
-	"integer",
-	"string",
-	"boolean",
-	"function"
-];
-/**
-* The shape for calling a function, or null when a block cannot express it yet: every argument must
-* be required and a function or of a single number, integer, string, or boolean type.
-*/
-function callShapeOf(definition) {
-	const schema = asRecord(definition.parameters);
-	if (!schema || schema.type !== "object") return null;
-	const properties = Object.entries(asRecord(schema.properties) ?? {});
-	const required = new Set(Array.isArray(schema.required) ? schema.required : []);
-	if (required.size !== properties.length) return null;
-	const parameters = [];
-	for (const [name, rule] of properties) {
-		const type = asRecord(rule)?.["x-function"] === void 0 ? asRecord(rule)?.type : "function";
-		if (!required.has(name) || !isParameterType(type)) return null;
-		parameters.push({
-			input: inputName(parameters.length),
-			name,
-			type
-		});
-	}
-	return {
-		name: definition.name,
-		parameters
-	};
-}
-/** Inputs are named by position: an argument name can be any JSON key. */
-var inputName = (index) => `ARG${index + 1}`;
-/** Block text such as `call add a [ARG1] b [ARG2]`. `after` is for languages with words after the name. */
-function callBlockText(shape, before, after = "") {
-	return [...[
-		before,
-		label(shape.name),
-		...after ? [after] : []
-	], ...shape.parameters.map(({ input, name }) => `${label(name)} [${input}]`)].join(" ");
-}
-/** The `mutation.blockInfo` of the running dynamic block. */
-function savedBlockInfo(args, util) {
-	return asRecord((asRecord(args.mutation) ?? mutationOnStack(util))?.blockInfo);
-}
-/** Reads the shape of the running block, or null when the block carries none. */
-function readCallShape(args, util) {
-	const saved = asRecord(savedBlockInfo(args, util)?.namedFunction);
-	if (!saved || typeof saved.name !== "string" || !Array.isArray(saved.parameters)) return null;
-	const parameters = [];
-	for (const entry of saved.parameters) {
-		const parameter = asRecord(entry);
-		if (typeof parameter?.input !== "string" || typeof parameter.name !== "string" || !isParameterType(parameter.type)) return null;
-		parameters.push({
-			input: parameter.input,
-			name: parameter.name,
-			type: parameter.type
-		});
-	}
-	return {
-		name: saved.name,
-		parameters
-	};
-}
-/** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */
-function collectArguments(shape, args, cast, reference) {
-	return Object.fromEntries(shape.parameters.map(({ input, name, type }) => [name, type === "function" ? readFunctionRef(args[input]) ?? reference(cast.toString(args[input] ?? "")) : convert(args[input], type, cast)]));
-}
-function convert(value, type, cast) {
-	switch (type) {
-		case "number":
-		case "integer": return typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value)) ? Number(value) : value;
-		case "boolean": return cast.toBoolean(value ?? false);
-		case "string": return cast.toString(value ?? "");
-	}
-}
-function mutationOnStack(util) {
-	const thread = util?.thread;
-	const blockId = thread?.peekStack?.();
-	const blocks = (thread?.blockContainer ?? thread?.target?.blocks)?._blocks;
-	return blockId ? asRecord(blocks?.[blockId]?.mutation) : null;
-}
-/** Block text treats `[NAME]` as an input and `%1` as a placeholder; a name must be neither. */
-function label(text) {
-	return text.replaceAll("[", "［").replaceAll("]", "］").replaceAll("%", "％");
-}
-function isParameterType(type) {
-	return PARAMETER_TYPES.includes(type);
-}
-function asRecord(value) {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
-}
-//#endregion
 //#region src/call-block-port.ts
 /**
 * Where an editor finds, on the VM's runtime, the blocks that call each function with one input per
@@ -1553,36 +2114,6 @@ function offerDefinitionBlocks(runtime, port) {
 	holder[DEFINITION_BLOCKS_PORT] = port;
 	return () => {
 		if (holder[DEFINITION_BLOCKS_PORT] === port) delete holder[DEFINITION_BLOCKS_PORT];
-	};
-}
-//#endregion
-//#region src/function-calls-port.ts
-/**
-* Where another extension finds, on the VM's runtime, the functions of the project: to read the script of
-* one and to call one when no script of the caller is running any more, such as when work that a script
-* started has finished.
-*/
-var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
-/** Reads `function argument [a]` with typed text, or a block that stands for one argument. */
-function readArgumentBlock(block, blocks, opcodes) {
-	if (block.opcode === opcodes.named) {
-		const info = block.mutation?.blockInfo;
-		return typeof info?.argumentName === "string" ? info.argumentName : void 0;
-	}
-	if (block.opcode !== opcodes.path) return void 0;
-	try {
-		const path = readLiteralInput(block, blocks, "PATH").trim();
-		return path === "" || path.includes(".") ? void 0 : path;
-	} catch {
-		return;
-	}
-}
-/** Offers the port on the runtime; the returned function withdraws it. */
-function offerFunctionCalls(runtime, port) {
-	const holder = runtime;
-	holder[FUNCTION_CALLS_PORT] = port;
-	return () => {
-		if (holder[FUNCTION_CALLS_PORT] === port) delete holder[FUNCTION_CALLS_PORT];
 	};
 }
 //#endregion
@@ -4024,7 +4555,7 @@ var NamedFunctionsExtension = class {
 		return this.givenScratch ?? (typeof Scratch === "undefined" ? {} : Scratch);
 	}
 	constructor({ scratch, ...deps }) {
-		this.lastErrorMessage = "";
+		this.error = { last: "" };
 		this.itemLoops = /* @__PURE__ */ new WeakMap();
 		this.inProject = (opcode) => projectOpcode(opcode, this.scratch);
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
@@ -4096,6 +4627,19 @@ var NamedFunctionsExtension = class {
 		});
 		this.withdrawSchemas = offerSchemas(this.runtime, { schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, "schema", false, { resolveSchema })) });
 		this.withdrawFunctionCalls = this.offerCalls();
+		this.withdrawCompiledCalls = deps.compiler && offerCompiledCalls({
+			runtime: this.runtime,
+			parts: deps.compiler,
+			opcodes: {
+				callWithInputs: this.inProject(CALL_WITH_INPUTS_OPCODE),
+				map: this.inProject(`${extensionConfig.id}_mapList`),
+				returnValue: this.inProject(`${extensionConfig.id}_returnValue`),
+				argumentPath: this.inProject(`${extensionConfig.id}_functionArgument`),
+				argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE)
+			},
+			resolve: (name, caller) => this.functions.resolve(name, caller),
+			error: this.error
+		});
 		this.upgradeHats();
 		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.on("PROJECT_CHANGED", this.upgradeHats);
@@ -4111,6 +4655,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawFunctionValues();
 		this.withdrawSchemas();
 		this.withdrawFunctionCalls();
+		this.withdrawCompiledCalls?.();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
@@ -4393,20 +4938,20 @@ var NamedFunctionsExtension = class {
 	async awaitResult(args) {
 		try {
 			const result = await this.functions.await(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
-			this.lastErrorMessage = "";
+			this.error.last = "";
 			return toScratchValue(result);
 		} catch (error) {
-			this.lastErrorMessage = messageOf(error);
+			this.error.last = messageOf(error);
 			return "";
 		}
 	}
 	async awaitAll(args) {
 		try {
 			const results = await this.functions.awaitAll(parseJsonOrText(this.scratch.Cast.toString(args.PROMISES)));
-			this.lastErrorMessage = "";
+			this.error.last = "";
 			return JSON.stringify(results);
 		} catch (error) {
-			this.lastErrorMessage = messageOf(error);
+			this.error.last = messageOf(error);
 			return "";
 		}
 	}
@@ -4417,7 +4962,7 @@ var NamedFunctionsExtension = class {
 		return this.functions.isDefined(this.scratch.Cast.toString(args.NAME), util?.thread?.target);
 	}
 	lastError() {
-		return this.lastErrorMessage;
+		return this.error.last;
 	}
 	offerCalls() {
 		const opcodes = {
@@ -4489,7 +5034,7 @@ var NamedFunctionsExtension = class {
 			...shared,
 			operation,
 			list: this.scratch.Cast.toString(args.LIST),
-			previousError: this.lastErrorMessage,
+			previousError: this.error.last,
 			...(operation === "reduce" || operation === "reduceRight") && "INITIAL" in args ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {}
 		}));
 	}
@@ -4520,15 +5065,15 @@ var NamedFunctionsExtension = class {
 	}
 	fromList(args, fallback, read) {
 		const text = (name) => this.scratch.Cast.toString(args[name] ?? "");
-		return this.guard(fallback, () => read(parseList(text("LIST"), this.lastErrorMessage), text));
+		return this.guard(fallback, () => read(parseList(text("LIST"), this.error.last), text));
 	}
 	settleCall(call) {
 		const succeed = (result) => {
-			this.lastErrorMessage = "";
+			this.error.last = "";
 			return toScratchValue(result);
 		};
 		const fail = (error) => {
-			this.lastErrorMessage = messageOf(error);
+			this.error.last = messageOf(error);
 			return "";
 		};
 		try {
@@ -4543,10 +5088,10 @@ var NamedFunctionsExtension = class {
 	guard(fallback, action) {
 		try {
 			const result = action();
-			this.lastErrorMessage = "";
+			this.error.last = "";
 			return result;
 		} catch (error) {
-			this.lastErrorMessage = messageOf(error);
+			this.error.last = messageOf(error);
 			return fallback;
 		}
 	}
@@ -4745,10 +5290,13 @@ Object.freeze({
 function createExtension(scratch) {
 	const runtime = scratch.vm?.runtime;
 	if (!runtime) throw new Error(`${extensionConfig.name} requires access to the TurboWarp VM runtime.`);
+	const compileFunctions = !new URLSearchParams(globalThis.location?.search ?? "").has("named_functions_nocompile");
+	const compiler = compileFunctions ? scratch.vm?.getHostParts?.().compiler : void 0;
 	return new NamedFunctionsExtension({
 		runtime,
-		compileFunctions: !new URLSearchParams(globalThis.location?.search ?? "").has("named_functions_nocompile"),
-		scratch
+		compileFunctions,
+		scratch,
+		...compiler ? { compiler } : {}
 	});
 }
 //#endregion

@@ -1,3 +1,4 @@
+import {offerCompiledCalls, type CompilerParts} from './compiled-calls.js';
 import {applyToList, compareWith, parseList, type ArrayFunctionRequest, type ArrayOperation} from './array-functions.js';
 import {
   arrayFrom, copyWithin, fill, includes, isArray, plainMethod, searchFrom, slice, toSpliced, valueMethod, withItem
@@ -139,6 +140,8 @@ export type NamedFunctionsExtensionDependencies = Omit<
 > & {
   /** What the host gives this extension. Without it, the page's own `Scratch`. */
   scratch?: ScratchApi;
+  /** The VM's compiler (TurboWarp Plus). Without it, each call runs the function as a script of its own. */
+  compiler?: CompilerParts;
 };
 
 type Args = Record<string, unknown>;
@@ -155,7 +158,8 @@ const ITEM_LOOP = 'namedFunctionsItemLoop';
 
 /** Block surface over the named-functions composition. */
 export class NamedFunctionsExtension implements TurboWarpExtension {
-  private lastErrorMessage = '';
+  /** `last function error`. */
+  private readonly error = {last: ''};
   /** The loops each script is inside, innermost last. */
   private readonly itemLoops = new WeakMap<object, ItemLoop[]>();
   private readonly givenScratch: ScratchApi | undefined;
@@ -191,6 +195,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawFunctionValues: () => void;
   private readonly withdrawSchemas: () => void;
   private readonly withdrawFunctionCalls: () => void;
+  private readonly withdrawCompiledCalls: (() => void) | undefined;
   private unregisterFixedInputEditors: () => void;
   /**
    * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -255,6 +260,19 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, 'schema', false, {resolveSchema}))
     });
     this.withdrawFunctionCalls = this.offerCalls();
+    this.withdrawCompiledCalls = deps.compiler && offerCompiledCalls({
+      runtime: this.runtime,
+      parts: deps.compiler,
+      opcodes: {
+        callWithInputs: this.inProject(CALL_WITH_INPUTS_OPCODE),
+        map: this.inProject(`${extensionConfig.id}_mapList`),
+        returnValue: this.inProject(`${extensionConfig.id}_returnValue`),
+        argumentPath: this.inProject(`${extensionConfig.id}_functionArgument`),
+        argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE)
+      },
+      resolve: (name, caller) => this.functions.resolve(name, caller),
+      error: this.error
+    });
     this.upgradeHats();
     this.runtime.on('PROJECT_LOADED', this.upgradeHats);
     this.runtime.on('PROJECT_CHANGED', this.upgradeHats);
@@ -271,6 +289,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawFunctionValues();
     this.withdrawSchemas();
     this.withdrawFunctionCalls();
+    this.withdrawCompiledCalls?.();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
@@ -645,10 +664,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   public async awaitResult(args: Args): Promise<string | number | boolean> {
     try {
       const result = await this.functions.await(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
-      this.lastErrorMessage = '';
+      this.error.last = '';
       return toScratchValue(result);
     } catch (error) {
-      this.lastErrorMessage = messageOf(error);
+      this.error.last = messageOf(error);
       return '';
     }
   }
@@ -656,10 +675,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   public async awaitAll(args: Args): Promise<string> {
     try {
       const results = await this.functions.awaitAll(parseJsonOrText(this.scratch.Cast.toString(args.PROMISES)));
-      this.lastErrorMessage = '';
+      this.error.last = '';
       return JSON.stringify(results);
     } catch (error) {
-      this.lastErrorMessage = messageOf(error);
+      this.error.last = messageOf(error);
       return '';
     }
   }
@@ -673,7 +692,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   public lastError(): string {
-    return this.lastErrorMessage;
+    return this.error.last;
   }
 
   // ---- internals ----------------------------------------------------------------------------
@@ -767,7 +786,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       ...shared,
       operation,
       list: this.scratch.Cast.toString(args.LIST),
-      previousError: this.lastErrorMessage,
+      previousError: this.error.last,
       ...((operation === 'reduce' || operation === 'reduceRight') && 'INITIAL' in args ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {})
     }));
   }
@@ -806,16 +825,16 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   private fromList<T>(args: Args, fallback: T, read: (items: unknown[], text: (name: string) => string) => T): T {
     const text = (name: string) => this.scratch.Cast.toString(args[name] ?? '');
-    return this.guard(fallback, () => read(parseList(text('LIST'), this.lastErrorMessage), text));
+    return this.guard(fallback, () => read(parseList(text('LIST'), this.error.last), text));
   }
 
   private settleCall(call: () => CallOutcome): string | number | boolean | Promise<string | number | boolean> {
     const succeed = (result: unknown) => {
-      this.lastErrorMessage = '';
+      this.error.last = '';
       return toScratchValue(result);
     };
     const fail = (error: unknown) => {
-      this.lastErrorMessage = messageOf(error);
+      this.error.last = messageOf(error);
       return '';
     };
     try {
@@ -831,10 +850,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private guard<T>(fallback: T, action: () => T): T {
     try {
       const result = action();
-      this.lastErrorMessage = '';
+      this.error.last = '';
       return result;
     } catch (error) {
-      this.lastErrorMessage = messageOf(error);
+      this.error.last = messageOf(error);
       return fallback;
     }
   }

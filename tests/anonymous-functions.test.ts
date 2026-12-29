@@ -1,5 +1,6 @@
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import {anonymousParameters} from '../src/anonymous-functions.js';
 import {ANONYMOUS_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
 import {FUNCTION_CALLS_PORT, type FunctionCallsPort} from '../src/function-calls-port.js';
@@ -188,7 +189,7 @@ describe.skipIf(!vmPath).each([
     const vm = new (createRequire(import.meta.url)(vmPath as string) as new () => any)(); // eslint-disable-line @typescript-eslint/no-explicit-any
     vm.setCompilerOptions({enabled: compiler});
     if (!port) vm.runtime.getThreadExecutionPort = undefined;
-    const extension = new NamedFunctionsExtension({runtime: vm.runtime});
+    const extension = new NamedFunctionsExtension({runtime: vm.runtime, ...compilerOf(vm)});
     vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
     try {
       await vm.loadProject({

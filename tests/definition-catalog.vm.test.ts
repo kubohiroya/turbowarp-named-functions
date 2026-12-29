@@ -2,6 +2,7 @@
 // See vm-integration.test.ts for SCRATCH_VM_PATH. Runs on the VM of TurboWarp and of TurboWarp Plus.
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import {NamedFunctionsExtension} from '../src/extension.js';
 import type {RuntimeLike, RuntimeTarget, SerializedBlock} from '../src/runtime-types.js';
 
@@ -84,7 +85,7 @@ describe.skipIf(!vmPath)('definitions after an edit on a real VM', () => {
     vm = new (createRequire(import.meta.url)(vmPath as string) as new () => VM)();
     seenByEditor = [];
     vm.runtime.on('PROJECT_CHANGED', () => extension && seenByEditor.push(isDefined('greet')));
-    extension = new NamedFunctionsExtension({runtime: vm.runtime as RuntimeLike});
+    extension = new NamedFunctionsExtension({runtime: vm.runtime as RuntimeLike, ...compilerOf(vm)});
     vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
     // Read while there is no project, so that an empty result would be kept if it could be.
     expect(isDefined('greet')).toBe(false);

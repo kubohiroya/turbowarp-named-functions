@@ -4,6 +4,7 @@
 // TurboWarp, the results are the same and arrive on later frames.
 import {createRequire} from 'node:module';
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import {CALL_BLOCKS_PORT, type CallBlocksPort} from '../src/call-block-port.js';
 import {DEFINITION_BLOCKS_PORT, type DefinitionBlock, type DefinitionBlocksPort} from '../src/definition-block-port.js';
 import {NamedFunctionsExtension} from '../src/extension.js';
@@ -240,7 +241,7 @@ describe.skipIf(!vmPath).each(cases)(
       vm.setCompilerOptions({enabled: compiler});
       if (!port) (vm.runtime as {getThreadExecutionPort?: unknown}).getThreadExecutionPort = undefined;
       const extension = new NamedFunctionsExtension({
-        runtime: vm.runtime, ...(compileFunctions === undefined ? {} : {compileFunctions})
+        runtime: vm.runtime, ...(port && compileFunctions !== false ? compilerOf(vm) : {}), ...(compileFunctions === undefined ? {} : {compileFunctions})
       });
       const restoreCompiler = failToCompile(uncompilable);
       vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
@@ -304,7 +305,9 @@ describe.skipIf(!vmPath).each(cases)(
 
     it('goes on until it is stopped when a function never stops calling itself', async () => {
       const {error, running, left} = await run(call('endless', '1'), {stopAfter: 40});
-      expect(running).toBeGreaterThan(40);
+      // Compiled calls run in the thread of the calling script.
+      const compiledCalls = port && style === 'as blocks' && compilerOf(createVM()).compiler !== undefined;
+      expect(running).toBeGreaterThan(compiledCalls ? 0 : 40);
       expect({error, left}).toEqual({error: 'unset', left: 0});
     });
 

@@ -1,3 +1,4 @@
+import { type CompilerParts } from './compiled-calls.js';
 import { type NamedFunctionsOptions, type SchemaBlockOpcodes } from './composition.js';
 import type { ScratchApi, TurboWarpExtension } from './runtime-api.js';
 import type { BlockUtilityLike } from './runtime-types.js';
@@ -20,6 +21,8 @@ export declare const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes;
 export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode' | 'functionHatWithArgumentsOpcode' | 'anonymousFunctionOpcode'> & {
     /** What the host gives this extension. Without it, the page's own `Scratch`. */
     scratch?: ScratchApi;
+    /** The VM's compiler (TurboWarp Plus). Without it, each call runs the function as a script of its own. */
+    compiler?: CompilerParts;
 };
 type Args = Record<string, unknown>;
 type Util = BlockUtilityLike & {
@@ -27,7 +30,8 @@ type Util = BlockUtilityLike & {
 };
 /** Block surface over the named-functions composition. */
 export declare class NamedFunctionsExtension implements TurboWarpExtension {
-    private lastErrorMessage;
+    /** `last function error`. */
+    private readonly error;
     /** The loops each script is inside, innermost last. */
     private readonly itemLoops;
     private readonly givenScratch;
@@ -51,6 +55,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawFunctionValues;
     private readonly withdrawSchemas;
     private readonly withdrawFunctionCalls;
+    private readonly withdrawCompiledCalls;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
