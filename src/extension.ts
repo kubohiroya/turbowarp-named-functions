@@ -16,6 +16,7 @@ import {
 } from './definition-block.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {offerFunctionValues} from './function-value-port.js';
+import {offerSchemas} from './schema-port.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {projectOpcode} from './project-opcode.js';
@@ -168,6 +169,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawCallBlocks: () => void;
   private readonly withdrawDefinitionBlocks: () => void;
   private readonly withdrawFunctionValues: () => void;
+  private readonly withdrawSchemas: () => void;
   private unregisterFixedInputEditors: () => void;
   /**
    * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -227,6 +229,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         }
       }
     });
+    this.withdrawSchemas = offerSchemas(this.runtime, {
+      schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, 'schema', false, {resolveSchema}))
+    });
     this.upgradeHats();
     this.runtime.on('PROJECT_LOADED', this.upgradeHats);
     this.runtime.on('PROJECT_CHANGED', this.upgradeHats);
@@ -241,6 +246,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawCallBlocks();
     this.withdrawDefinitionBlocks();
     this.withdrawFunctionValues();
+    this.withdrawSchemas();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
@@ -335,18 +341,21 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   public schemaAdditionalProperties(): void {}
 
   public schemaJson(args: Args): string {
-    return this.guard('', () => {
-      const scan = this.functions.schemas();
-      try {
-        return JSON.stringify(
-          resolveSchemaReference(scan.schemas, this.scratch.Cast.toString(args.NAME), 'schema name')
-        );
-      } catch (error) {
-        // A schema that failed to load is simply absent, so name the definition errors as well.
-        if (scan.errors.length === 0) throw error;
-        throw new Error(`${messageOf(error)} (invalid schema definitions: ${scan.errors.join('; ')})`);
-      }
-    });
+    return this.guard('', () => this.withSchemas((resolve) =>
+      JSON.stringify(resolve(this.scratch.Cast.toString(args.NAME), 'schema name'))
+    ));
+  }
+
+  /** Reads the `define schema` stacks of the project as they are now. */
+  private withSchemas<T>(read: (resolve: (reference: string, label: string) => Record<string, unknown>) => T): T {
+    const scan = this.functions.schemas();
+    try {
+      return read((reference, label) => resolveSchemaReference(scan.schemas, reference, label));
+    } catch (error) {
+      // A schema that failed to load is simply absent, so name the definition errors as well.
+      if (scan.errors.length === 0) throw error;
+      throw new Error(`${messageOf(error)} (invalid schema definitions: ${scan.errors.join('; ')})`);
+    }
   }
 
   public isSchemaDefined(args: Args): boolean {

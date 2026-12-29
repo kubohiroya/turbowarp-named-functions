@@ -47,6 +47,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawCallBlocks;
     private readonly withdrawDefinitionBlocks;
     private readonly withdrawFunctionValues;
+    private readonly withdrawSchemas;
     private unregisterFixedInputEditors;
     /**
      * Loading a project disposes the runtime, which releases the editor registration, but the
@@ -79,6 +80,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     schemaAllowedValues(): void;
     schemaAdditionalProperties(): void;
     schemaJson(args: Args): string;
+    /** Reads the `define schema` stacks of the project as they are now. */
+    private withSchemas;
     isSchemaDefined(args: Args): boolean;
     functionArgument(args: Args, util?: Util): string | number | boolean;
     functionArgumentsJson(_args: Args, util?: Util): string;
