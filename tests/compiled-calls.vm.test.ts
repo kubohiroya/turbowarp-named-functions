@@ -79,6 +79,11 @@ const call = (name: string, ...args: Array<[string, string, Part]>): Node => ({
 });
 const call1 = (name: string, value: Part) => call(name, ['n', 'number', value]);
 const map = (name: string, list: Part): Node => ({opcode: `${ID}_mapList`, inputs: {LIST: list}, fields: {FUNCTION: [name, null]}});
+const plain = (name: string): Node => ({opcode: `${ID}_menu_functionValues`, fields: {functionValues: [name, null]}});
+const reference = (name: string): Node => ({opcode: `${ID}_functionReference`, fields: {FUNCTION: [name, null]}});
+const anonymous = (parameters: string, body: Node[]): Node => ({opcode: `${ID}_anonymousFunction`, inputs: {PARAMETERS: parameters}, branches: {SUBSTACK: body}});
+const each = (opcode: string, method: string, list: Part, fn: Node, more: Record<string, Part> = {}): Node =>
+  ({opcode: `${ID}_${opcode}`, inputs: {LIST: list, FUNCTION: fn, ...more}, ...(method ? {fields: {METHOD: [method, null]}} : {})});
 const NUMBER = {n: {type: 'number'}};
 
 function scripts(functions: Record<string, Fn>, main: Node[]) {
@@ -190,7 +195,7 @@ const fib: Fn = {body: [when(less(arg('n'), '2'), [give(arg('n'))]), give(add(ca
 const sum: Fn = {body: [when(less(arg('n'), '1'), [give('0')]), give(add(arg('n'), call1('sum', minus(arg('n'), '1'))))]};
 
 describe.runIf(available)('compiled calls on a real VM', () => {
-  const cases: Record<string, [Record<string, Fn>, Node[], boolean?]> = {
+  const cases: Record<string, [Record<string, Fn>, Node[], boolean?, Record<string, Fn>?]> = {
     'a value': [{f: identity}, [set('r', call1('f', '3'))]],
     'a number as text': [{f: identity}, [set('r', call1('f', ' 007 '))]],
     'an argument that does not fit': [{f: identity}, [set('r', '9'), set('r', call1('f', 'five'))]],
@@ -236,6 +241,54 @@ describe.runIf(available)('compiled calls on a real VM', () => {
     'a block with old arguments': [{f: identity}, [set('r', call('f', ['old', 'number', '4']))], false],
     'an argument the function does not have': [{f: {body: [give(join(arg('m'), '!'))]}}, [set('r', call1('f', '4'))], false]
   };
+  const twoArgs = {args: {a: {type: 'number'}, b: {type: 'number'}}};
+  const more: typeof cases = {
+    'a function of the stage': [{}, [set('r', call1('f', '4'))], true, {f: {scope: 'global', body: [give(add(arg('n'), '1'))]}}],
+    'an error in a function of the stage': [{}, [set('r', call1('f', 'x')), set('s', call1('f', '1'))], true, {f: {scope: 'global', returns: '{"type":"string"}', body: [give(arg('n'))]}}],
+    'recursion between sprites': [
+      {odd: {scope: 'global', body: [when(less(arg('n'), '1'), [give('0')]), give(add('1', call1('even', minus(arg('n'), '1'))))]}},
+      [set('r', call1('odd', '3000'))], true,
+      {even: {scope: 'global', body: [when(less(arg('n'), '1'), [give('0')]), give(add('1', call1('odd', minus(arg('n'), '1'))))]}}],
+    'a function of the stage that calls one only the stage has': [{help: {body: [give('sprite')]}}, [set('r', call1('f', '1')), set('s', call1('help', '1'))], true,
+      {f: {scope: 'global', body: [give(call1('assist', arg('n')))]}, assist: {body: [give('stage')]}}],
+    'a function another sprite keeps for itself': [{}, [set('r', call1('f', '1'))], false, {f: {body: [give('no')]}}],
+    'filter': [{f: {returns: '{"type":"boolean"}', body: [give(less(arg('n'), '3'))]}}, [set('r', {opcode: `${ID}_filterList`, inputs: {LIST: '[1,5,2]'}, fields: {FUNCTION: ['f', null]}})]],
+    'filter with a number for an answer': [{f: identity}, [set('r', {opcode: `${ID}_filterList`, inputs: {LIST: '[1,5,2]'}, fields: {FUNCTION: ['f', null]}})]],
+    'reduce': [{f: {...twoArgs, body: [give(minus(arg('a'), arg('b')))]}}, [
+      set('r', {opcode: `${ID}_reduceList`, inputs: {LIST: '[1,2,3]', INITIAL: '100'}, fields: {FUNCTION: ['f', null]}}),
+      set('s', each('arrayWithFunction', 'reduce', '[1,2,3]', plain('f')))]],
+    'reduce of nothing': [{f: {...twoArgs, body: [give(arg('a'))]}}, [set('r', each('arrayWithFunction', 'reduce', '[]', plain('f'))), set('s', each('arrayReduce', 'reduceRight', '[]', plain('f'), {INITIAL: 'start'}))], ],
+    'reduce with a start that does not fit': [{f: {...twoArgs, body: [give(arg('a'))]}}, [set('r', each('arrayReduce', 'reduce', '[1]', plain('f'), {INITIAL: 'text'}))]],
+    'reduce with a function of one argument': [{f: identity}, [set('r', each('arrayWithFunction', 'reduce', '[1,2]', plain('f')))], false],
+    'sorting': [{}, [set('r', each('arrayWithFunction', 'toSorted', '[3,1,2,10]', anonymous('a, b', [give(minus(arg('a'), arg('b')))])))]],
+    'groups': [{}, [set('r', each('arrayWithFunction', 'groupBy', '[1,2,3,4]', anonymous('n', [give(op('mod', arg('n'), '2'))])))]],
+    'tests': [{f: {body: [give(less(arg('n'), '3'))]}}, [
+      set('r', each('arrayTest', 'some', '[5,1]', plain('f'))), set('s', each('arrayTest', 'every', '[1,5]', reference('f')))]],
+    'a test that fails': [{f: identity}, [set('r', each('arrayTest', 'some', '[5,1]', plain('f')))]],
+    'forEach': [{f: {body: [set('own', add(read('own'), arg('n')))]}}, [each('arrayForEach', '', '[1,2,3]', plain('f'))]],
+    'an anonymous function': [{}, [set('r', each('arrayWithFunction', 'map', '[1,2,3]', anonymous('x', [give(op('multiply', arg('x'), '2'))])))]],
+    'an anonymous function with more and fewer arguments': [{}, [
+      set('r', each('arrayWithFunction', 'map', '["a","b"]', anonymous('x, i, z', [give(join(arg('x'), join(arg('i'), arg('z'))))]))),
+      set('s', each('arrayWithFunction', 'map', '[7]', anonymous('', [give('none')])))]],
+    'an empty anonymous function': [{}, [set('r', each('arrayWithFunction', 'map', '[1,2]', anonymous('x', [])))]],
+    'an anonymous function in another': [{}, [
+      set('r', each('arrayWithFunction', 'map', '[[1,2],[3]]', anonymous('row', [give(each('arrayWithFunction', 'map', arg('row'), anonymous('x', [give(add(arg('x'), '1'))])))])))]],
+    'an anonymous function in a function': [{f: {args: {list: {type: 'string'}}, body: [give(each('arrayWithFunction', 'map', arg('list'), anonymous('x', [give(add(arg('x'), '1'))])))]}},
+      [set('r', call('f', ['list', 'string', '[1,2]']))]],
+    'an anonymous function that reads the arguments around it': [{f: {body: [give(each('arrayWithFunction', 'map', '[1]', anonymous('x', [give(join(arg('n'), arg('x')))])))]}}, [set('r', call1('f', '5'))], false],
+    'an anonymous function with an argument twice': [{}, [set('r', each('arrayWithFunction', 'map', '[1]', anonymous('x, x', [give('1')])))], false],
+    'parts of an object': [{}, [
+      set('r', each('arrayWithFunction', 'map', '[{"hp":10,"at":{"x":1}},{"hp":20}]', anonymous('enemy', [give(join(arg('enemy.hp'), join('/', arg('enemy.at.x'))))]))),
+      set('s', each('arrayWithFunction', 'map', '[{"a":1},[2],null,"text",true]', anonymous('v', [give(arg('v'))])))]],
+    'objects and lists as arguments': [
+      {f: {args: {o: {type: 'object', properties: {hp: {type: 'number'}}, required: ['hp']}}, body: [give(arg('o.hp'))]}},
+      [set('r', map('f', '[{"hp":3}]')), set('s', map('f', '[{"hp":"3"}]'))]],
+    'an argument that may be left out': [
+      {f: {schema: '{"type":"object","properties":{"x":{"type":"number"},"i":{"type":"integer","minimum":1}},"required":["x"]}', body: [give(join(arg('x'), arg('i')))]}},
+      [set('r', map('f', '[5]'))]],
+    'a function in a variable': [{f: identity}, [set('own', reference('f')), set('r', each('arrayWithFunction', 'map', '[1]', read('own')))], false]
+  };
+  Object.assign(cases, more);
   for (const [text, value] of Object.entries({
     'text': 'abc', 'a number': '1e3', 'an object': '{"a": [1, 2]}', 'nothing': '', 'null': 'null', 'true': 'true', 'spaces': '  x '
   })) cases[`returns ${text}`] = [{f: {body: [give(value)]}}, [set('r', call1('f', '1')), set('s', map('f', '[1]'))]];
@@ -244,9 +297,9 @@ describe.runIf(available)('compiled calls on a real VM', () => {
     [set('r', join(call1('inf', '1'), join(',', call1('inf', '0')))), set('s', divide('1', call1('zero', '-1')))]
   ];
 
-  it.each(Object.entries(cases))('gives the same: %s', async (_name, [functions, main, compiled = true]) => {
-    const plain = await (await open(false, functions, main)).run();
-    const fast = await open(true, functions, main);
+  it.each(Object.entries(cases))('gives the same: %s', async (_name, [functions, main, compiled = true, stage = {}]) => {
+    const plain = await (await open(false, functions, main, stage)).run();
+    const fast = await open(true, functions, main, stage);
     const result = await fast.run();
     expect(same(result)).toEqual(same(plain));
     expect(Number(result.done)).toBe(1);
@@ -309,6 +362,20 @@ describe.runIf(available)('compiled calls on a real VM', () => {
     expect((await run()).r).toBe('after');
   });
 
+  it('follows a change of a function in another sprite', async () => {
+    const {vm, sprite, run} = await open(true, {g: {scope: 'global', body: [give(call1('f', arg('n')))]}}, [set('r', call1('g', '1'))], {f: {scope: 'global', body: [give('before')]}});
+    expect((await run()).r).toBe('before');
+    const {blocks} = vm.runtime.targets[0] as unknown as Target;
+    const text = Object.keys(blocks._blocks).find((id) => (blocks._blocks[id] as unknown as {fields: {TEXT?: {value: string}}}).fields.TEXT?.value === 'before')!;
+    // At once, without waiting for the report of the change.
+    blocks.changeBlock({element: 'field', id: text, name: 'TEXT', value: 'after'});
+    expect((await run()).r).toBe('after');
+    // And when it can no longer be called this way.
+    blocks.changeBlock({element: 'field', id: text, name: 'TEXT', value: 'again'});
+    expect((await run()).r).toBe('again');
+    expect(sprite.blocks).not.toBe(blocks);
+  });
+
   it('follows a function for all sprites that another sprite adds under the same name', async () => {
     const results = [];
     for (const compiled of [false, true]) {
@@ -328,6 +395,6 @@ describe.runIf(available)('compiled calls on a real VM', () => {
     const {vm, extension, run} = await open(true, {f: identity}, [set('r', call1('f', '1'))]);
     await run();
     extension.dispose();
-    expect(Object.keys((vm.runtime as unknown as {namedFunctionLinks: object}).namedFunctionLinks)).toEqual([]);
+    expect(Object.keys((vm.runtime as unknown as {namedFunctionLinks2: object}).namedFunctionLinks2)).toEqual([]);
   });
 });

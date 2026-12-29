@@ -63,7 +63,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.25.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.26.0
 ```
 
 Standalone bundle:
@@ -692,12 +692,12 @@ Reports the most recent function error, or an empty string.
 
 On a TurboWarp Plus runtime that gives extensions its compiler, a call is compiled into the script that makes it when all of the following hold. Results and errors stay the same, and the call is nearly as fast as a custom block.
 
-- The call is a block with an input for each argument, such as `call add a [ARG1] b [ARG2]`, or `map [LIST] with [FUNCTION]`.
-- The function is in the same sprite and runs all at once.
-- Every argument is required and has one of the types number, integer, string, or boolean.
-- The function holds only operators, variables, lists, conditions, loops, and this extension's arguments, `return`, and the two calls above.
+- The call is a block with an input for each argument, such as `call add a [ARG1] b [ARG2]`, or a block for arrays such as `map`, `filter`, or `reduce`.
+- The block shows which function it calls: its name is chosen there, or it holds an anonymous function.
+- The function runs all at once, and takes no function as an argument.
+- The function holds only operators, variables, lists, conditions, loops, and this extension's arguments, `return`, and the calls above.
 
-The functions it calls must meet the same conditions. Any other call runs as before.
+A function for all sprites can be in another sprite. The functions it calls must meet the same conditions. Any other call runs as before.
 
 The depth of recursion is not limited. The stage keeps being drawn during endless recursion or an endless loop, and the stop button works.
 
@@ -767,7 +767,7 @@ call function (compare) with [[1,2]]
 - The value is `{"$function":"#<block id>","sprite":"Cat"}`. It stands for the block, so editing the blocks inside changes what the value does, and deleting the block or renaming the sprite makes it unusable. Saving gives blocks new ids, so a value left in a variable stops working when the project is reopened; run the block again to make a new one.
 - Arguments have no declared types, and a call may leave some out. Where a function type asks for a result type, an anonymous function is accepted without a check of its result.
 - The blocks inside run as their own script. They cannot read the arguments of a function around them, or `current item`; keep such a value in a variable first.
-- The VM cannot compile a script that holds this block, so that script runs in the interpreter, which is slower, and the editor shows a script error (`IR: Unknown input`) although the result is right. The blocks inside are compiled. For heavy loops around the block, make the function value once, keep it in a variable, and loop in another script.
+- Except in a [compiled call](#compiled-calls), the VM cannot compile a script that holds this block, so that script runs in the interpreter, which is slower, and the editor shows a script error (`IR: Unknown input`) although the result is right. The blocks inside are compiled. For heavy loops around the block, make the function value once, keep it in a variable, and loop in another script.
 - It also runs on stock TurboWarp, where every call takes at least one frame.
 
 ### The type of a function

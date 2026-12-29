@@ -81,7 +81,10 @@ export function compareWith(request: CompareRequest): CallOutcome {
   return run(method(), ({values}) => request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
 }
 
-function methodFor(request: ArrayFunctionRequest, items: readonly unknown[]): Method {
+export function methodFor(
+  request: Pick<ArrayFunctionRequest, 'operation' | 'initial'> & {definition: {name: string}},
+  items: readonly unknown[]
+): Method {
   const {operation, initial, definition: {name}} = request;
   const expected = (what: string, value: unknown) =>
     new Error(`${operation} needs ${what} from ${name}, not ${JSON.stringify(value ?? null)}.`);
