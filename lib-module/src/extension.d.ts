@@ -11,11 +11,13 @@ export declare const DEFINE_WITH_ARGUMENTS_OPCODE: string;
 export declare const NAMED_ARGUMENT_OPCODE: string;
 /** Opcode of the block that reports a function as a value. */
 export declare const FUNCTION_REFERENCE_OPCODE: string;
+/** Opcode of the block that holds a function without a name and reports it as a value. */
+export declare const ANONYMOUS_FUNCTION_OPCODE: string;
 /** Every hat that defines a function. */
 export declare const FUNCTION_HAT_OPCODES: readonly string[];
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export declare const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes;
-export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode' | 'functionHatWithArgumentsOpcode'> & {
+export type NamedFunctionsExtensionDependencies = Omit<NamedFunctionsOptions, 'functionHatOpcode' | 'functionHatWithArgumentsOpcode' | 'anonymousFunctionOpcode'> & {
     /** What the host gives this extension. Without it, the page's own `Scratch`. */
     scratch?: ScratchApi;
 };
@@ -120,6 +122,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     arrayIsArray(args: Args): boolean;
     /** A function as a value: JSON text that a variable can hold and every block here can call. */
     functionReference(args: Args, util?: Util): string;
+    /** The function whose script is inside this block, as a value. The script does not run here. */
+    anonymousFunction(args: Args, util?: Util): string;
     /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
     functionMenu(targetId?: string | null): Array<{
         text: string;

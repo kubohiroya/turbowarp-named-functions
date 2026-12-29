@@ -1,0 +1,109 @@
+/**
+ * Functions without a name, written where they are used.
+ *
+ * The block holds the script of the function and reports a function value for it, like the `function`
+ * block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
+ * so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
+ * found again by its id on every call, and stops working when the block is deleted.
+ */
+import {readLiteralInput} from './block-literals.js';
+import {sameSprite, type FunctionDefinition, type ResolvedFunction} from './function-registry.js';
+import type {BlockUtilityLike, RuntimeTarget, SerializedBlock} from './runtime-types.js';
+
+const PREFIX = '#';
+const BODY = 'SUBSTACK';
+/** Stands in messages where another function has its name. */
+const SHOWN_NAME = 'anonymous function';
+
+export const anonymousFunctionId = (name: string): string | null =>
+  name.startsWith(PREFIX) ? name.slice(PREFIX.length) : null;
+
+/** What `$function` holds in the value of the function in this block. */
+export const anonymousReferenceName = (blockId: string): string => PREFIX + blockId;
+
+/** The arguments of the block, typed as `x, y`. */
+export function anonymousParameters(block: SerializedBlock, blocks: Record<string, SerializedBlock>): string[] {
+  const names = readLiteralInput(block, blocks, 'PARAMETERS').split(/[,、，]/u).map((name) => name.trim()).filter((name) => name !== '');
+  const repeated = names.find((name, index) => names.indexOf(name) !== index);
+  if (repeated !== undefined) throw new Error(`An anonymous function has two arguments called ${repeated}.`);
+  return names;
+}
+
+/** Throws when the arguments cannot be read. */
+export function readAnonymousFunction(target: RuntimeTarget, block: SerializedBlock): FunctionDefinition {
+  const blocks = target.blocks._blocks;
+  return {
+    name: SHOWN_NAME,
+    scope: 'sprite',
+    description: '',
+    // As in JavaScript, a call may leave arguments out and may give more. They have no declared types.
+    parameters: {
+      type: 'object',
+      properties: Object.fromEntries(anonymousParameters(block, blocks).map((name) => [name, {}]))
+    },
+    exportAs: 'none',
+    runMode: 'instant',
+    targetName: target.getName?.() ?? (target.isStage ? 'Stage' : 'sprite'),
+    target,
+    blockId: block.id,
+    anonymous: {firstBlockId: block.inputs?.[BODY]?.block ?? null}
+  };
+}
+
+/**
+ * Finds the function by its value. Any sprite that was given the value can call it. It runs as the sprite
+ * that holds the block, or as the caller when that is a clone of the same sprite.
+ */
+export function resolveAnonymousFunction(
+  targets: readonly RuntimeTarget[],
+  opcode: string,
+  blockId: string,
+  sprite: string | undefined,
+  caller: RuntimeTarget | undefined
+): ResolvedFunction | undefined {
+  for (const target of targets) {
+    if (target.isOriginal === false) continue;
+    const block = Object.hasOwn(target.blocks._blocks, blockId) ? target.blocks._blocks[blockId] : undefined;
+    if (block?.opcode !== opcode) continue;
+    const definition = readAnonymousFunction(target, block);
+    if (sprite !== undefined && definition.targetName !== sprite) continue;
+    return {definition, runAs: caller && sameSprite(target, caller) ? caller : target};
+  }
+  return undefined;
+}
+
+/** The slice of the interpreter's cache that tells which block an arguments object belongs to. */
+interface ExecuteCache {
+  _cache?: {_executeCached?: Record<string, {_argValues?: unknown} | undefined>};
+}
+
+/**
+ * The anonymous function block that is running. Compiled code puts the id of this very block on the stack.
+ * The interpreter leaves the statement there, which may hold several of these blocks; its arguments
+ * object, one per block, then tells them apart.
+ */
+export function runningAnonymousBlock(
+  args: Record<string, unknown>,
+  util: BlockUtilityLike | undefined,
+  opcode: string
+): SerializedBlock | undefined {
+  const thread = util?.thread;
+  const container = thread?.target?.blocks;
+  const running = thread?.peekStack?.();
+  if (!container || !running) return undefined;
+  const blocks = container._blocks;
+  const found: SerializedBlock[] = [];
+  const visit = (id: string | null | undefined): void => {
+    const block = id ? blocks[id] : undefined;
+    if (!block) return;
+    if (block.opcode === opcode) found.push(block);
+    for (const [name, input] of Object.entries(block.inputs ?? {})) {
+      // The scripts inside a block do not run as part of it.
+      if (!name.startsWith(BODY)) visit(input.block);
+    }
+  };
+  visit(running);
+  if (found.length < 2 || blocks[running]?.opcode === opcode) return found[0];
+  const cached = (container as ExecuteCache)._cache?._executeCached;
+  return found.find(({id}) => cached?.[id]?._argValues === args);
+}

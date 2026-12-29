@@ -38,7 +38,8 @@ import {
   upgradeLegacyScopes
 } from './composition.js';
 import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
-import type {BlockUtilityLike, RuntimeLike, RuntimeTarget} from './runtime-types.js';
+import {anonymousParameters, runningAnonymousBlock} from './anonymous-functions.js';
+import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, SerializedBlock} from './runtime-types.js';
 
 type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP';
 type ArgumentTypeName = 'STRING' | 'NUMBER' | 'BOOLEAN';
@@ -56,6 +57,10 @@ interface BlockDefinition {
   arguments: Record<string, DefinitionArgument>;
   /** The text and arguments are an example: each placed block has its own, in its mutation. */
   dynamic?: boolean;
+  /** How many scripts the block holds, when it is not a loop. */
+  branchCount?: number;
+  /** `square` for a value block that holds a script, which a round one is not drawn around. */
+  shape?: 'square';
   /** The value depends on the script that asks, so a monitor on the stage would have nothing to show. */
   disableMonitor?: boolean;
 }
@@ -79,6 +84,8 @@ export const DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctio
 export const NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
 /** Opcode of the block that reports a function as a value. */
 export const FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
+/** Opcode of the block that holds a function without a name and reports it as a value. */
+export const ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
 /** Every hat that defines a function. */
 export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
@@ -100,6 +107,8 @@ const NEW_DEFINITION: DefinitionValues = {
 };
 
 const PALETTE_REFRESH_DELAY_MS = 100;
+/** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
+const SQUARE_BLOCK_SHAPE = 3;
 
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes = {
@@ -115,7 +124,7 @@ export const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes = {
 
 export type NamedFunctionsExtensionDependencies = Omit<
   NamedFunctionsOptions,
-  'functionHatOpcode' | 'functionHatWithArgumentsOpcode'
+  'functionHatOpcode' | 'functionHatWithArgumentsOpcode' | 'anonymousFunctionOpcode'
 > & {
   /** What the host gives this extension. Without it, the page's own `Scratch`. */
   scratch?: ScratchApi;
@@ -197,6 +206,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         ...deps,
         functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
         functionHatWithArgumentsOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+        anonymousFunctionOpcode: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
         schemaBlockOpcodes: Object.fromEntries(
           Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, this.inProject(opcode)])
         ) as unknown as SchemaBlockOpcodes
@@ -540,6 +550,17 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       JSON.stringify(this.functions.reference(this.scratch.Cast.toString(args.FUNCTION), util?.thread?.target)));
   }
 
+  /** The function whose script is inside this block, as a value. The script does not run here. */
+  public anonymousFunction(args: Args, util?: Util): string {
+    return this.guard('', () => {
+      const target = util?.thread?.target;
+      const block = runningAnonymousBlock(args, util, this.inProject(ANONYMOUS_FUNCTION_OPCODE));
+      // A block in the palette is not part of the sprite.
+      if (!target || !block) throw new Error('Drag the anonymous function out of the palette to use it.');
+      return JSON.stringify(this.functions.anonymousReference(block.id, target));
+    });
+  }
+
   /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
   public functionMenu(targetId?: string | null): Array<{text: string; value: string}> {
     const target = targetId ? this.runtime.getTargetById?.(targetId) : undefined;
@@ -841,6 +862,12 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
           if (name.trim() !== '') shown.set(JSON.stringify([name, boolean]), {name, boolean});
         }
       }
+      const blocks = target.blocks._blocks;
+      const opcode = this.inProject(ANONYMOUS_FUNCTION_OPCODE);
+      for (const block of Object.values(blocks)) {
+        if (block.opcode !== opcode) continue;
+        for (const name of readParameters(block, blocks)) shown.set(JSON.stringify([name, false]), {name, boolean: false});
+      }
       return [...shown.values()];
     } catch {
       // A broken definition must not break the block palette.
@@ -897,6 +924,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     };
     if (block.blockType === 'HAT') scratchBlock.isEdgeActivated = false;
     if (block.disableMonitor) scratchBlock.disableMonitor = true;
+    if (block.branchCount !== undefined) scratchBlock.branchCount = block.branchCount;
+    if (block.shape === 'square') scratchBlock.blockShape = SQUARE_BLOCK_SHAPE;
     return scratchBlock;
   }
 
@@ -920,6 +949,15 @@ function parseArguments(text: string): unknown {
     return JSON.parse(text) as unknown;
   } catch {
     throw new Error('ARGS must be JSON text, for example {"a":1}.');
+  }
+}
+
+/** No arguments while they cannot be read, such as during an edit. */
+function readParameters(block: SerializedBlock, blocks: Record<string, SerializedBlock>): string[] {
+  try {
+    return anonymousParameters(block, blocks);
+  } catch {
+    return [];
   }
 }
 

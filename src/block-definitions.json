@@ -298,6 +298,22 @@
       }
     },
     {
+      "opcode": "anonymousFunction",
+      "blockType": "REPORTER",
+      "disableMonitor": true,
+      "branchCount": 1,
+      "shape": "square",
+      "text": "anonymous function [PARAMETERS]",
+      "description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It cannot read the arguments of a function around it. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
+      "descriptionJa": "名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数は読めません。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。",
+      "arguments": {
+        "PARAMETERS": {
+          "type": "STRING",
+          "defaultValue": "x"
+        }
+      }
+    },
+    {
       "opcode": "callFunction",
       "blockType": "REPORTER",
       "text": "call function [NAME] with [ARGS]",

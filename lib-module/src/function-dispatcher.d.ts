@@ -25,6 +25,9 @@ import type { FunctionRunMode } from './function-registry.js';
  * step). Inside a step, the hats that failed their predicate and the script that just returned still
  * count as running threads, so starting hats there would silently skip them.
  *
+ * A function without a name has no hat: its script is inside a block. It always starts as a thread of its
+ * own, so without the port it only runs later, and nothing is queued.
+ *
  * Each invocation records the chain of function names that led to it. Without the port, calling a name
  * that is already in the chain would wait for itself in the per-name queue, so it fails immediately as
  * reentrant.
@@ -53,6 +56,8 @@ export interface InvokeRequest {
     /** What is wrong with a returned value that the schema alone cannot tell. */
     checkReturn?: ((value: unknown) => string[]) | undefined;
     script?: FunctionScript | undefined;
+    /** The function has no hat, and `script` is where its blocks start. */
+    anonymous?: boolean | undefined;
     /** Default `instant`. */
     runMode?: FunctionRunMode | undefined;
 }
@@ -114,6 +119,7 @@ export declare class FunctionDispatcher {
     get pendingCount(): number;
     release(): void;
     private runDirect;
+    private startThread;
     /** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
     private runInsideCall;
     private createInvocation;

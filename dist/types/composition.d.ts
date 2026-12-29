@@ -34,6 +34,11 @@ export interface NamedFunctionsOptions {
     /** Opcode of a hat that keeps its definition in its mutation and shows its arguments as blocks, if any. */
     functionHatWithArgumentsOpcode?: string;
     /**
+     * Opcode of a block that reports a function without a name, if any. Its input PARAMETERS lists the
+     * arguments, as literal text, and its branch SUBSTACK is the script.
+     */
+    anonymousFunctionOpcode?: string;
+    /**
      * Opcodes of the consumer extension's visual schema-builder blocks. When omitted, SCHEMA and
      * RETURNS accept JSON text only, exactly as before.
      */
@@ -69,6 +74,8 @@ export interface NamedFunctions {
     resolve(callee: string | FunctionRef, caller?: RuntimeTarget): ResolvedFunction | undefined;
     /** The value of a function that `caller` can call, to keep and call later. Throws for an unknown one. */
     reference(name: string, caller?: RuntimeTarget): FunctionRef;
+    /** The value of the function in an `anonymousFunctionOpcode` block of this sprite. Throws for a broken one. */
+    anonymousReference(blockId: string, target: RuntimeTarget): FunctionRef;
     /**
      * Calls a function and waits for its result. The function is given by its name, or as a function value
      * or its JSON text. Arguments are an object, or a list in the order of the definition, and are always
