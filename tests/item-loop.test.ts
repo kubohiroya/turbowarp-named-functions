@@ -1,5 +1,6 @@
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import {NamedFunctionsExtension} from '../src/extension.js';
 import type {BlockUtilityLike, RuntimeThread} from '../src/runtime-types.js';
 import {FakeRuntime} from './helpers/fake-runtime.js';
@@ -149,7 +150,7 @@ describe.skipIf(!vmPath).each([
     const vm = new (createRequire(import.meta.url)(vmPath as string) as new () => any)(); // eslint-disable-line @typescript-eslint/no-explicit-any
     vm.setCompilerOptions({enabled: compiler});
     if (!port) vm.runtime.getThreadExecutionPort = undefined;
-    const extension = new NamedFunctionsExtension({runtime: vm.runtime});
+    const extension = new NamedFunctionsExtension({runtime: vm.runtime, ...compilerOf(vm)});
     vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
     try {
       await vm.loadProject({

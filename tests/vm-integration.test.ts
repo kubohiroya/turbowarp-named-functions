@@ -5,6 +5,7 @@
 // runs twice: once through the port and once with the port hidden, as on stock TurboWarp.
 import {createRequire} from 'node:module';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import type {RuntimeLike} from '../src/runtime-types.js';
 
 const vmPath = process.env.SCRATCH_VM_PATH;
@@ -179,7 +180,7 @@ describe.skipIf(!vmPath).each(modes)('named functions on a real TurboWarp VM (%s
       // Hide the port, as on stock TurboWarp.
       (vm.runtime as {getThreadExecutionPort?: unknown}).getThreadExecutionPort = undefined;
     }
-    const instance = new NamedFunctionsExtension({runtime: vm.runtime});
+    const instance = new NamedFunctionsExtension({runtime: vm.runtime, ...compilerOf(vm)});
     extension = instance as unknown as typeof extension;
     const serviceName = vm.extensionManager._registerInternalExtension(instance);
     vm.extensionManager._loadedExtensions.set(ID, serviceName);

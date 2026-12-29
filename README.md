@@ -63,7 +63,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.24.2
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.25.0
 ```
 
 Standalone bundle:
@@ -675,7 +675,7 @@ Reports the most recent function error, or an empty string.
 | A sprite calls another sprite's function | The call fails with `Function f belongs to Cat; make it for all sprites to call it from here.` |
 | A call starts (TurboWarp Plus runtime) | The function's script starts directly and runs inside the calling block. |
 | A call starts (stock TurboWarp) | The function's script starts as a script of its own, and the calling block waits for its result. |
-| Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits or runs frame by frame settles on a later frame. So does recursion deeper than 128 levels, which takes about one frame for every 128 levels. |
+| Timing (TurboWarp Plus runtime) | A function that does not wait finishes within the call, like a custom block that runs without screen refresh. A function that waits or runs frame by frame settles on a later frame. So does recursion deeper than 128 levels, which takes about one frame for every 128 levels, unless its calls are [compiled](#compiled-calls). |
 | Timing (stock TurboWarp) | Each call takes at least one frame, because the function runs as its own script. Use custom blocks for tight loops. |
 | Run mode (TurboWarp Plus runtime) | `all at once` (the default, also for hats saved before run modes existed) runs the function inside the calling block. If the compiler is off, the function is compiled for this. `frame by frame` runs it as its own script: motion and other changes are drawn along the way, and the caller waits at least one frame for each call. On stock TurboWarp the setting has no effect. |
 | Several calls to the same function | Each call runs on its own, so they run concurrently. |
@@ -687,6 +687,19 @@ Reports the most recent function error, or an empty string.
 | More than 8 started calls at once | Further `start function` calls wait for a free slot. Calls started inside a function are not counted, so a function can start others and await them. |
 | Project stop | Running calls fail and promise references are cleared. |
 | Invalid `define function` hats (non-literal inputs, invalid schema, duplicate names) | The function is not defined; `function [NAME] defined?` reports false. |
+
+### Compiled calls
+
+On a TurboWarp Plus runtime that gives extensions its compiler, a call is compiled into the script that makes it when all of the following hold. Results and errors stay the same, and the call is nearly as fast as a custom block.
+
+- The call is a block with an input for each argument, such as `call add a [ARG1] b [ARG2]`, or `map [LIST] with [FUNCTION]`.
+- The function is in the same sprite and runs all at once.
+- Every argument is required and has one of the types number, integer, string, or boolean.
+- The function holds only operators, variables, lists, conditions, loops, and this extension's arguments, `return`, and the two calls above.
+
+The functions it calls must meet the same conditions. Any other call runs as before.
+
+The depth of recursion is not limited. The stage keeps being drawn during endless recursion or an endless loop, and the stop button works.
 
 ## Apply a function to each item of an array
 
@@ -973,7 +986,7 @@ functions.release();
 
 Beyond the table, the composition object and options expose:
 
-- `createNamedFunctions` option `compileFunctions` (default `true`): with the compiler off, compile a function that runs all at once so that it can run inside the calling block. The standalone extension turns it off when the page URL has the `named_functions_nocompile` parameter, for telling a compiler problem apart from a problem in the project.
+- `createNamedFunctions` option `compileFunctions` (default `true`): with the compiler off, compile a function that runs all at once so that it can run inside the calling block. The standalone extension turns it, and [compiled calls](#compiled-calls), off when the page URL has the `named_functions_nocompile` parameter, for telling a compiler problem apart from a problem in the project.
 - `createNamedFunctions` options `timeoutMs` (fails a call that has not settled after this long; no limit by default), `maxInFlight` (concurrent `start`ed calls, default 8; starts made inside a function are not counted), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
 - Definitions are read again only after the project changed, so the time of a call does not grow with the blocks of the project. Every edit through the VM counts as a change. A tool that writes into `blocks._blocks` itself has to call `blocks.resetCache()` or `runtime.emitProjectChanged()` afterwards, as the VM needs for its own caches. What `scan`, `schemas`, `tools`, `visible`, and `resolve` return is a copy.
 - `callNow(name, args, options)` calls a function and returns a `CallOutcome` at once: `{state: 'fulfilled', value}`, `{state: 'rejected', error}` or `{state: 'pending', promise}`. On the TurboWarp Plus VM a function that does not wait is already settled when it returns.

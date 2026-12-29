@@ -273,7 +273,7 @@ const GIVEN: Partial<Record<ArrayOperation | 'equals', [number, string]>> = {
 };
 
 /** The first two arguments of the function, in the order of its definition. */
-function argumentNames(operation: ArrayOperation | 'equals', {name, parameters}: ArrayFunctionRequest['definition']): string[] {
+export function argumentNames(operation: ArrayOperation | 'equals', {name, parameters}: ArrayFunctionRequest['definition']): string[] {
   const {properties, required} = parameters as {properties?: unknown; required?: unknown};
   const names = typeof properties === 'object' && properties !== null ? Object.keys(properties) : [];
   const [needed, given] = GIVEN[operation] ?? [1, 'an item and its number'];

@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import {CALL_BLOCKS_PORT, type CallBlocksPort} from '../src/call-block-port.js';
 import {callBlockText, callShapeOf, collectArguments, readCallShape} from '../src/call-inputs.js';
 import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
@@ -281,7 +282,7 @@ describe.skipIf(!vmPath).each([
     const vm = new VirtualMachine();
     vm.setCompilerOptions({enabled: compiler});
     if (!port) (vm.runtime as {getThreadExecutionPort?: unknown}).getThreadExecutionPort = undefined;
-    const service = vm.extensionManager._registerInternalExtension(new NamedFunctionsExtension({runtime: vm.runtime}));
+    const service = vm.extensionManager._registerInternalExtension(new NamedFunctionsExtension({runtime: vm.runtime, ...compilerOf(vm)}));
     vm.extensionManager._loadedExtensions.set(ID, service);
     return vm;
   }

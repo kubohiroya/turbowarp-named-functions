@@ -20,5 +20,6 @@ export function createExtension(scratch: ScratchApi): NamedFunctionsExtension {
   }
   // For telling a compiler problem apart from a problem in the project.
   const compileFunctions = !new URLSearchParams(globalThis.location?.search ?? '').has('named_functions_nocompile');
-  return new NamedFunctionsExtension({runtime, compileFunctions, scratch});
+  const compiler = compileFunctions ? scratch.vm?.getHostParts?.().compiler : undefined;
+  return new NamedFunctionsExtension({runtime, compileFunctions, scratch, ...(compiler ? {compiler} : {})});
 }

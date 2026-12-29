@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import type {DefinitionValues} from '../src/definition-block.js';
 import {DEFINITION_BLOCKS_PORT, type DefinitionBlocksPort} from '../src/definition-block-port.js';
 import {
@@ -140,7 +141,7 @@ describe.skipIf(!vmPath).each([
     vm.setCompilerOptions({enabled: compiler});
     if (!port) (vm.runtime as {getThreadExecutionPort?: unknown}).getThreadExecutionPort = undefined;
     vm.extensionManager._loadedExtensions.set(
-      ID, vm.extensionManager._registerInternalExtension(new NamedFunctionsExtension({runtime: vm.runtime}))
+      ID, vm.extensionManager._registerInternalExtension(new NamedFunctionsExtension({runtime: vm.runtime, ...compilerOf(vm)}))
     );
     return vm;
   }

@@ -1,3 +1,4 @@
+import type { CompilerParts } from './compiled-calls.js';
 export interface TurboWarpExtension {
     getInfo(): Record<string, unknown>;
 }
@@ -19,6 +20,10 @@ export interface ScratchApi {
     };
     vm?: {
         runtime?: unknown;
+        /** Only the TurboWarp Plus VM: the modules it is made of. */
+        getHostParts?(): {
+            compiler?: CompilerParts;
+        };
     };
     BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP' | 'XML', string>;
     ArgumentType: Record<'STRING' | 'NUMBER' | 'BOOLEAN' | 'IMAGE', string>;

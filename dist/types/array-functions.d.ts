@@ -42,3 +42,5 @@ export type CompareRequest = Omit<ArrayFunctionRequest, 'operation' | 'list' | '
 export declare function compareWith(request: CompareRequest): CallOutcome;
 /** Reads a JSON array from block text. */
 export declare function parseList(text: string, previousError?: string): unknown[];
+/** The first two arguments of the function, in the order of its definition. */
+export declare function argumentNames(operation: ArrayOperation | 'equals', { name, parameters }: ArrayFunctionRequest['definition']): string[];

@@ -1,6 +1,7 @@
 /** The argument blocks in the palette. What they report, and the hat they also come from, is in definition-block.test.ts. */
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {compilerOf} from './helpers/compiled-calls.js';
 import {DEFINITION_BLOCKS_PORT, type DefinitionBlocksPort} from '../src/definition-block-port.js';
 import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension} from '../src/extension.js';
 import type {RuntimeTarget} from '../src/runtime-types.js';
@@ -185,7 +186,7 @@ describe.skipIf(!vmPath).each([
     const vm = new (createRequire(import.meta.url)(vmPath as string) as new () => VM)();
     vm.setCompilerOptions({enabled: compiler});
     if (!port) (vm.runtime as {getThreadExecutionPort?: unknown}).getThreadExecutionPort = undefined;
-    const extension = new NamedFunctionsExtension({runtime: vm.runtime});
+    const extension = new NamedFunctionsExtension({runtime: vm.runtime, ...compilerOf(vm)});
     vm.extensionManager._loadedExtensions.set(ID, vm.extensionManager._registerInternalExtension(extension));
     try {
       await vm.loadProject(source);
