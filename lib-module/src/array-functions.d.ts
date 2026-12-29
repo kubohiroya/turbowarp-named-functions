@@ -30,5 +30,15 @@ export interface ArrayFunctionRequest {
 }
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 export declare function applyToList(request: ArrayFunctionRequest): CallOutcome;
+/** Two values to compare with a function that returns true when they are the same. */
+export type CompareRequest = Omit<ArrayFunctionRequest, 'operation' | 'list' | 'previousError' | 'initial'> & {
+    left: unknown;
+    right: unknown;
+};
+/**
+ * Gives the function the items of two arrays in pairs, up to the first pair that differs. Arrays of different
+ * lengths, and an array and another value, differ without a call. Two other values are given as they are.
+ */
+export declare function compareWith(request: CompareRequest): CallOutcome;
 /** Reads a JSON array from block text. */
 export declare function parseList(text: string, previousError?: string): unknown[];

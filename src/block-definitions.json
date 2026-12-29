@@ -773,6 +773,76 @@
       }
     },
     {
+      "opcode": "shallowEquals",
+      "blockType": "BOOLEAN",
+      "text": "[A] equals [B] (shallow)",
+      "description": "Whether two values are the same, comparing one level of JSON arrays and objects. Text must be the same to the letter, so Apple and apple differ, and so do 1.0 and 1. The number 3 and the text \"3\" are the same, because a project cannot see the difference. As in JavaScript, an array or object inside another is never equal to one made separately, so [[1]] and [[1]] differ; use the deep block for those.",
+      "descriptionJa": "2つの値が等しいかを、JSON配列とオブジェクトの1段目だけを比べて返します。文字は大文字小文字も含めて同じでなければならず、Appleとapple、1.0と1は等しくありません。数の3と文字の\"3\"は、作品の中では見分けられないので等しいとみなします。中に入った配列やオブジェクトは、JavaScriptで別々に作ったものと同じく等しくなりません。[[1]]と[[1]]も等しくないので、その場合はディープのブロックを使います。",
+      "arguments": {
+        "A": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "B": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        }
+      }
+    },
+    {
+      "opcode": "deepEquals",
+      "blockType": "BOOLEAN",
+      "text": "[A] equals [B] (deep)",
+      "description": "Whether two values are the same, comparing JSON arrays and objects at every depth. The order of the keys of an object does not matter; the order of the items of an array does. Text and numbers are compared as in the shallow block.",
+      "descriptionJa": "2つの値が等しいかを、JSON配列とオブジェクトの中まで、すべての段を比べて返します。オブジェクトのキーの順番は問いません。配列の項目の順番は問います。文字と数の比べ方は、シャローのブロックと同じです。",
+      "arguments": {
+        "A": {
+          "type": "STRING",
+          "defaultValue": "[1,[2,3]]"
+        },
+        "B": {
+          "type": "STRING",
+          "defaultValue": "[1,[2,3]]"
+        }
+      }
+    },
+    {
+      "opcode": "equalsWithFunction",
+      "blockType": "BOOLEAN",
+      "text": "[A] equals [B] with [FUNCTION]",
+      "description": "Whether two values are the same by a function that you choose, such as an anonymous function. The function receives two values and must return true or false. For two arrays, it receives the items at the same place, pair by pair, and stops at the first false; arrays of different lengths, and an array and another value, are not equal. Any other two values are given to the function as they are. When the function fails, the block reports false and `last function error` has the reason.",
+      "descriptionJa": "2つの値が等しいかを、無名関数など、選んだ関数で判定します。関数は2つの値を受け取り、真か偽を返す必要があります。配列どうしなら、同じ位置の項目を1組ずつ渡し、偽が返ったところで止まります。長さの違う配列や、配列とほかの値は等しくありません。それ以外は、2つの値をそのまま関数に渡します。関数が失敗すると偽を返し、理由は`last function error`で読めます。",
+      "arguments": {
+        "A": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "B": {
+          "type": "STRING",
+          "defaultValue": "[1,2,3]"
+        },
+        "FUNCTION": {
+          "type": "STRING",
+          "defaultValue": "",
+          "menu": "functionValues"
+        }
+      }
+    },
+    {
+      "opcode": "listAsArray",
+      "blockType": "REPORTER",
+      "text": "list [NAME] as array",
+      "description": "Reports a Scratch list as a JSON array, for the blocks that take an array. Items that read as a number, true, false, or a JSON array or object become one; any other item is text, including 007 and 1.0.",
+      "descriptionJa": "Scratchのリストを、配列を受け取るブロックに渡せるJSON配列にして返します。数、true、false、JSONの配列やオブジェクトと読める項目はその値になります。007や1.0を含め、ほかの項目は文字です。",
+      "arguments": {
+        "NAME": {
+          "type": "STRING",
+          "defaultValue": "",
+          "menu": "listNames"
+        }
+      }
+    },
+    {
       "opcode": "startFunction",
       "blockType": "REPORTER",
       "text": "start function [NAME] with [ARGS]",
@@ -933,6 +1003,10 @@
     "functionValues": {
       "acceptReporters": true,
       "items": "functionMenu"
+    },
+    "listNames": {
+      "acceptReporters": false,
+      "items": "listMenu"
     },
     "arrayFunctionMethods": {
       "acceptReporters": false,

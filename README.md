@@ -34,6 +34,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 - Keep functions in variables as values, and pass them to other functions
 - Write a function without a name where it is used, such as inside the block that applies it to a list
 - Use the array methods of JavaScript, such as `map`, `find`, `sort`, `groupBy`, and `includes`, on JSON arrays
+- Compare values, arrays, and Scratch lists, with case, by one level (shallow), every level (deep), or a function of your own
 - Checks arguments against the schema before the function runs, without generating code.
 - Optionally checks returned values against the same JSON Schema subset.
 - Lets functions call themselves. On the TurboWarp Plus runtime, a call runs inside the calling block; on stock TurboWarp, it takes at least one frame.
@@ -558,6 +559,50 @@ Whether VALUE is a JSON array, as `Array.isArray` tells in JavaScript.
 | Opcode | `arrayIsArray` |
 | `VALUE` | String, default: `[1,2,3]` |
 
+### `[A] equals [B] (shallow)`
+
+Whether two values are the same, comparing one level of JSON arrays and objects. Text must be the same to the letter, so Apple and apple differ, and so do 1.0 and 1. The number 3 and the text "3" are the same, because a project cannot see the difference. As in JavaScript, an array or object inside another is never equal to one made separately, so [[1]] and [[1]] differ; use the deep block for those.
+
+| Property | Value |
+|---|---|
+| Type | Boolean |
+| Opcode | `shallowEquals` |
+| `A` | String, default: `[1,2,3]` |
+| `B` | String, default: `[1,2,3]` |
+
+### `[A] equals [B] (deep)`
+
+Whether two values are the same, comparing JSON arrays and objects at every depth. The order of the keys of an object does not matter; the order of the items of an array does. Text and numbers are compared as in the shallow block.
+
+| Property | Value |
+|---|---|
+| Type | Boolean |
+| Opcode | `deepEquals` |
+| `A` | String, default: `[1,[2,3]]` |
+| `B` | String, default: `[1,[2,3]]` |
+
+### `[A] equals [B] with [FUNCTION]`
+
+Whether two values are the same by a function that you choose, such as an anonymous function. The function receives two values and must return true or false. For two arrays, it receives the items at the same place, pair by pair, and stops at the first false; arrays of different lengths, and an array and another value, are not equal. Any other two values are given to the function as they are. When the function fails, the block reports false and `last function error` has the reason.
+
+| Property | Value |
+|---|---|
+| Type | Boolean |
+| Opcode | `equalsWithFunction` |
+| `A` | String, default: `[1,2,3]` |
+| `B` | String, default: `[1,2,3]` |
+| `FUNCTION` | String, default: ``, choices: the functions this sprite can call |
+
+### `list [NAME] as array`
+
+Reports a Scratch list as a JSON array, for the blocks that take an array. Items that read as a number, true, false, or a JSON array or object become one; any other item is text, including 007 and 1.0.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `listAsArray` |
+| `NAME` | String, default: ``, choices: the functions this sprite can call |
+
 ### `start function [NAME] with [ARGS]`
 
 Starts a function without waiting and reports a promise reference as JSON text.
@@ -775,6 +820,41 @@ Differences from JavaScript:
 - "Not found" is empty text. Use `findIndex` to tell it from an item that is empty text.
 
 The earlier `map`, `filter`, and `reduce` blocks keep working. Only the new blocks accept a function value, so that saved projects keep their shape.
+
+## Comparing values
+
+The `=` of Scratch ignores the case of letters and cannot compare lists or arrays by their contents. These blocks let you choose how to compare.
+
+| Block | What it compares |
+|---|---|
+| `[A] equals [B] (shallow)` | One level of arrays and objects. An array or object inside is not equal to another, even with the same contents |
+| `[A] equals [B] (deep)` | Every level of arrays and objects |
+| `[A] equals [B] with [FUNCTION]` | What the function decides. For two arrays, it receives the items at the same place, pair by pair |
+
+| A | B | Shallow | Deep |
+|---|---|---|---|
+| `Apple` | `apple` | false | false |
+| the number `3` | the text `3` | true | true |
+| `1.0` | `1` | false | false |
+| `[1,2]` | `[1,2]` | true | true |
+| `[1,[2]]` | `[1,[2]]` | false | true |
+| `{"a":1,"b":2}` | `{"b":2,"a":1}` | true | true |
+
+Give a Scratch list to them with `list [NAME] as array`. The block of the list itself reports its items as one text, so it does not compare correctly.
+
+```text
+<(list [answers] as array) equals (list [expected] as array) (deep)>
+```
+
+To decide yourself, plug in an anonymous function. This one takes numbers less than 0.1 apart as the same:
+
+```text
+<[1,2] equals [1.05,2] with (anonymous function [a,b]
+  return <([abs] of ((function argument [a]) - (function argument [b]))) < (0.1)>
+)>
+```
+
+`includes` and `indexOf` tell the number `1` in JSON from the text `"1"`. The shallow and deep blocks do not.
 
 ## Building a schema from blocks
 

@@ -13,8 +13,32 @@ var extensionConfig = {
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 function applyToList(request) {
 	const items = parseList(request.list, request.previousError);
-	const names = argumentNames(request);
+	const names = argumentNames(request.operation, request.definition);
 	return run(methodFor(request, items), ({ values }) => request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
+}
+/**
+* Gives the function the items of two arrays in pairs, up to the first pair that differs. Arrays of different
+* lengths, and an array and another value, differ without a call. Two other values are given as they are.
+*/
+function compareWith(request) {
+	const { left, right, definition } = request;
+	const names = argumentNames("equals", definition);
+	const method = function* () {
+		const lists = Array.isArray(left) && Array.isArray(right);
+		if (!lists && (Array.isArray(left) || Array.isArray(right))) return false;
+		const pairs = lists ? [left, right] : [[left], [right]];
+		if (pairs[0].length !== pairs[1].length) return false;
+		for (const [index, item] of pairs[0].entries()) {
+			const result = yield {
+				values: [item, pairs[1][index]],
+				where: lists ? `Item ${index} (from 0)` : ""
+			};
+			if (typeof result !== "boolean") throw new Error(`equals needs true or false from ${definition.name}, not ${JSON.stringify(result ?? null)}.`);
+			if (!result) return false;
+		}
+		return true;
+	};
+	return run(method(), ({ values }) => request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
 }
 function methodFor(request, items) {
 	const { operation, initial, definition: { name } } = request;
@@ -196,10 +220,11 @@ function parseList(text, previousError = "") {
 var GIVEN = {
 	reduce: [2, "the result so far and an item"],
 	reduceRight: [2, "the result so far and an item"],
-	toSorted: [2, "two items to compare"]
+	toSorted: [2, "two items to compare"],
+	equals: [2, "two values to compare"]
 };
 /** The first two arguments of the function, in the order of its definition. */
-function argumentNames({ operation, definition: { name, parameters } }) {
+function argumentNames(operation, { name, parameters }) {
 	const { properties, required } = parameters;
 	const names = typeof properties === "object" && properties !== null ? Object.keys(properties) : [];
 	const [needed, given] = GIVEN[operation] ?? [1, "an item and its number"];
@@ -240,8 +265,8 @@ function validateValue(value, rule, path) {
 		const types = Array.isArray(rule.type) ? rule.type : [rule.type];
 		if (!types.some((type) => matchesType(value, type))) return [`${path} must be ${types.join(" or ")}`];
 	}
-	if (Array.isArray(rule.enum) && !rule.enum.some((candidate) => deepEqual(candidate, value))) errors.push(`${path} must be one of ${rule.enum.map((item) => JSON.stringify(item)).join(", ")}`);
-	if ("const" in rule && !deepEqual(rule.const, value)) errors.push(`${path} must be ${JSON.stringify(rule.const)}`);
+	if (Array.isArray(rule.enum) && !rule.enum.some((candidate) => deepEqual$1(candidate, value))) errors.push(`${path} must be one of ${rule.enum.map((item) => JSON.stringify(item)).join(", ")}`);
+	if ("const" in rule && !deepEqual$1(rule.const, value)) errors.push(`${path} must be ${JSON.stringify(rule.const)}`);
 	if (typeof value === "number") {
 		if (typeof rule.minimum === "number" && value < rule.minimum) errors.push(`${path} must be >= ${rule.minimum}`);
 		if (typeof rule.maximum === "number" && value > rule.maximum) errors.push(`${path} must be <= ${rule.maximum}`);
@@ -333,7 +358,7 @@ function matchesType(value, type) {
 		default: return false;
 	}
 }
-function deepEqual(left, right) {
+function deepEqual$1(left, right) {
 	return JSON.stringify(left) === JSON.stringify(right);
 }
 function asRecord$3(value) {
@@ -1416,6 +1441,56 @@ function offerCallBlocks(runtime, port) {
 	};
 }
 //#endregion
+//#region src/equality.ts
+/**
+* Whether two values of blocks are the same.
+*
+* A project cannot see whether a value is the number 3 or the text "3", and the VM changes one into the other
+* on its own, so numbers, true and false are compared by the text they show. That text has to be the same to
+* the letter: "Apple" is not "apple", and "1.0" is not "1".
+*/
+/** An array or an object from JSON text; anything else stays the text it is. */
+function readCompared(text) {
+	const value = parseJsonOrText(text);
+	return isNested(value) ? value : text;
+}
+/**
+* An item of a Scratch list as an array holds it. Only text that a number shows itself becomes one, so that
+* "007" and the digits of a long identification number stay as they are.
+*/
+function readItem(text) {
+	const value = parseJsonOrText(text);
+	return isNested(value) || typeof value === "boolean" || typeof value === "number" && String(value) === text ? value : text;
+}
+/** Compares arrays and objects at every depth. The order of the keys of an object does not matter. */
+function deepEqual(left, right) {
+	return sameDeep(readCompared(left), readCompared(right));
+}
+/**
+* Compares one level of arrays and objects. As in JavaScript, where two arrays made separately are not the
+* same, an array or object inside is never equal to another: JSON text has no identity to compare.
+*/
+function shallowEqual(left, right) {
+	return sameContents(readCompared(left), readCompared(right), sameText);
+}
+function sameDeep(left, right) {
+	return sameContents(left, right, sameDeep);
+}
+function sameContents(left, right, same) {
+	if (!isNested(left) || !isNested(right)) return sameText(left, right);
+	if (Array.isArray(left) || Array.isArray(right)) return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => same(item, right[index]));
+	const keys = Object.keys(left);
+	return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && same(left[key], right[key]));
+}
+function sameText(left, right) {
+	if (isNested(left) || isNested(right)) return false;
+	if (left === null || right === null) return left === right;
+	return String(left) === String(right);
+}
+function isNested(value) {
+	return typeof value === "object" && value !== null;
+}
+//#endregion
 //#region src/definition-block-port.ts
 /**
 * Where an editor finds, on the VM's runtime, how to make the hats that show their arguments as blocks.
@@ -1618,6 +1693,10 @@ var japaneseLabels = {
 	arrayCopyWithin: "[LIST] の [TARGET] 番以降に [START] 番から [END] 番の手前までを写す（copyWithin）",
 	arrayFromValue: "[VALUE] から配列を作る（Array.from）",
 	arrayIsArray: "[VALUE] が配列である（isArray）",
+	shallowEquals: "[A] と [B] が等しい（シャロー）",
+	deepEquals: "[A] と [B] が等しい（ディープ）",
+	equalsWithFunction: "[A] と [B] が等しい 判定 [FUNCTION]",
+	listAsArray: "リスト [NAME] の配列",
 	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
 	awaitResult: "[PROMISE] の結果を待つ",
 	awaitAll: "[PROMISES] のすべての結果を待つ",
@@ -1631,7 +1710,8 @@ var japaneseMenuTexts = {
 	"this sprite only": "このスプライトのみ",
 	"all at once": "一気に",
 	"frame by frame": "画面を更新しながら",
-	"(no functions)": "（関数がありません）"
+	"(no functions)": "（関数がありません）",
+	"(no lists)": "（リストがありません）"
 };
 /** The inputs of the definition form, named as in the label of `define function`. */
 var japaneseInputLabels = {
@@ -2887,6 +2967,74 @@ var block_definitions_default = {
 			} }
 		},
 		{
+			"opcode": "shallowEquals",
+			"blockType": "BOOLEAN",
+			"text": "[A] equals [B] (shallow)",
+			"description": "Whether two values are the same, comparing one level of JSON arrays and objects. Text must be the same to the letter, so Apple and apple differ, and so do 1.0 and 1. The number 3 and the text \"3\" are the same, because a project cannot see the difference. As in JavaScript, an array or object inside another is never equal to one made separately, so [[1]] and [[1]] differ; use the deep block for those.",
+			"descriptionJa": "2つの値が等しいかを、JSON配列とオブジェクトの1段目だけを比べて返します。文字は大文字小文字も含めて同じでなければならず、Appleとapple、1.0と1は等しくありません。数の3と文字の\"3\"は、作品の中では見分けられないので等しいとみなします。中に入った配列やオブジェクトは、JavaScriptで別々に作ったものと同じく等しくなりません。[[1]]と[[1]]も等しくないので、その場合はディープのブロックを使います。",
+			"arguments": {
+				"A": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"B": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				}
+			}
+		},
+		{
+			"opcode": "deepEquals",
+			"blockType": "BOOLEAN",
+			"text": "[A] equals [B] (deep)",
+			"description": "Whether two values are the same, comparing JSON arrays and objects at every depth. The order of the keys of an object does not matter; the order of the items of an array does. Text and numbers are compared as in the shallow block.",
+			"descriptionJa": "2つの値が等しいかを、JSON配列とオブジェクトの中まで、すべての段を比べて返します。オブジェクトのキーの順番は問いません。配列の項目の順番は問います。文字と数の比べ方は、シャローのブロックと同じです。",
+			"arguments": {
+				"A": {
+					"type": "STRING",
+					"defaultValue": "[1,[2,3]]"
+				},
+				"B": {
+					"type": "STRING",
+					"defaultValue": "[1,[2,3]]"
+				}
+			}
+		},
+		{
+			"opcode": "equalsWithFunction",
+			"blockType": "BOOLEAN",
+			"text": "[A] equals [B] with [FUNCTION]",
+			"description": "Whether two values are the same by a function that you choose, such as an anonymous function. The function receives two values and must return true or false. For two arrays, it receives the items at the same place, pair by pair, and stops at the first false; arrays of different lengths, and an array and another value, are not equal. Any other two values are given to the function as they are. When the function fails, the block reports false and `last function error` has the reason.",
+			"descriptionJa": "2つの値が等しいかを、無名関数など、選んだ関数で判定します。関数は2つの値を受け取り、真か偽を返す必要があります。配列どうしなら、同じ位置の項目を1組ずつ渡し、偽が返ったところで止まります。長さの違う配列や、配列とほかの値は等しくありません。それ以外は、2つの値をそのまま関数に渡します。関数が失敗すると偽を返し、理由は`last function error`で読めます。",
+			"arguments": {
+				"A": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"B": {
+					"type": "STRING",
+					"defaultValue": "[1,2,3]"
+				},
+				"FUNCTION": {
+					"type": "STRING",
+					"defaultValue": "",
+					"menu": "functionValues"
+				}
+			}
+		},
+		{
+			"opcode": "listAsArray",
+			"blockType": "REPORTER",
+			"text": "list [NAME] as array",
+			"description": "Reports a Scratch list as a JSON array, for the blocks that take an array. Items that read as a number, true, false, or a JSON array or object become one; any other item is text, including 007 and 1.0.",
+			"descriptionJa": "Scratchのリストを、配列を受け取るブロックに渡せるJSON配列にして返します。数、true、false、JSONの配列やオブジェクトと読める項目はその値になります。007や1.0を含め、ほかの項目は文字です。",
+			"arguments": { "NAME": {
+				"type": "STRING",
+				"defaultValue": "",
+				"menu": "listNames"
+			} }
+		},
+		{
 			"opcode": "startFunction",
 			"blockType": "REPORTER",
 			"text": "start function [NAME] with [ARGS]",
@@ -3024,6 +3172,10 @@ var block_definitions_default = {
 		"functionValues": {
 			"acceptReporters": true,
 			"items": "functionMenu"
+		},
+		"listNames": {
+			"acceptReporters": false,
+			"items": "listMenu"
 		},
 		"arrayFunctionMethods": {
 			"acceptReporters": false,
@@ -4116,6 +4268,44 @@ var NamedFunctionsExtension = class {
 	arrayIsArray(args) {
 		return isArray(this.scratch.Cast.toString(args.VALUE));
 	}
+	shallowEquals(args) {
+		return shallowEqual(this.scratch.Cast.toString(args.A), this.scratch.Cast.toString(args.B));
+	}
+	deepEquals(args) {
+		return deepEqual(this.scratch.Cast.toString(args.A), this.scratch.Cast.toString(args.B));
+	}
+	/** Compares with a function. Reports false, and the reason in `last function error`, when it fails. */
+	equalsWithFunction(args, util) {
+		const result = this.withFunction(args, util, (shared) => compareWith({
+			...shared,
+			left: readItem(this.scratch.Cast.toString(args.A)),
+			right: readItem(this.scratch.Cast.toString(args.B))
+		}));
+		return result instanceof Promise ? result.then((value) => value === true) : result === true;
+	}
+	/** A Scratch list as a JSON array, which the blocks here take. */
+	listAsArray(args, util) {
+		return this.guard("", () => {
+			const name = this.scratch.Cast.toString(args.NAME);
+			const list = (util?.thread?.target)?.lookupVariableByNameAndType?.(name, "list");
+			if (!list || !Array.isArray(list.value)) throw new Error(`There is no list called ${JSON.stringify(name)}.`);
+			return JSON.stringify(list.value.map((item) => readItem(this.scratch.Cast.toString(item))));
+		});
+	}
+	/** The lists a script of the edited sprite can use. */
+	listMenu(targetId) {
+		const target = (targetId ? this.runtime.getTargetById?.(targetId) : void 0) ?? this.runtime.getEditingTarget?.();
+		const names = /* @__PURE__ */ new Set();
+		for (const owner of [target, this.runtime.targets.find(({ isStage }) => isStage)]) for (const { type, name } of Object.values(owner?.variables ?? {})) if (type === "list") names.add(name);
+		if (names.size === 0) return [{
+			text: this.menuText("(no lists)"),
+			value: ""
+		}];
+		return [...names].sort((left, right) => left.localeCompare(right)).map((name) => ({
+			text: name,
+			value: name
+		}));
+	}
 	/** A function as a value: JSON text that a variable can hold and every block here can call. */
 	functionReference(args, util) {
 		return this.guard("", () => JSON.stringify(this.functions.reference(this.scratch.Cast.toString(args.FUNCTION), util?.thread?.target)));
@@ -4246,17 +4436,23 @@ var NamedFunctionsExtension = class {
 		return this.settleCall(() => this.functions.callNow(this.scratch.Cast.toString(nameArg), parseArguments(this.scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
 	}
 	applyFunction(operation, args, util) {
+		return this.withFunction(args, util, (shared) => applyToList({
+			...shared,
+			operation,
+			list: this.scratch.Cast.toString(args.LIST),
+			previousError: this.lastErrorMessage,
+			...(operation === "reduce" || operation === "reduceRight") && "INITIAL" in args ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {}
+		}));
+	}
+	/** Runs a block that calls the function in its input FUNCTION once or more. */
+	withFunction(args, util, start) {
 		return this.settleCall(() => {
 			const name = this.scratch.Cast.toString(args.FUNCTION).trim();
 			const caller = util?.thread;
 			const options = caller ? { caller } : {};
 			const definition = this.functions.resolve(name, caller?.target)?.definition;
 			if (!definition) return this.functions.callNow(name, {}, options);
-			return applyToList({
-				operation,
-				list: this.scratch.Cast.toString(args.LIST),
-				previousError: this.lastErrorMessage,
-				...(operation === "reduce" || operation === "reduceRight") && "INITIAL" in args ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {},
+			return start({
 				definition,
 				call: (callArguments) => this.functions.callNow(name, callArguments, options),
 				nextFrame: () => this.nextFrame(),

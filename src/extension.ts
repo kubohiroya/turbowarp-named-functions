@@ -1,4 +1,4 @@
-import {applyToList, parseList, type ArrayOperation} from './array-functions.js';
+import {applyToList, compareWith, parseList, type ArrayFunctionRequest, type ArrayOperation} from './array-functions.js';
 import {
   arrayFrom, copyWithin, fill, includes, isArray, plainMethod, searchFrom, slice, toSpliced, valueMethod, withItem
 } from './array-methods.js';
@@ -14,6 +14,7 @@ import {
   type ShownArgument,
   type DefinitionValues
 } from './definition-block.js';
+import {deepEqual, readItem, shallowEqual} from './equality.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
 import {offerFunctionValues} from './function-value-port.js';
@@ -64,6 +65,14 @@ interface BlockDefinition {
   shape?: 'square';
   /** The value depends on the script that asks, so a monitor on the stage would have nothing to show. */
   disableMonitor?: boolean;
+}
+
+/** What a sprite or the stage tells about its variables and lists. */
+interface VariableHolder {
+  /** By id, without those for all sprites. */
+  variables?: Record<string, {name: string; type: string}>;
+  /** Also finds those for all sprites. */
+  lookupVariableByNameAndType?(name: string, type: string): {value: unknown} | null | undefined;
 }
 
 interface MenuDefinition {
@@ -548,6 +557,49 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return isArray(this.scratch.Cast.toString(args.VALUE));
   }
 
+  // ---- equality ------------------------------------------------------------------------------
+
+  // These two cannot fail, so they leave the error of a block inside them to be read.
+  public shallowEquals(args: Args): boolean {
+    return shallowEqual(this.scratch.Cast.toString(args.A), this.scratch.Cast.toString(args.B));
+  }
+
+  public deepEquals(args: Args): boolean {
+    return deepEqual(this.scratch.Cast.toString(args.A), this.scratch.Cast.toString(args.B));
+  }
+
+  /** Compares with a function. Reports false, and the reason in `last function error`, when it fails. */
+  public equalsWithFunction(args: Args, util?: Util): boolean | Promise<boolean> {
+    const result = this.withFunction(args, util, (shared) => compareWith({
+      ...shared,
+      left: readItem(this.scratch.Cast.toString(args.A)),
+      right: readItem(this.scratch.Cast.toString(args.B))
+    }));
+    return result instanceof Promise ? result.then((value) => value === true) : result === true;
+  }
+
+  /** A Scratch list as a JSON array, which the blocks here take. */
+  public listAsArray(args: Args, util?: Util): string {
+    return this.guard('', () => {
+      const name = this.scratch.Cast.toString(args.NAME);
+      const target = util?.thread?.target as VariableHolder | undefined;
+      const list = target?.lookupVariableByNameAndType?.(name, 'list');
+      if (!list || !Array.isArray(list.value)) throw new Error(`There is no list called ${JSON.stringify(name)}.`);
+      return JSON.stringify(list.value.map((item) => readItem(this.scratch.Cast.toString(item))));
+    });
+  }
+
+  /** The lists a script of the edited sprite can use. */
+  public listMenu(targetId?: string | null): Array<{text: string; value: string}> {
+    const target = (targetId ? this.runtime.getTargetById?.(targetId) : undefined) ?? this.runtime.getEditingTarget?.();
+    const names = new Set<string>();
+    for (const owner of [target, this.runtime.targets.find(({isStage}) => isStage)]) {
+      for (const {type, name} of Object.values((owner as VariableHolder | undefined)?.variables ?? {})) if (type === 'list') names.add(name);
+    }
+    if (names.size === 0) return [{text: this.menuText('(no lists)'), value: ''}];
+    return [...names].sort((left, right) => left.localeCompare(right)).map((name) => ({text: name, value: name}));
+  }
+
   /** A function as a value: JSON text that a variable can hold and every block here can call. */
   public functionReference(args: Args, util?: Util): string {
     return this.guard('', () =>
@@ -710,6 +762,21 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     args: Args,
     util?: Util
   ): string | number | boolean | Promise<string | number | boolean> {
+    return this.withFunction(args, util, (shared) => applyToList({
+      ...shared,
+      operation,
+      list: this.scratch.Cast.toString(args.LIST),
+      previousError: this.lastErrorMessage,
+      ...((operation === 'reduce' || operation === 'reduceRight') && 'INITIAL' in args ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {})
+    }));
+  }
+
+  /** Runs a block that calls the function in its input FUNCTION once or more. */
+  private withFunction(
+    args: Args,
+    util: Util | undefined,
+    start: (shared: Pick<ArrayFunctionRequest, 'definition' | 'call' | 'nextFrame' | 'isCallerRunning'>) => CallOutcome
+  ): string | number | boolean | Promise<string | number | boolean> {
     return this.settleCall(() => {
       const name = this.scratch.Cast.toString(args.FUNCTION).trim();
       const caller = util?.thread;
@@ -717,11 +784,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       const definition = this.functions.resolve(name, caller?.target)?.definition;
       // Not callable from here: the call itself fails, and says why.
       if (!definition) return this.functions.callNow(name, {}, options);
-      return applyToList({
-        operation,
-        list: this.scratch.Cast.toString(args.LIST),
-        previousError: this.lastErrorMessage,
-        ...((operation === 'reduce' || operation === 'reduceRight') && 'INITIAL' in args ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {}),
+      return start({
         definition,
         call: (callArguments) => this.functions.callNow(name, callArguments, options),
         nextFrame: () => this.nextFrame(),

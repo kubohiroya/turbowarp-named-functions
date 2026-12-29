@@ -121,6 +121,17 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     arrayCopyWithin(args: Args): string;
     arrayFromValue(args: Args): string;
     arrayIsArray(args: Args): boolean;
+    shallowEquals(args: Args): boolean;
+    deepEquals(args: Args): boolean;
+    /** Compares with a function. Reports false, and the reason in `last function error`, when it fails. */
+    equalsWithFunction(args: Args, util?: Util): boolean | Promise<boolean>;
+    /** A Scratch list as a JSON array, which the blocks here take. */
+    listAsArray(args: Args, util?: Util): string;
+    /** The lists a script of the edited sprite can use. */
+    listMenu(targetId?: string | null): Array<{
+        text: string;
+        value: string;
+    }>;
     /** A function as a value: JSON text that a variable can hold and every block here can call. */
     functionReference(args: Args, util?: Util): string;
     /** The function whose script is inside this block, as a value. The script does not run here. */
@@ -143,6 +154,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private registerEditors;
     private callByName;
     private applyFunction;
+    /** Runs a block that calls the function in its input FUNCTION once or more. */
+    private withFunction;
     private nextFrame;
     private fromList;
     private settleCall;
