@@ -469,6 +469,15 @@ functions.release();</code></pre>
             </ul>
           </article>
           <article class="reference-card">
+            <h3>値を比べる</h3>
+            <ul>
+              <li><strong>[A] と [B] が等しい（シャロー）</strong> 大文字小文字を区別し、配列とオブジェクトは1段目だけを比べます。</li>
+              <li><strong>[A] と [B] が等しい（ディープ）</strong> 中に入った配列とオブジェクトも、すべて比べます。</li>
+              <li><strong>[A] と [B] が等しい 判定 [FUNCTION]</strong> 無名関数など、選んだ関数で比べます。</li>
+              <li><strong>リスト [NAME] の配列</strong> Scratchのリストを、比較や配列のブロックに渡せる形にします。</li>
+            </ul>
+          </article>
+          <article class="reference-card">
             <h3>始めて、後で待つ</h3>
             <ul>
               <li><strong>関数 [NAME] を引数 [ARGS] で開始する</strong> すぐにプロミス参照を返します。</li>

@@ -250,4 +250,35 @@ describe.skipIf(!vmPath).each([
     const result = await run(set(sum), log(call(variable, '[4]')));
     expect(result.map(String)).toEqual(['10', '']);
   });
+
+  const equal = (kind: string, A: string | Block, B: string | Block, FUNCTION?: Block) => own(kind, {A, B, ...(FUNCTION && {FUNCTION})});
+  const list = (name: string): Block => own('listAsArray', {}, {NAME: [name, null]});
+
+  it('compares values, and Scratch lists as arrays', async () => {
+    const items = await run(log('3'), log(math('add', '1', '2')), log('007'), log('[1,{"a":2}]'), log(list('log')));
+    expect(items.at(-2)).toBe('[3,3,"007",[1,{"a":2}]]');
+    expect(await run(
+      log(equal('deepEquals', list('log'), '[]')),
+      log(equal('deepEquals', 'Apple', 'apple')),
+      log(equal('deepEquals', '3', math('add', '1', '2'))),
+      log(equal('deepEquals', '[1,[2]]', '[1,[2]]')),
+      log(equal('shallowEquals', '[1,[2]]', '[1,[2]]')),
+      log(equal('shallowEquals', '["a",2]', '["a",2]'))
+    )).toEqual([true, false, true, true, false, true, '']);
+  });
+
+  it('compares with an anonymous function', async () => {
+    // The = of Scratch ignores the case.
+    const loose = () => lambda('a,b', giveBack({op: 'operator_equals', inputs: {OPERAND1: argument('a'), OPERAND2: argument('b')}}));
+    const nested = lambda('a,b', giveBack(equal('deepEquals', argument('a'), argument('b'))));
+    expect(await run(
+      log(equal('equalsWithFunction', '["Apple",1]', '["apple",1]', loose())),
+      log(equal('equalsWithFunction', '["Apple",1]', '["apple",2]', loose())),
+      log(equal('equalsWithFunction', 'Apple', 'apple', loose())),
+      log(equal('equalsWithFunction', '[[1],{"a":[2]}]', '[[1],{"a":[2]}]', nested))
+    )).toEqual([true, false, true, true, '']);
+    expect(await run(log(equal('equalsWithFunction', '[1]', '[1]', lambda('a,b', giveBack('yes'))))))
+      .toEqual([false, 'Item 0 (from 0): equals needs true or false from anonymous function, not "yes".']);
+    expect(await run(log(equal('deepEquals', list('gone'), '[]')))).toEqual([false, 'There is no list called "gone".']);
+  });
 });

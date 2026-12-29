@@ -358,6 +358,20 @@
       "arguments": []
     },
     {
+      "opcode": "deepEquals",
+      "blockType": "BOOLEAN",
+      "arguments": [
+        {
+          "id": "A",
+          "type": "STRING"
+        },
+        {
+          "id": "B",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "defineFunction",
       "blockType": "HAT",
       "arguments": [
@@ -419,6 +433,25 @@
         {
           "id": "VERSION",
           "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "equalsWithFunction",
+      "blockType": "BOOLEAN",
+      "arguments": [
+        {
+          "id": "A",
+          "type": "STRING"
+        },
+        {
+          "id": "B",
+          "type": "STRING"
+        },
+        {
+          "id": "FUNCTION",
+          "type": "STRING",
+          "menu": "functionValues"
         }
       ]
     },
@@ -507,6 +540,17 @@
       "opcode": "lastError",
       "blockType": "REPORTER",
       "arguments": []
+    },
+    {
+      "opcode": "listAsArray",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "NAME",
+          "type": "STRING",
+          "menu": "listNames"
+        }
+      ]
     },
     {
       "opcode": "mapList",
@@ -685,6 +729,20 @@
       ]
     },
     {
+      "opcode": "shallowEquals",
+      "blockType": "BOOLEAN",
+      "arguments": [
+        {
+          "id": "A",
+          "type": "STRING"
+        },
+        {
+          "id": "B",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "startFunction",
       "blockType": "REPORTER",
       "arguments": [
@@ -747,6 +805,10 @@
     {
       "id": "functionValues",
       "acceptReporters": true
+    },
+    {
+      "id": "listNames",
+      "acceptReporters": false
     },
     {
       "id": "presenceModes",

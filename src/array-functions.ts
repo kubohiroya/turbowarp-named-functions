@@ -45,10 +45,40 @@ type Method = Generator<Call, unknown, unknown>;
 /** Throws when the list or the function cannot be used; a failing item is a rejected outcome. */
 export function applyToList(request: ArrayFunctionRequest): CallOutcome {
   const items = parseList(request.list, request.previousError);
-  const names = argumentNames(request);
+  const names = argumentNames(request.operation, request.definition);
   return run(methodFor(request, items), ({values}) =>
     // Not a literal: an argument may be called `__proto__`.
     request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
+}
+
+/** Two values to compare with a function that returns true when they are the same. */
+export type CompareRequest = Omit<ArrayFunctionRequest, 'operation' | 'list' | 'previousError' | 'initial'> & {
+  left: unknown;
+  right: unknown;
+};
+
+/**
+ * Gives the function the items of two arrays in pairs, up to the first pair that differs. Arrays of different
+ * lengths, and an array and another value, differ without a call. Two other values are given as they are.
+ */
+export function compareWith(request: CompareRequest): CallOutcome {
+  const {left, right, definition} = request;
+  const names = argumentNames('equals', definition);
+  const method = function* (): Method {
+    const lists = Array.isArray(left) && Array.isArray(right);
+    if (!lists && (Array.isArray(left) || Array.isArray(right))) return false;
+    const pairs = lists ? [left as unknown[], right as unknown[]] : [[left], [right]];
+    if (pairs[0]!.length !== pairs[1]!.length) return false;
+    for (const [index, item] of pairs[0]!.entries()) {
+      const result = yield {values: [item, pairs[1]![index]], where: lists ? `Item ${index} (from 0)` : ''};
+      if (typeof result !== 'boolean') {
+        throw new Error(`equals needs true or false from ${definition.name}, not ${JSON.stringify(result ?? null)}.`);
+      }
+      if (!result) return false;
+    }
+    return true;
+  };
+  return run(method(), ({values}) => request.call(Object.fromEntries(names.map((name, at) => [name, values[at]]))), request);
 }
 
 function methodFor(request: ArrayFunctionRequest, items: readonly unknown[]): Method {
@@ -235,14 +265,15 @@ export function parseList(text: string, previousError = ''): unknown[] {
   return list;
 }
 
-const GIVEN: Partial<Record<ArrayOperation, [number, string]>> = {
+const GIVEN: Partial<Record<ArrayOperation | 'equals', [number, string]>> = {
   reduce: [2, 'the result so far and an item'],
   reduceRight: [2, 'the result so far and an item'],
-  toSorted: [2, 'two items to compare']
+  toSorted: [2, 'two items to compare'],
+  equals: [2, 'two values to compare']
 };
 
 /** The first two arguments of the function, in the order of its definition. */
-function argumentNames({operation, definition: {name, parameters}}: ArrayFunctionRequest): string[] {
+function argumentNames(operation: ArrayOperation | 'equals', {name, parameters}: ArrayFunctionRequest['definition']): string[] {
   const {properties, required} = parameters as {properties?: unknown; required?: unknown};
   const names = typeof properties === 'object' && properties !== null ? Object.keys(properties) : [];
   const [needed, given] = GIVEN[operation] ?? [1, 'an item and its number'];

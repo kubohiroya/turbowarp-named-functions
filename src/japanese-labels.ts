@@ -43,6 +43,10 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   arrayCopyWithin: '[LIST] の [TARGET] 番以降に [START] 番から [END] 番の手前までを写す（copyWithin）',
   arrayFromValue: '[VALUE] から配列を作る（Array.from）',
   arrayIsArray: '[VALUE] が配列である（isArray）',
+  shallowEquals: '[A] と [B] が等しい（シャロー）',
+  deepEquals: '[A] と [B] が等しい（ディープ）',
+  equalsWithFunction: '[A] と [B] が等しい 判定 [FUNCTION]',
+  listAsArray: 'リスト [NAME] の配列',
   startFunction: '関数 [NAME] を引数 [ARGS] で開始する',
   awaitResult: '[PROMISE] の結果を待つ',
   awaitAll: '[PROMISES] のすべての結果を待つ',
@@ -57,7 +61,8 @@ export const japaneseMenuTexts: Readonly<Record<string, string>> = {
   'this sprite only': 'このスプライトのみ',
   'all at once': '一気に',
   'frame by frame': '画面を更新しながら',
-  '(no functions)': '（関数がありません）'
+  '(no functions)': '（関数がありません）',
+  '(no lists)': '（リストがありません）'
 };
 
 /** The inputs of the definition form, named as in the label of `define function`. */
