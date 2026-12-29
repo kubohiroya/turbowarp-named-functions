@@ -19,11 +19,23 @@ interface IconLike {
   iconGroup_?: Element | null;
   isVisible(): boolean;
   setVisible(visible: boolean): void;
+  updateColour?(): void;
+  bubble_?: BubbleLike | null;
+}
+interface BubbleLike {
+  setColour?(colour: string): void;
+  getBubbleSize?(): {width: number; height: number};
+  setBubbleSize?(width: number, height: number): void;
+  content_?: SVGTextElement | null;
 }
 
 /** Keeps the warnings of this extension apart from those of others on the same block. */
 const WARNING_ID = 'kubohiroyanamedfunctions';
 const DELAY_MS = 100;
+/** The colours of an open warning. Both are set, as a dark theme makes the text of the editor light. */
+const BACKGROUND = '#fff7d6';
+const TEXT = '#1f2430';
+const LINE_HEIGHT_EM = 1.4;
 
 export interface BlockWarnings {
   /** Reads the warnings again soon. One edit can report several changes. */
@@ -84,7 +96,10 @@ function setText(block: BlockLike, text: string | null): void {
   try {
     const before = block.warning;
     block.setWarningText!(text, WARNING_ID);
-    if (block.warning && block.warning !== before) openWithoutRunning(block.warning);
+    if (block.warning && block.warning !== before) {
+      openWithoutRunning(block.warning);
+      makeReadable(block.warning);
+    }
   } catch {
     // The block was deleted.
   } finally {
@@ -98,4 +113,20 @@ function openWithoutRunning(icon: IconLike): void {
   if (!group) return;
   for (const event of ['mousedown', 'pointerdown', 'touchstart']) group.addEventListener(event, (given) => given.stopPropagation());
   group.addEventListener('click', () => icon.setVisible(!icon.isVisible()));
+}
+
+/** The editor gives the bubble the colour of its block, which can be close to that of the text. It calls this when it opens one. */
+function makeReadable(icon: IconLike): void {
+  icon.updateColour = () => {
+    const bubble = icon.bubble_;
+    if (!bubble) return;
+    bubble.setColour?.(BACKGROUND);
+    const text = bubble.content_;
+    if (!text?.style) return;
+    text.style.fill = TEXT;
+    const before = text.getBBox().height;
+    for (const line of [...text.children].slice(1)) line.setAttribute('dy', `${LINE_HEIGHT_EM}em`);
+    const size = bubble.getBubbleSize?.();
+    if (size) bubble.setBubbleSize?.(size.width, size.height + text.getBBox().height - before);
+  };
 }
