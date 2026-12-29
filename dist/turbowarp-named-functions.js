@@ -4711,6 +4711,10 @@ function offerBlockNotes(runtime, port) {
 /** Keeps the warnings of this extension apart from those of others on the same block. */
 var WARNING_ID = "kubohiroyanamedfunctions";
 var DELAY_MS = 100;
+/** The colours of an open warning. Both are set, as a dark theme makes the text of the editor light. */
+var BACKGROUND = "#fff7d6";
+var TEXT = "#1f2430";
+var LINE_HEIGHT_EM = 1.4;
 /** `read` gives the texts for the sprite that is edited, by block id. */
 function showBlockWarnings(blockly, read) {
 	const workspace = () => blockly?.getMainWorkspace?.();
@@ -4759,7 +4763,10 @@ function setText(block, text) {
 	try {
 		const before = block.warning;
 		block.setWarningText(text, WARNING_ID);
-		if (block.warning && block.warning !== before) openWithoutRunning(block.warning);
+		if (block.warning && block.warning !== before) {
+			openWithoutRunning(block.warning);
+			makeReadable(block.warning);
+		}
 	} catch {} finally {
 		delete block.bumpNeighbours_;
 	}
@@ -4774,6 +4781,21 @@ function openWithoutRunning(icon) {
 		"touchstart"
 	]) group.addEventListener(event, (given) => given.stopPropagation());
 	group.addEventListener("click", () => icon.setVisible(!icon.isVisible()));
+}
+/** The editor gives the bubble the colour of its block, which can be close to that of the text. It calls this when it opens one. */
+function makeReadable(icon) {
+	icon.updateColour = () => {
+		const bubble = icon.bubble_;
+		if (!bubble) return;
+		bubble.setColour?.(BACKGROUND);
+		const text = bubble.content_;
+		if (!text?.style) return;
+		text.style.fill = TEXT;
+		const before = text.getBBox().height;
+		for (const line of [...text.children].slice(1)) line.setAttribute("dy", `${LINE_HEIGHT_EM}em`);
+		const size = bubble.getBubbleSize?.();
+		if (size) bubble.setBubbleSize?.(size.width, size.height + text.getBBox().height - before);
+	};
 }
 //#endregion
 //#region src/closures.ts

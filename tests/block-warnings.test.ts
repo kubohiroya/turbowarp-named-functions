@@ -61,6 +61,25 @@ it('follows what is wrong, without moving other scripts', () => {
   expect(listeners.size).toBe(0);
 });
 
+it('opens in its own colours instead of those of the block', () => {
+  const {blockly, workspace} = editor('a');
+  const lines = [{setAttribute: vi.fn()}, {setAttribute: vi.fn()}];
+  const text = {style: {fill: ''}, children: lines, getBBox: () => ({height: lines[1]!.setAttribute.mock.calls.length ? 34 : 30})};
+  const bubble = {setColour: vi.fn(), getBubbleSize: () => ({width: 100, height: 42}), setBubbleSize: vi.fn(), content_: text};
+  const icon = {isVisible: () => true, setVisible: vi.fn(), updateColour: () => bubble.setColour('#ff6680'), bubble_: null as typeof bubble | null};
+  Object.assign(workspace.blocks.get('a')!, {setWarningText(this: {warning?: unknown}) { this.warning = icon; }});
+  showBlockWarnings(blockly, () => new Map([['a', 'one\ntwo']]));
+  vi.runAllTimers();
+  icon.updateColour();
+  expect(bubble.setColour).not.toHaveBeenCalled();
+  icon.bubble_ = bubble;
+  icon.updateColour();
+  expect(bubble.setColour.mock.calls).toEqual([['#fff7d6']]);
+  expect(text.style.fill).toBe('#1f2430');
+  expect(lines[0]!.setAttribute).not.toHaveBeenCalled();
+  expect(bubble.setBubbleSize).toHaveBeenCalledWith(100, 46);
+});
+
 it('waits for the end of a drag', () => {
   const {blockly, text, workspace} = editor('a');
   workspace.dragging = true;
