@@ -43,6 +43,8 @@ export interface RuntimeThread {
   /** Where the running blocks are, when it is not the target: the palette has its own container. */
   blockContainer?: {_blocks: Record<string, SerializedBlock>};
   peekStack?(): string | null | undefined;
+  /** One of the `STATUS_*` constants of the VM's `Thread`. */
+  status?: number;
   /** Whether the compiler runs the thread. The VM sets it on every thread; false means the interpreter. */
   isCompiled?: boolean;
   /** Whether the VM already tried to compile the thread, successfully or not. */
@@ -67,6 +69,8 @@ export interface RuntimeLike {
   targets: RuntimeTarget[];
   getTargetById?(id: string): RuntimeTarget | undefined;
   threads: RuntimeThread[];
+  /** Set while a debugger watches the blocks. Nothing runs while it is paused. */
+  blockExecutionObserver?: {paused?: boolean} | null;
   /** The sprite or stage shown in the editor. */
   getEditingTarget?(): RuntimeTarget | null | undefined;
   extensionManager?: {refreshBlocks?(extensionId: string): Promise<unknown>};

@@ -6,8 +6,12 @@ import type { FunctionRunMode } from './function-registry.js';
  * With the thread execution port of the TurboWarp Plus VM, a call starts the function's own script
  * directly and runs it to completion inside the calling block, like a custom block that runs without
  * screen refresh. A function may call itself. The script returns to the sequencer only when it waits
- * (for a promise or a timer) or when calls nest deeper than `MAX_SYNC_DEPTH`; the call then settles
- * later. Beyond that depth calls keep working, one frame at a time.
+ * (for a promise or a timer) or when `MAX_SYNC_DEPTH` calls are on the JavaScript stack; the call then
+ * settles later. The sequencer starts such a script in the next frame, with the stack empty again.
+ *
+ * Every function up to a call that settles later waits for it. When it settles, they go on one after the
+ * other in the same frame, for as long as `RESUME_TIME_MS`. Leaving each to the sequencer would take a
+ * frame for each level of a deep recursion.
  *
  * The interpreter keeps the inputs it has evaluated in one object per block, shared by every thread. An
  * interpreted function that ran inside a call from an interpreted script, direct or through other
@@ -35,6 +39,8 @@ export interface FunctionDispatcherOptions {
     timeoutMs?: number;
     setTimer?: (callback: () => void, ms: number) => unknown;
     clearTimer?: (handle: unknown) => void;
+    /** The time in ms. */
+    now?: () => number;
 }
 /** Where a function's `define function` script is. */
 export interface FunctionScript {
@@ -67,12 +73,15 @@ export type CallOutcome = {
     promise: Promise<unknown>;
 };
 /**
- * Calls nested deeper than this run on later frames instead of inside the calling block, so deep
- * recursion cannot overflow the JavaScript stack.
+ * With this many calls on the JavaScript stack, one more starts in the next frame instead of inside the
+ * calling block. The stack must not overflow: a compiled script can swallow the error and go on with a
+ * wrong value.
  */
 export declare const MAX_SYNC_DEPTH = 128;
 /** Calls nested deeper than this within one frame start in the next one. */
 export declare const MAX_DEPTH_PER_FRAME = 50;
+/** How long functions go on after the calls they waited for, before the next frame, in ms. */
+export declare const RESUME_TIME_MS = 20;
 export declare function outcomeToPromise(outcome: CallOutcome): Promise<unknown>;
 export declare class FunctionDispatcher {
     private readonly runtime;
@@ -86,6 +95,12 @@ export declare class FunctionDispatcher {
     private readonly port;
     /** Interpreted scripts whose calling block is on the JavaScript stack right now. */
     private interpretedCallers;
+    /** Calls whose script is on the JavaScript stack right now. */
+    private callsOnStack;
+    /** Functions whose call has settled, waiting to go on. */
+    private readonly resumable;
+    private resuming;
+    private readonly now;
     private readonly timeoutMs;
     private readonly setTimer;
     private readonly clearTimer;
@@ -113,6 +128,14 @@ export declare class FunctionDispatcher {
     private startThread;
     /** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
     private runInsideCall;
+    private runOnStack;
+    /** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
+    private wakeCaller;
+    /**
+     * Runs in microtasks, so never inside a block or the sequencer. A function that is not ready, or that the
+     * time does not reach, is left to the sequencer, which goes on with it in the next frame.
+     */
+    private resumeCallers;
     private createInvocation;
     private armTimer;
     private afterStep;

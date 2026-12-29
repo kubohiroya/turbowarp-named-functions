@@ -8,8 +8,12 @@ import {validateAgainstSchema} from './schema-validator.js';
  * With the thread execution port of the TurboWarp Plus VM, a call starts the function's own script
  * directly and runs it to completion inside the calling block, like a custom block that runs without
  * screen refresh. A function may call itself. The script returns to the sequencer only when it waits
- * (for a promise or a timer) or when calls nest deeper than `MAX_SYNC_DEPTH`; the call then settles
- * later. Beyond that depth calls keep working, one frame at a time.
+ * (for a promise or a timer) or when `MAX_SYNC_DEPTH` calls are on the JavaScript stack; the call then
+ * settles later. The sequencer starts such a script in the next frame, with the stack empty again.
+ *
+ * Every function up to a call that settles later waits for it. When it settles, they go on one after the
+ * other in the same frame, for as long as `RESUME_TIME_MS`. Leaving each to the sequencer would take a
+ * frame for each level of a deep recursion.
  *
  * The interpreter keeps the inputs it has evaluated in one object per block, shared by every thread. An
  * interpreted function that ran inside a call from an interpreted script, direct or through other
@@ -38,6 +42,8 @@ export interface FunctionDispatcherOptions {
   timeoutMs?: number;
   setTimer?: (callback: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /** The time in ms. */
+  now?: () => number;
 }
 
 /** Where a function's `define function` script is. */
@@ -72,8 +78,9 @@ interface Invocation {
   args: unknown;
   returnSchema?: unknown;
   checkReturn?: (value: unknown) => string[];
-  /** 1 for a call from outside any function, and one more for each function it is made from. */
-  depth: number;
+  /** Thread of the calling block, once the call is left to settle later. */
+  waitingCaller: RuntimeThread | undefined;
+  runMode: FunctionRunMode;
   promise: Promise<unknown>;
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -87,13 +94,23 @@ interface Invocation {
 }
 
 /**
- * Calls nested deeper than this run on later frames instead of inside the calling block, so deep
- * recursion cannot overflow the JavaScript stack.
+ * With this many calls on the JavaScript stack, one more starts in the next frame instead of inside the
+ * calling block. The stack must not overflow: a compiled script can swallow the error and go on with a
+ * wrong value.
  */
 export const MAX_SYNC_DEPTH = 128;
 
 /** Calls nested deeper than this within one frame start in the next one. */
 export const MAX_DEPTH_PER_FRAME = 50;
+
+/** How long functions go on after the calls they waited for, before the next frame, in ms. */
+export const RESUME_TIME_MS = 20;
+
+/** `Thread.STATUS_RUNNING` of the VM. */
+const RUNNING = 0;
+
+/** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
+const MICROTASKS_TO_WAKE = 10;
 
 export function outcomeToPromise(outcome: CallOutcome): Promise<unknown> {
   if (outcome.state === 'fulfilled') return Promise.resolve(outcome.value);
@@ -111,6 +128,12 @@ export class FunctionDispatcher {
   private readonly port: ThreadExecutionPort | null;
   /** Interpreted scripts whose calling block is on the JavaScript stack right now. */
   private interpretedCallers = 0;
+  /** Calls whose script is on the JavaScript stack right now. */
+  private callsOnStack = 0;
+  /** Functions whose call has settled, waiting to go on. */
+  private readonly resumable: RuntimeThread[] = [];
+  private resuming = false;
+  private readonly now: () => number;
   private readonly timeoutMs: number | undefined;
   private readonly setTimer: (callback: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
@@ -124,6 +147,7 @@ export class FunctionDispatcher {
     this.timeoutMs = options.timeoutMs;
     this.setTimer = options.setTimer ?? ((callback, ms) => setTimeout(callback, ms));
     this.clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+    this.now = options.now ?? (() => performance.now());
     const port = runtime.getThreadExecutionPort?.();
     this.port = port?.version === 1 ? port : null;
     runtime.on('AFTER_EXECUTE', this.onAfterExecute);
@@ -148,17 +172,17 @@ export class FunctionDispatcher {
   public invokeNow(request: InvokeRequest): CallOutcome {
     const {caller} = request;
     const outer = caller && this.byThread.get(caller);
-    const depth = (outer?.depth ?? 0) + 1;
     const depthInFrame = outer?.frame === this.frame ? outer.depthInFrame + 1 : 1;
-    const invocation = this.createInvocation(request, depth, depthInFrame);
+    const invocation = this.createInvocation(request, depthInFrame);
     // A call that settles now is reported through the returned outcome, not the promise.
     invocation.promise.catch(() => undefined);
     this.running.add(invocation);
-    const runsInsideCall = this.port !== null && request.runMode !== 'frames' && depth <= MAX_SYNC_DEPTH;
+    const runsInsideCall = this.port !== null && request.runMode !== 'frames' && this.callsOnStack < MAX_SYNC_DEPTH;
     if (!runsInsideCall && depthInFrame > MAX_DEPTH_PER_FRAME) this.nextFrame.push({invocation, request});
     else this.run(invocation, request, runsInsideCall);
     if (invocation.outcome) return invocation.outcome;
     this.armTimer(invocation);
+    invocation.waitingCaller = caller;
     return {state: 'pending', promise: invocation.promise};
   }
 
@@ -227,15 +251,52 @@ export class FunctionDispatcher {
     }
     const interpretedCaller = caller?.isCompiled === false;
     if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
+    return this.runOnStack(port, thread, interpretedCaller);
+  }
+
+  private runOnStack(port: ThreadExecutionPort, thread: RuntimeThread, interpretedCaller: boolean): ReturnType<ThreadExecutionPort['runNow']> {
+    this.callsOnStack += 1;
     if (interpretedCaller) this.interpretedCallers += 1;
     try {
       return port.runNow(thread);
     } finally {
+      this.callsOnStack -= 1;
       if (interpretedCaller) this.interpretedCallers -= 1;
     }
   }
 
-  private createInvocation(request: InvokeRequest, depth: number, depthInFrame: number): Invocation {
+  /** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
+  private wakeCaller({waitingCaller}: Invocation): void {
+    if (!this.port || !waitingCaller || this.byThread.get(waitingCaller)?.runMode !== 'instant') return;
+    // A block of another extension can make a call and go on without waiting for it.
+    if (waitingCaller.status === RUNNING) return;
+    this.resumable.push(waitingCaller);
+    if (!this.resuming) void this.resumeCallers(this.port);
+  }
+
+  /**
+   * Runs in microtasks, so never inside a block or the sequencer. A function that is not ready, or that the
+   * time does not reach, is left to the sequencer, which goes on with it in the next frame.
+   */
+  private async resumeCallers(port: ThreadExecutionPort): Promise<void> {
+    this.resuming = true;
+    const start = this.now();
+    for (let thread = this.resumable.shift(); thread; thread = this.resumable.shift()) {
+      for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING; i++) await Promise.resolve();
+      // A stopped project has no invocation left for the thread.
+      const invocation = this.byThread.get(thread);
+      if (!invocation || thread.status !== RUNNING || !this.runtime.threads.includes(thread) ||
+        this.runtime.blockExecutionObserver?.paused || this.now() - start >= RESUME_TIME_MS) continue;
+      try {
+        if (this.runOnStack(port, thread, false) === 'done') this.settleWithValue(invocation, null);
+      } catch (error) {
+        this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+    this.resuming = false;
+  }
+
+  private createInvocation(request: InvokeRequest, depthInFrame: number): Invocation {
     let resolve: (value: unknown) => void = () => undefined;
     let reject: (error: Error) => void = () => undefined;
     const promise = new Promise<unknown>((resolvePromise, rejectPromise) => {
@@ -247,7 +308,8 @@ export class FunctionDispatcher {
       args: request.args,
       ...(request.returnSchema === undefined ? {} : {returnSchema: request.returnSchema}),
       ...(request.checkReturn ? {checkReturn: request.checkReturn} : {}),
-      depth,
+      waitingCaller: undefined,
+      runMode: request.runMode ?? 'instant',
       promise,
       resolve,
       reject,
@@ -299,6 +361,7 @@ export class FunctionDispatcher {
       invocation.outcome = {state: 'fulfilled', value};
       invocation.resolve(value);
     }
+    this.wakeCaller(invocation);
   }
 
   private settleWithValue(invocation: Invocation, value: unknown): void {
