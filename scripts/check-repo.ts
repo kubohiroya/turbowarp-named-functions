@@ -1,6 +1,12 @@
 import {access, readFile} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {
+  API_MANIFEST,
+  DISTRIBUTION_DESCRIPTOR,
+  assertDistributionPackage,
+  verifyExtensionDistribution
+} from '@kubohiroya/turbowarp-extension-manifest/distribution';
 
 interface PackageMetadata {
   name: string;
@@ -64,6 +70,7 @@ checkPackageMetadata();
 checkReadmes();
 checkLicense();
 checkGeneratedArtifacts();
+await checkDistributionDescriptor();
 await checkPackContents();
 
 if (errors.length > 0) {
@@ -178,6 +185,22 @@ function checkGeneratedArtifacts() {
   if (!readme.includes(expectedBundle)) errors.push(`README.md must document ${expectedBundle}`);
 }
 
+/** The same check an editor makes before it moves a project to this version. */
+async function checkDistributionDescriptor() {
+  try {
+    const {distribution} = await verifyExtensionDistribution(
+      JSON.parse(await readFile(`dist/${DISTRIBUTION_DESCRIPTOR}`, 'utf8')),
+      {
+        bundle: await readFile(`dist/${extractConfigValue('slug')}.js`),
+        api: await readFile(`dist/${API_MANIFEST}`)
+      }
+    );
+    assertDistributionPackage(distribution, packageMetadata);
+  } catch (error) {
+    errors.push(`dist/${DISTRIBUTION_DESCRIPTOR} must describe the built files: ${String(error)}`);
+  }
+}
+
 async function checkPackContents() {
   const {stdout} = await execFileAsync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json']);
   const [pack] = JSON.parse(stdout) as PackResult[];
@@ -191,6 +214,9 @@ async function checkPackContents() {
   }
   if (!files.has('dist/turbowarp-named-functions.js')) {
     errors.push('npm pack must include the generated extension bundle');
+  }
+  for (const file of [DISTRIBUTION_DESCRIPTOR, API_MANIFEST]) {
+    if (!files.has(`dist/${file}`)) errors.push(`npm pack must include dist/${file}`);
   }
   await access('pnpm-lock.yaml');
 }
