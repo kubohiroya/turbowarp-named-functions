@@ -1,3 +1,17 @@
+//#region src/function-id.ts
+var KEY = /^([0-9a-f]{32}):(.*)$/su;
+var isFunctionId = (value) => typeof value === "string" && /^[0-9a-f]{32}$/u.test(value);
+/** How to name a function where one is called: by its id when it has one. */
+var functionKey = ({ id, name }) => id === void 0 ? name : `${id}:${name}`;
+/** Null for a plain name. A name with a colon cannot be taken for one, as names without an id have none. */
+function readFunctionKey(text) {
+	const found = KEY.exec(text);
+	return found && {
+		id: found[1],
+		name: found[2]
+	};
+}
+//#endregion
 //#region src/block-literals.ts
 function readLiteralInput(block, blocks, inputName) {
 	const input = block.inputs?.[inputName];
@@ -191,6 +205,7 @@ function toFunctionRef(definition) {
 		$function: anonymousReferenceName(definition.blockId),
 		sprite: definition.targetName
 	};
+	if (definition.id !== void 0) return { $function: functionKey(definition) };
 	return definition.scope === "global" ? { $function: definition.name } : {
 		$function: definition.name,
 		sprite: definition.targetName
@@ -217,12 +232,14 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item } = asRecord$1(value) ?? {};
+	const { args, item, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
+	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop ? {
+	return named || loop || variables ? {
 		...named ? { args: named } : {},
-		...loop ? { item: loop } : {}
+		...loop ? { item: loop } : {},
+		...variables ? { scope: variables } : {}
 	} : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
@@ -234,7 +251,7 @@ function resolveFunctionRef(functions, ref, caller) {
 			runAs: caller
 		} : void 0;
 	}
-	const found = resolveFunction(functions, ref.$function);
+	const found = resolveFunction(functions, ref.$function, readFunctionKey(ref.$function) ? caller : void 0);
 	return found && (ref.sprite === void 0 || found.definition.targetName === ref.sprite) ? found : void 0;
 }
 /** Turns arguments given as a list into named ones, in the order of the definition. Extra ones are dropped. */
@@ -358,6 +375,7 @@ function readDefinitionValues(mutation) {
 	if (!saved) return null;
 	const text = (key) => typeof saved[key] === "string" ? saved[key] : "";
 	return {
+		...isFunctionId(saved.id) ? { id: saved.id } : {},
 		name: text("name"),
 		scope: saved.scope === "sprite" ? "sprite" : "global",
 		description: text("description"),
@@ -401,7 +419,7 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 	const functions = [];
 	const globals = /* @__PURE__ */ new Map();
 	for (const { definition, where } of scanned) {
-		if (definition.scope !== "global") continue;
+		if (definition.scope !== "global" || definition.id !== void 0) continue;
 		const previous = globals.get(definition.name);
 		if (previous !== void 0) {
 			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
@@ -412,7 +430,7 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 	}
 	const locals = /* @__PURE__ */ new Map();
 	for (const { definition, where } of scanned) {
-		if (definition.scope !== "sprite") continue;
+		if (definition.scope !== "sprite" || definition.id !== void 0) continue;
 		const global = globals.get(definition.name);
 		if (global !== void 0) {
 			errors.push(`${where}: function "${definition.name}" is already defined for all sprites in ${global}`);
@@ -426,6 +444,17 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 			continue;
 		}
 		own.set(definition.name, where);
+		functions.push(definition);
+	}
+	const tools = new Set(functions.filter(({ exportAs }) => exportAs === "tool").map(({ name }) => name));
+	for (const { definition, where } of scanned) {
+		if (definition.id === void 0) continue;
+		const { name, target, exportAs } = definition;
+		if (functions.some((other) => other.target === target && other.name === name) || exportAs === "tool" && tools.has(name)) {
+			errors.push(`${where}: function "${name}" is already defined`);
+			continue;
+		}
+		if (exportAs === "tool") tools.add(name);
 		functions.push(definition);
 	}
 	functions.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
@@ -476,6 +505,19 @@ function sameSprite(left, right) {
 * Without a caller (a call from outside the project), only global functions are visible.
 */
 function resolveFunction(functions, name, caller) {
+	const key = readFunctionKey(name);
+	if (key) {
+		const found = functions.find(({ id }) => id === key.id);
+		if (!found) return void 0;
+		if (found.scope === "global") return {
+			definition: found,
+			runAs: found.target
+		};
+		return caller && sameSprite(found.target, caller) ? {
+			definition: found,
+			runAs: caller
+		} : void 0;
+	}
 	if (caller) {
 		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === name && sameSprite(definition.target, caller));
 		if (own) return {
@@ -483,7 +525,8 @@ function resolveFunction(functions, name, caller) {
 			runAs: caller
 		};
 	}
-	const global = functions.find((definition) => definition.scope === "global" && definition.name === name);
+	const globals = functions.filter((definition) => definition.scope === "global" && definition.name === name);
+	const global = globals.find(({ id, target }) => id === void 0 || caller && sameSprite(target, caller)) ?? (globals.length === 1 ? globals[0] : void 0);
 	return global ? {
 		definition: global,
 		runAs: global.target
@@ -504,11 +547,13 @@ function toFunctionTools(functions) {
 function readDefinition(block, blocks, targetName, target, options) {
 	const values = readHat(block, blocks);
 	const name = values.name.trim();
-	if (!FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
+	const stored = readDefinitionValues(block.mutation);
+	const id = stored?.id;
+	if (id !== void 0 && name === "") throw new Error("a function needs a name");
+	if ((id === void 0 || stored?.exportAs === "tool") && !FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
 	const description = readHatText(block, blocks, "DESCRIPTION", "description").trim();
 	if (description.length > 1024) throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
 	const parameters = parseSchema(readHatText(block, blocks, "SCHEMA", "schema"), "args schema", true, options);
-	const stored = readDefinitionValues(block.mutation);
 	const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, "RETURNS");
 	const returns = returnsText === void 0 || returnsText.trim() === "" ? void 0 : parseSchema(returnsText, "returns schema", false, options);
 	const exportAs = (stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? "none")) === "tool" ? "tool" : "none";
@@ -517,6 +562,7 @@ function readDefinition(block, blocks, targetName, target, options) {
 	const { scope } = values;
 	if (exportAs === "tool" && scope !== "global") throw new Error("a function exported as a tool must be for all sprites");
 	return {
+		...id === void 0 ? {} : { id },
 		name,
 		scope,
 		description,
@@ -1034,7 +1080,9 @@ var DefinitionCatalog = class {
 		};
 		const functions = scanFunctionDefinitions(targets, this.hatOpcodes, this.schemaOpcodes ? { resolveSchema: (reference, label) => resolveSchemaReference(schemas.schemas, reference, label) } : {});
 		const byName = /* @__PURE__ */ new Map();
+		const byId = /* @__PURE__ */ new Map();
 		for (const definition of functions.functions) {
+			if (definition.id !== void 0 && !byId.has(definition.id)) byId.set(definition.id, definition);
 			const named = byName.get(definition.name);
 			if (named) named.push(definition);
 			else byName.set(definition.name, [definition]);
@@ -1042,7 +1090,8 @@ var DefinitionCatalog = class {
 		return {
 			functions,
 			schemas,
-			byName
+			byName,
+			byId
 		};
 	}
 };
@@ -1528,7 +1577,11 @@ var NamedFunctionsImpl = class {
 	}
 	/** Every function of the name that is called, whichever sprites can call it. */
 	named(callee) {
-		return this.catalog.current().byName.get(calleeName(callee)) ?? [];
+		const { byId, byName } = this.catalog.current();
+		const name = calleeName(callee);
+		const key = readFunctionKey(name);
+		const found = key && byId.get(key.id);
+		return key ? found ? [found] : [] : byName.get(name) ?? [];
 	}
 	lookup(ref) {
 		const id = typeof ref === "object" && ref !== null && typeof ref.$promise === "string" ? ref.$promise : void 0;
@@ -1575,8 +1628,10 @@ function resolveCallee(functions, callee, caller) {
 function unknownFunctionMessage(functions, callee, caller) {
 	const ref = readFunctionRef(callee);
 	if (ref && anonymousFunctionId(ref.$function) !== null) return "The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.";
-	const name = calleeName(callee);
-	const named = functions.filter((definition) => definition.name === name);
+	const key = readFunctionKey(calleeName(callee));
+	const name = key?.name ?? calleeName(callee);
+	const named = functions.filter((definition) => key ? definition.id === key.id : definition.name === name);
+	if (!key && named.length > 1 && named.every(({ id, scope }) => id !== void 0 && scope === "global")) return `Several sprites define a function ${name}. Choose one from the menu of a block.`;
 	const elsewhere = (ref?.sprite === void 0 ? void 0 : named.find(({ targetName }) => targetName === ref.sprite)) ?? named[0];
 	if (elsewhere && ref && caller && ref.sprite !== elsewhere.targetName && sameSprite(elsewhere.target, caller)) return `Function ${name} belongs to ${elsewhere.targetName}; a function value for it is ${JSON.stringify(toFunctionRef(elsewhere))}.`;
 	if (!elsewhere) return `Unknown function: ${name}`;

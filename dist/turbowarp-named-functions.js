@@ -3,7 +3,7 @@
 // Description: Named JSON functions that scripts can call by name, synchronously or asynchronously.
 // By: Hiroya Kubo
 // License: MPL-2.0
-// Version: 0.28.2
+// Version: 0.29.0
 // Package: @kubohiroya/turbowarp-named-functions
 // Repository: https://github.com/kubohiroya/turbowarp-named-functions
 
@@ -22,6 +22,23 @@ var extensionConfig = {
 	docsURI: "https://kubohiroya.github.io/turbowarp-named-functions/",
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
+//#endregion
+//#region src/function-id.ts
+var KEY = /^([0-9a-f]{32}):(.*)$/su;
+var isFunctionId = (value) => typeof value === "string" && /^[0-9a-f]{32}$/u.test(value);
+function newFunctionId() {
+	return Array.from(globalThis.crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+/** How to name a function where one is called: by its id when it has one. */
+var functionKey = ({ id, name }) => id === void 0 ? name : `${id}:${name}`;
+/** Null for a plain name. A name with a colon cannot be taken for one, as names without an id have none. */
+function readFunctionKey(text) {
+	const found = KEY.exec(text);
+	return found && {
+		id: found[1],
+		name: found[2]
+	};
+}
 //#endregion
 //#region src/block-literals.ts
 function readLiteralInput(block, blocks, inputName) {
@@ -230,6 +247,7 @@ function callShapeOf(definition) {
 		});
 	}
 	return {
+		...definition.id === void 0 ? {} : { id: definition.id },
 		name: definition.name,
 		parameters
 	};
@@ -263,6 +281,7 @@ function readCallShape(args, util) {
 		});
 	}
 	return {
+		...isFunctionId(saved.id) ? { id: saved.id } : {},
 		name: saved.name,
 		parameters
 	};
@@ -359,6 +378,7 @@ function readDefinitionValues(mutation) {
 	if (!saved) return null;
 	const text = (key) => typeof saved[key] === "string" ? saved[key] : "";
 	return {
+		...isFunctionId(saved.id) ? { id: saved.id } : {},
 		name: text("name"),
 		scope: saved.scope === "sprite" ? "sprite" : "global",
 		description: text("description"),
@@ -423,7 +443,7 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 	const functions = [];
 	const globals = /* @__PURE__ */ new Map();
 	for (const { definition, where } of scanned) {
-		if (definition.scope !== "global") continue;
+		if (definition.scope !== "global" || definition.id !== void 0) continue;
 		const previous = globals.get(definition.name);
 		if (previous !== void 0) {
 			errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
@@ -434,7 +454,7 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 	}
 	const locals = /* @__PURE__ */ new Map();
 	for (const { definition, where } of scanned) {
-		if (definition.scope !== "sprite") continue;
+		if (definition.scope !== "sprite" || definition.id !== void 0) continue;
 		const global = globals.get(definition.name);
 		if (global !== void 0) {
 			errors.push(`${where}: function "${definition.name}" is already defined for all sprites in ${global}`);
@@ -448,6 +468,17 @@ function scanFunctionDefinitions(targets, hatOpcode, options = {}) {
 			continue;
 		}
 		own.set(definition.name, where);
+		functions.push(definition);
+	}
+	const tools = new Set(functions.filter(({ exportAs }) => exportAs === "tool").map(({ name }) => name));
+	for (const { definition, where } of scanned) {
+		if (definition.id === void 0) continue;
+		const { name, target, exportAs } = definition;
+		if (functions.some((other) => other.target === target && other.name === name) || exportAs === "tool" && tools.has(name)) {
+			errors.push(`${where}: function "${name}" is already defined`);
+			continue;
+		}
+		if (exportAs === "tool") tools.add(name);
 		functions.push(definition);
 	}
 	functions.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
@@ -496,6 +527,8 @@ function fillMissingField(targets, hatOpcode, checked, name, value) {
 */
 function hasNameConflict(targets, hatOpcode, candidate) {
 	const name = candidate.name.trim();
+	const ownHat = candidate.target.blocks._blocks[candidate.blockId];
+	const hasId = readDefinitionValues(ownHat?.mutation)?.id !== void 0;
 	for (const target of targets) {
 		if (target.isOriginal === false) continue;
 		const blocks = target.blocks._blocks;
@@ -510,6 +543,7 @@ function hasNameConflict(targets, hatOpcode, candidate) {
 				continue;
 			}
 			if (other !== name) continue;
+			if ((hasId || readDefinitionValues(block.mutation)?.id !== void 0) && !sameSprite(target, candidate.target)) continue;
 			if (candidate.scope === "global" || otherScope === "global" || sameSprite(target, candidate.target)) return true;
 		}
 	}
@@ -525,6 +559,19 @@ function sameSprite(left, right) {
 * Without a caller (a call from outside the project), only global functions are visible.
 */
 function resolveFunction(functions, name, caller) {
+	const key = readFunctionKey(name);
+	if (key) {
+		const found = functions.find(({ id }) => id === key.id);
+		if (!found) return void 0;
+		if (found.scope === "global") return {
+			definition: found,
+			runAs: found.target
+		};
+		return caller && sameSprite(found.target, caller) ? {
+			definition: found,
+			runAs: caller
+		} : void 0;
+	}
 	if (caller) {
 		const own = functions.find((definition) => definition.scope === "sprite" && definition.name === name && sameSprite(definition.target, caller));
 		if (own) return {
@@ -532,7 +579,8 @@ function resolveFunction(functions, name, caller) {
 			runAs: caller
 		};
 	}
-	const global = functions.find((definition) => definition.scope === "global" && definition.name === name);
+	const globals = functions.filter((definition) => definition.scope === "global" && definition.name === name);
+	const global = globals.find(({ id, target }) => id === void 0 || caller && sameSprite(target, caller)) ?? (globals.length === 1 ? globals[0] : void 0);
 	return global ? {
 		definition: global,
 		runAs: global.target
@@ -553,11 +601,13 @@ function toFunctionTools(functions) {
 function readDefinition(block, blocks, targetName, target, options) {
 	const values = readHat(block, blocks);
 	const name = values.name.trim();
-	if (!FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
+	const stored = readDefinitionValues(block.mutation);
+	const id = stored?.id;
+	if (id !== void 0 && name === "") throw new Error("a function needs a name");
+	if ((id === void 0 || stored?.exportAs === "tool") && !FUNCTION_NAME_PATTERN.test(name)) throw new Error("function name must be 1-64 letters, digits, \"_\" or \"-\"");
 	const description = readHatText(block, blocks, "DESCRIPTION", "description").trim();
 	if (description.length > 1024) throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
 	const parameters = parseSchema(readHatText(block, blocks, "SCHEMA", "schema"), "args schema", true, options);
-	const stored = readDefinitionValues(block.mutation);
 	const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, "RETURNS");
 	const returns = returnsText === void 0 || returnsText.trim() === "" ? void 0 : parseSchema(returnsText, "returns schema", false, options);
 	const exportAs = (stored?.exportAs ?? String(block.fields?.EXPORT?.value ?? "none")) === "tool" ? "tool" : "none";
@@ -566,6 +616,7 @@ function readDefinition(block, blocks, targetName, target, options) {
 	const { scope } = values;
 	if (exportAs === "tool" && scope !== "global") throw new Error("a function exported as a tool must be for all sprites");
 	return {
+		...id === void 0 ? {} : { id },
 		name,
 		scope,
 		description,
@@ -738,6 +789,7 @@ function toFunctionRef(definition) {
 		$function: anonymousReferenceName(definition.blockId),
 		sprite: definition.targetName
 	};
+	if (definition.id !== void 0) return { $function: functionKey(definition) };
 	return definition.scope === "global" ? { $function: definition.name } : {
 		$function: definition.name,
 		sprite: definition.targetName
@@ -764,12 +816,14 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item } = asRecord$1(value) ?? {};
+	const { args, item, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
+	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop ? {
+	return named || loop || variables ? {
 		...named ? { args: named } : {},
-		...loop ? { item: loop } : {}
+		...loop ? { item: loop } : {},
+		...variables ? { scope: variables } : {}
 	} : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
@@ -781,7 +835,7 @@ function resolveFunctionRef(functions, ref, caller) {
 			runAs: caller
 		} : void 0;
 	}
-	const found = resolveFunction(functions, ref.$function);
+	const found = resolveFunction(functions, ref.$function, readFunctionKey(ref.$function) ? caller : void 0);
 	return found && (ref.sprite === void 0 || found.definition.targetName === ref.sprite) ? found : void 0;
 }
 /** Turns arguments given as a list into named ones, in the order of the definition. Extra ones are dropped. */
@@ -1104,7 +1158,7 @@ function parseList(text, previousError = "") {
 	if (!Array.isArray(list)) throw new Error("The list must be a JSON array, such as [1,2,3].");
 	return list;
 }
-var GIVEN = {
+var GIVEN$1 = {
 	reduce: [2, "the result so far and an item"],
 	reduceRight: [2, "the result so far and an item"],
 	toSorted: [2, "two items to compare"],
@@ -1114,7 +1168,7 @@ var GIVEN = {
 function argumentNames(operation, { name, parameters }) {
 	const { properties, required } = parameters;
 	const names = typeof properties === "object" && properties !== null ? Object.keys(properties) : [];
-	const [needed, given] = GIVEN[operation] ?? [1, "an item and its number"];
+	const [needed, given] = GIVEN$1[operation] ?? [1, "an item and its number"];
 	if (names.length < needed) throw new Error(`${operation} gives a function ${given}, but ${name} has ${names.length || "no"} argument${names.length === 1 ? "" : "s"}.`);
 	const missing = names.slice(2).filter((argument) => Array.isArray(required) && required.includes(argument));
 	if (missing.length > 0) throw new Error(`${operation} gives a function ${given}, but ${name} also needs ${missing.join(", ")}.`);
@@ -1674,7 +1728,10 @@ var CompiledCalls = class {
 	/** The function a block calls, by its name, or as `#` and the id of an anonymous function block. */
 	calleeOf(block, blocks) {
 		const { functionMenu: menu, opcodes } = this.options;
-		if (block.opcode === opcodes.callWithInputs) return readCallShape({ mutation: block.mutation }, void 0)?.name ?? null;
+		if (block.opcode === opcodes.callWithInputs) {
+			const shape = readCallShape({ mutation: block.mutation }, void 0);
+			return shape && functionKey(shape);
+		}
 		const named = ({ fields }, field) => {
 			const name = String(fields?.[field]?.value ?? "").trim();
 			return name === "" || name.startsWith("#") || name.startsWith("{") ? null : name;
@@ -2335,6 +2392,1176 @@ function offerSchemas(runtime, port) {
 		if (holder[SCHEMAS_PORT] === port) delete holder[SCHEMAS_PORT];
 	};
 }
+//#endregion
+//#region src/icons.ts
+/** Drawn in a box of 16 by 16, in the colour of the text beside it. */
+var PATHS = {
+	general: { d: "M2.5 2.5h5l6 6-5 5-6-6zM5.4 5.4h.01" },
+	event: {
+		d: "M9.2 1.5 3.5 9h3.7l-.9 5.5L12.5 7H8.6z",
+		filled: true
+	},
+	all: { d: "M6 7.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6M1.7 13.2c0-2.6 1.8-4 4.3-4s4.3 1.4 4.3 4M10.4 3.1a2.3 2.3 0 0 1 0 4.2M11.7 9.5c1.6.5 2.6 1.8 2.6 3.7" },
+	sprite: { d: "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M3.3 13.5c0-2.8 1.9-4.2 4.7-4.2s4.7 1.4 4.7 4.2" },
+	stage: { d: "M2 3h12v8H2zM5.5 13.7h5M8 11v2.7" },
+	missing: { d: "M8 2.2 14.3 13.3H1.7zM8 6.3v3.4M8 11.6h.01" }
+};
+var SVG = "http://www.w3.org/2000/svg";
+function drawIcon(document, name) {
+	const { d, filled } = PATHS[name];
+	const svg = document.createElementNS(SVG, "svg");
+	const path = document.createElementNS(SVG, "path");
+	const set = (element, attributes) => {
+		for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+	};
+	set(svg, {
+		viewBox: "0 0 16 16",
+		width: "16",
+		height: "16",
+		"aria-hidden": "true",
+		"data-icon": name
+	});
+	set(path, {
+		d,
+		fill: filled ? "currentColor" : "none",
+		stroke: "currentColor",
+		"stroke-width": "1.5",
+		"stroke-linecap": "round",
+		"stroke-linejoin": "round"
+	});
+	svg.append(path);
+	return svg;
+}
+//#endregion
+//#region src/function-dialog.ts
+var functionTexts = (japanese) => japanese ? {
+	make: "関数を作る",
+	makeTitle: (where) => `新しい関数（${where}）`,
+	change: "関数を変える…",
+	changeTitle: (name) => `関数「${name}」を変える`,
+	name: "関数の名前",
+	parameters: "引数",
+	parameter: (at) => `引数${at}の名前`,
+	type: (at) => `引数${at}の種類`,
+	noParameters: "引数はありません。",
+	add: "引数を追加",
+	remove: (name) => `引数「${name}」を削除する`,
+	removeShort: "削除",
+	move: (name) => `引数「${name}」を並べ替える（ドラッグ、または上下の矢印キー）`,
+	onlyDigits: "数字だけの引数の名前は使えません。並び順を保てないためです。",
+	types: {
+		number: "数値",
+		integer: "整数",
+		string: "テキスト",
+		boolean: "真偽",
+		function: "関数"
+	},
+	scope: "範囲",
+	global: "すべて",
+	sprite: "このスプライトのみ",
+	stageScope: "ステージの関数の範囲は、いつも「すべて」です。",
+	ok: "OK",
+	cancel: "キャンセル",
+	empty: "名前を入れてください。",
+	taken: (name) => `「${name}」は、ここにもう定義されています。`,
+	emptyParameter: "引数の名前を入れてください。",
+	takenParameter: (name) => `引数「${name}」が2つあります。`,
+	call: ["関数", "を呼び出す"],
+	define: ["関数", "引数"],
+	stage: "ステージ",
+	within: (owner, name) => `${owner}：${name}`,
+	missing: (name) => `⚠ ${name}（定義なし）`,
+	missingGroup: "定義なし",
+	argument: "引数"
+} : {
+	make: "Make a function",
+	makeTitle: (where) => `New function in ${where}`,
+	change: "Change function…",
+	changeTitle: (name) => `Change function "${name}"`,
+	name: "Name of the function",
+	parameters: "Arguments",
+	parameter: (at) => `Name of argument ${at}`,
+	type: (at) => `Type of argument ${at}`,
+	noParameters: "No arguments.",
+	add: "Add an argument",
+	remove: (name) => `Delete the argument "${name}"`,
+	removeShort: "Delete",
+	move: (name) => `Move the argument "${name}" (drag, or the up and down keys)`,
+	onlyDigits: "The name of an argument cannot be only digits, as its place would not be kept.",
+	types: {
+		number: "number",
+		integer: "integer",
+		string: "text",
+		boolean: "true or false",
+		function: "function"
+	},
+	scope: "Scope",
+	global: "For all sprites",
+	sprite: "For this sprite only",
+	stageScope: "A function of the stage is for all sprites.",
+	ok: "OK",
+	cancel: "Cancel",
+	empty: "Enter a name.",
+	taken: (name) => `"${name}" is already defined here.`,
+	emptyParameter: "Enter a name for the argument.",
+	takenParameter: (name) => `There are two arguments "${name}".`,
+	call: ["call", ""],
+	define: ["function", "arguments"],
+	stage: "Stage",
+	within: (owner, name) => `${owner}: ${name}`,
+	missing: (name) => `⚠ ${name} (not defined)`,
+	missingGroup: "Not defined",
+	argument: "argument "
+};
+var STYLE$1 = `
+.kubohiroya-function{box-sizing:border-box;width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:20px;border:0;border-radius:8px;background:#fff;color:#2e3440;color-scheme:light;font:14px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;box-shadow:0 8px 32px rgba(0,0,0,.35)}
+.kubohiroya-function::backdrop{background:rgba(0,0,0,.45)}
+.kubohiroya-function h2{margin:0 0 12px;font-size:18px}
+.kubohiroya-function .note{margin:4px 0;color:#5b6472;font-size:12px}
+.kubohiroya-function .problem{min-height:1.5em;margin:4px 0;color:#b3261e}
+.kubohiroya-function input[type=text],.kubohiroya-function select{box-sizing:border-box;padding:8px;border:1px solid #8a93a3;border-radius:4px;background:#fff;color:inherit;font:inherit}
+.kubohiroya-function label>input[type=text]{display:block;width:100%;margin-top:4px}
+.kubohiroya-function fieldset{margin:12px 0;padding:0;border:0}
+.kubohiroya-function legend{padding:0;font-weight:bold}
+.kubohiroya-function fieldset label{display:inline-flex;align-items:center;gap:6px;margin-inline-end:18px;padding:4px 0}
+.kubohiroya-function svg{flex:none}
+.kubohiroya-function .row{display:flex;gap:8px;margin:6px 0}
+.kubohiroya-function .row input{flex:1;min-width:0}
+.kubohiroya-function .row{position:relative;background:#fff}
+.kubohiroya-function .row.dragged{z-index:1;border-radius:4px;box-shadow:0 2px 10px rgba(0,0,0,.35)}
+.kubohiroya-function button.handle{flex:none;padding:0 6px;border-color:transparent;color:#5b6472;cursor:grab;touch-action:none}
+.kubohiroya-function .dragged button.handle{cursor:grabbing}
+.kubohiroya-function menu{display:flex;justify-content:flex-end;gap:8px;margin:16px 0 0;padding:0}
+.kubohiroya-function button{padding:7px 14px;border:1px solid #8a93a3;border-radius:4px;background:#fff;color:inherit;font:inherit;cursor:pointer}
+.kubohiroya-function button.main{border-color:#0b7a5a;background:#0b7a5a;color:#fff}`;
+function openFunctionDialog({ document, texts, title, initial, isStage, isTaken }, onEntered) {
+	const make = (tag, set = {}, ...children) => {
+		const element = document.createElement(tag);
+		Object.assign(element, set);
+		element.append(...children);
+		return element;
+	};
+	const dialog = make("dialog", { className: "kubohiroya-function" });
+	for (const event of [
+		"keydown",
+		"keyup",
+		"keypress"
+	]) dialog.addEventListener(event, (given) => given.stopPropagation());
+	dialog.addEventListener("close", () => dialog.remove());
+	const name = make("input", {
+		type: "text",
+		value: initial.name,
+		autocomplete: "off"
+	});
+	const problem = make("p", { className: "problem" });
+	problem.setAttribute("role", "alert");
+	const rows = make("div");
+	let parameters = initial.parameters.map((parameter) => ({ ...parameter }));
+	/** The row stays where it is in the page, and the others move around it: a touch ends when its element is moved. */
+	const drag = (row, parameter, start) => {
+		const { pointerId } = start;
+		const handle = start.currentTarget;
+		const from = row.offsetTop - dialog.scrollTop - start.clientY;
+		const middle = (element) => element.offsetTop + element.offsetHeight / 2;
+		row.classList.add("dragged");
+		handle.setPointerCapture(pointerId);
+		const move = (event) => {
+			if (event.pointerId !== pointerId) return;
+			const top = from + event.clientY + dialog.scrollTop;
+			const centre = top + row.offsetHeight / 2;
+			for (let other = row.previousElementSibling; other && centre < middle(other); other = row.previousElementSibling) row.after(other);
+			for (let other = row.nextElementSibling; other && centre > middle(other); other = row.nextElementSibling) row.before(other);
+			row.style.top = `0`;
+			row.style.top = `${top - row.offsetTop}px`;
+		};
+		const end = (event) => {
+			if (event.pointerId !== pointerId) return;
+			handle.removeEventListener("pointermove", move);
+			handle.removeEventListener("pointerup", end);
+			handle.removeEventListener("pointercancel", end);
+			if (event.type === "pointerup") place(parameter, [...rows.children].indexOf(row));
+			else showRows();
+		};
+		handle.addEventListener("pointermove", move);
+		handle.addEventListener("pointerup", end);
+		handle.addEventListener("pointercancel", end);
+	};
+	const place = (parameter, index) => {
+		const others = parameters.filter((other) => other !== parameter);
+		others.splice(Math.max(0, Math.min(index, others.length)), 0, parameter);
+		parameters = others;
+		showRows();
+		rows.querySelectorAll(".handle")[parameters.indexOf(parameter)]?.focus();
+	};
+	const showRows = (focus) => {
+		const inputs = [];
+		rows.replaceChildren(...parameters.map((parameter, index) => {
+			const input = make("input", {
+				type: "text",
+				value: parameter.name,
+				autocomplete: "off",
+				oninput: () => {
+					parameter.name = input.value;
+					problem.textContent = "";
+				}
+			});
+			input.setAttribute("aria-label", texts.parameter(index + 1));
+			inputs.push(input);
+			const type = make("select", { onchange: () => {
+				parameter.type = type.value;
+			} }, ...[
+				"number",
+				"string",
+				"boolean",
+				"function",
+				...parameter.type === "integer" ? ["integer"] : []
+			].map((value) => make("option", {
+				value,
+				selected: value === parameter.type
+			}, texts.types[value])));
+			type.setAttribute("aria-label", texts.type(index + 1));
+			const remove = make("button", {
+				type: "button",
+				onclick: () => {
+					parameters = parameters.filter((other) => other !== parameter);
+					showRows();
+				}
+			}, texts.removeShort);
+			remove.setAttribute("aria-label", texts.remove(parameter.name));
+			const handle = make("button", {
+				type: "button",
+				className: "handle"
+			}, "⠿");
+			handle.setAttribute("aria-label", texts.move(parameter.name));
+			const row = make("div", { className: "row" }, handle, input, type, remove);
+			handle.addEventListener("pointerdown", (event) => {
+				if (event.button === 0) drag(row, parameter, event);
+			});
+			handle.addEventListener("keydown", ({ key }) => {
+				const step = key === "ArrowUp" ? -1 : key === "ArrowDown" ? 1 : 0;
+				if (step) place(parameter, parameters.indexOf(parameter) + step);
+			});
+			return row;
+		}), ...parameters.length ? [] : [make("p", { className: "note" }, texts.noParameters)]);
+		if (focus !== void 0) inputs[focus]?.select();
+	};
+	showRows();
+	const add = make("button", {
+		type: "button",
+		onclick: () => {
+			const taken = new Set(parameters.map((parameter) => parameter.name));
+			let free = [..."abcdefgh"].find((letter) => !taken.has(letter));
+			for (let at = parameters.length + 1; !free; at += 1) if (!taken.has(`${texts.argument}${at}`)) free = `${texts.argument}${at}`;
+			parameters.push({
+				name: free,
+				type: "number"
+			});
+			showRows(parameters.length - 1);
+		}
+	}, texts.add);
+	const scopes = [["global", "all"], ["sprite", "sprite"]].map(([scope, icon]) => {
+		const input = make("input", {
+			type: "radio",
+			name: "scope",
+			value: scope,
+			checked: scope === initial.scope
+		});
+		return {
+			scope,
+			input,
+			label: make("label", {}, input, drawIcon(document, icon), texts[scope])
+		};
+	});
+	const form = make("form", { noValidate: true }, make("h2", {}, title), make("label", {}, texts.name, name), problem, make("fieldset", {}, make("legend", {}, texts.parameters), rows, add), isStage ? make("p", { className: "note" }, texts.stageScope) : make("fieldset", {}, make("legend", {}, texts.scope), ...scopes.map(({ label }) => label)), make("menu", {}, make("button", {
+		type: "button",
+		onclick: () => dialog.close()
+	}, texts.cancel), make("button", {
+		type: "submit",
+		className: "main"
+	}, texts.ok)));
+	form.addEventListener("submit", (event) => {
+		event.preventDefault();
+		const entered = parameters.map((parameter) => ({
+			...parameter,
+			name: parameter.name.trim()
+		}));
+		const twice = entered.find((parameter, index) => entered.findIndex((other) => other.name === parameter.name) !== index);
+		const own = name.value.trim();
+		const found = !own ? texts.empty : isTaken(own) ? texts.taken(own) : entered.some((parameter) => !parameter.name) ? texts.emptyParameter : entered.some((parameter) => /^\d+$/u.test(parameter.name)) ? texts.onlyDigits : twice ? texts.takenParameter(twice.name) : void 0;
+		if (found) {
+			problem.textContent = found;
+			return;
+		}
+		dialog.close();
+		onEntered({
+			name: own,
+			parameters: entered,
+			scope: isStage ? "global" : scopes.find(({ input }) => input.checked)?.scope ?? "global"
+		});
+	});
+	dialog.append(make("style", { textContent: STYLE$1 }), form);
+	dialog.setAttribute("aria-label", title);
+	document.body.append(dialog);
+	dialog.showModal();
+	name.select();
+}
+//#endregion
+//#region src/cascading-menu.ts
+var STYLE = `
+.kubohiroya-cascade{display:flex;max-height:300px;color:#fff;font:bold 13px "Helvetica Neue",Helvetica,sans-serif}
+.kubohiroya-cascade ul{list-style:none;margin:0;padding:4px 0;overflow-y:auto;min-width:96px;max-width:240px}
+.kubohiroya-cascade ul+ul{border-inline-start:1px solid rgba(255,255,255,.4)}
+.kubohiroya-cascade li{padding:7px 12px;cursor:pointer;white-space:nowrap;border-radius:4px;outline:none}
+.kubohiroya-cascade li{display:flex;align-items:center;gap:7px}
+.kubohiroya-cascade li span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.kubohiroya-cascade svg{flex:none}
+.kubohiroya-cascade li[aria-expanded]::after{content:"\\25B8";padding-inline-start:10px;opacity:.8}
+.kubohiroya-cascade li[aria-expanded=true],.kubohiroya-cascade li[aria-checked]:hover,.kubohiroya-cascade li[aria-checked]:focus{background:rgba(0,0,0,.22)}
+.kubohiroya-cascade li[aria-checked]::before{content:"";width:12px}
+.kubohiroya-cascade li[aria-checked=true]::before{content:"\\2713"}`;
+/**
+* Opens the menus that hold definitions by owner: the owners on one side, and beside them what the chosen one
+* defines. The menu itself, what it saves and what it shows stay those of ScratchBlocks, so a project is the same in an
+* editor without this. Returns how to undo it, or undefined where ScratchBlocks does not have what this needs.
+*/
+function installCascadingMenus(blockly, read) {
+	const { FieldDropdown, DropDownDiv } = blockly ?? {};
+	const prototype = FieldDropdown?.prototype;
+	if (typeof prototype?.showEditor_ !== "function" || typeof DropDownDiv?.show !== "function") return void 0;
+	const original = prototype.showEditor_;
+	let installed = true;
+	const showEditor = function(...args) {
+		const { sourceBlock_: block, name, fieldGroup_ } = this;
+		const groups = installed && block && name && fieldGroup_ ? read(block.type, name) : void 0;
+		if (!groups || groups.length < 2) return original.apply(this, args);
+		open(this, block, fieldGroup_, groups, blockly);
+	};
+	prototype.showEditor_ = showEditor;
+	return () => {
+		installed = false;
+		if (prototype.showEditor_ === showEditor) prototype.showEditor_ = original;
+	};
+}
+function open(field, block, anchor, groups, { DropDownDiv, Events }) {
+	DropDownDiv.hideWithoutAnimation();
+	DropDownDiv.clearContent();
+	const content = DropDownDiv.getContentDiv();
+	const { ownerDocument: document } = content;
+	const current = field.getValue();
+	const style = document.createElement("style");
+	style.textContent = STYLE;
+	const menu = document.createElement("div");
+	menu.className = "kubohiroya-cascade";
+	menu.dir = block.RTL ? "rtl" : "ltr";
+	const owners = list(document, menu);
+	const items = list(document, menu);
+	const choose = (value) => {
+		const valid = field.callValidator ? field.callValidator(value) : value;
+		if (valid !== null) field.setValue(valid);
+		DropDownDiv.hide();
+		Events?.setGroup(false);
+	};
+	const ownerRows = groups.map((group) => {
+		const row = add(owners, group.text, "aria-expanded", group.icon);
+		const show = () => {
+			if (row.getAttribute("aria-expanded") === "true") return;
+			for (const other of ownerRows) other.setAttribute("aria-expanded", String(other === row));
+			items.replaceChildren();
+			items.setAttribute("aria-label", group.text);
+			for (const { text, value, icon } of group.items) {
+				const item = add(items, text, "aria-checked", icon);
+				item.setAttribute("role", "menuitemradio");
+				item.setAttribute("aria-checked", String(value === current));
+				item.addEventListener("click", () => choose(value));
+			}
+		};
+		row.addEventListener("pointerenter", (event) => {
+			if (event.pointerType === "mouse") row.focus();
+		});
+		row.addEventListener("click", show);
+		row.addEventListener("focus", show);
+		return row;
+	});
+	menu.addEventListener("keydown", (event) => {
+		const row = document.activeElement;
+		const inItems = row?.parentElement === items;
+		const step = (to) => to?.focus();
+		const [forward, back] = block.RTL ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+		if (event.key === "ArrowDown") step(row?.nextElementSibling);
+		else if (event.key === "ArrowUp") step(row?.previousElementSibling);
+		else if (event.key === back && inItems) step(owners.querySelector("[aria-expanded=true]"));
+		else if ([
+			forward,
+			"Enter",
+			" "
+		].includes(event.key) && !inItems) step(items.querySelector("[aria-checked=true]") ?? items.firstElementChild);
+		else if (event.key === "Enter" || event.key === " ") row?.click();
+		else if (event.key === "Escape") DropDownDiv.hide();
+		else return;
+		event.preventDefault();
+		event.stopPropagation();
+	});
+	content.append(style, menu);
+	const chosen = Math.max(0, groups.findIndex((group) => group.items.some(({ value }) => value === current)));
+	let width = 0;
+	let height = 0;
+	for (const row of [...ownerRows, ownerRows[chosen]]) {
+		row.click();
+		width = Math.max(width, items.offsetWidth);
+		height = Math.max(height, items.offsetHeight);
+	}
+	items.style.minWidth = `${width}px`;
+	menu.style.minHeight = `${Math.max(height, owners.offsetHeight)}px`;
+	field.dropDownOpen_ = true;
+	DropDownDiv.setColour(block.getColour(), block.getColourTertiary());
+	DropDownDiv.setCategory?.(block.getCategory?.() ?? null);
+	DropDownDiv.setBoundsElement(block.workspace.getParentSvg().parentNode);
+	const { left, top, width: across, bottom } = anchor.getBoundingClientRect();
+	DropDownDiv.show(field, left + across / 2, bottom, left + across / 2, top, () => field.onHide?.());
+	ownerRows[chosen].focus();
+	if (block.getColourQuaternary) field.box_?.setAttribute("fill", block.getColourQuaternary());
+}
+function list(document, menu) {
+	const element = document.createElement("ul");
+	element.setAttribute("role", "menu");
+	menu.append(element);
+	return element;
+}
+function add(parent, text, state, icon) {
+	const row = parent.ownerDocument.createElement("li");
+	const label = parent.ownerDocument.createElement("span");
+	label.textContent = text;
+	if (icon) row.append(drawIcon(parent.ownerDocument, icon));
+	row.append(label);
+	row.title = text;
+	row.tabIndex = -1;
+	row.setAttribute("role", "menuitem");
+	row.setAttribute(state, "false");
+	parent.append(row);
+	return row;
+}
+//#endregion
+//#region src/function-editor.ts
+/**
+* Functions with an id in the editor: the dialog puts a hat into the code, the call blocks choose a function from a
+* menu by owner, and everything that names a function follows a change of it. The block definitions of the editor are
+* extended here, so neither TurboWarp nor TurboWarp Plus Editor has to know about them.
+*/
+var HEAD = "HEAD";
+var FIELD = "FUNCTION";
+var GIVEN = Symbol.for("@kubohiroya/turbowarp-named-functions/given-definition");
+var LINE = 16;
+/** What a menu offers in a sprite, by owner. Every function that is not only for this sprite is under the one that defines it. */
+function functionGroups(host, target) {
+	const texts = host.texts();
+	const groups = /* @__PURE__ */ new Map();
+	const visible = [...host.functions(target)].sort((left, right) => Number(right.scope === "sprite") - Number(left.scope === "sprite"));
+	for (const definition of visible) {
+		const own = definition.scope === "sprite";
+		const owner = own ? "" : definition.target.id ?? definition.targetName;
+		const group = groups.get(owner) ?? (own ? {
+			text: texts.sprite,
+			icon: "sprite",
+			items: []
+		} : definition.target.isStage ? {
+			text: texts.stage,
+			icon: "stage",
+			items: []
+		} : {
+			text: definition.targetName,
+			icon: "all",
+			items: []
+		});
+		groups.set(owner, group);
+		group.items.push({
+			text: definition.name,
+			value: functionKey(definition)
+		});
+	}
+	return [...groups.values()];
+}
+/** What a block shows for the function it names. */
+function functionLabel(host, key, target) {
+	const texts = host.texts();
+	const saved = readFunctionKey(key);
+	const found = saved && host.functions(target).find(({ id }) => id === saved.id);
+	if (!found) return saved ? texts.missing(saved.name) : key;
+	if (target && sameSprite(found.target, target)) return found.name;
+	return texts.within(found.target.isStage ? texts.stage : found.targetName, found.name);
+}
+function installFunctionEditor(blockly, host, document) {
+	const editor = blockly;
+	const { Blocks, Events, Xml, FieldDropdown, FieldImage } = editor;
+	const { opcodes } = host;
+	/** The sprite whose blocks the workspace has. */
+	const shownTarget = () => host.editedTarget();
+	let lastGroup = "";
+	/** What made the blocks that came last, so that the new id of a copy is one step of undo with the copy. */
+	let created;
+	const withItsCreation = (block, run) => {
+		Events.fireNow_();
+		const own = created?.ids?.includes(block.id) ? created : void 0;
+		if (own) own.group || (own.group = newFunctionId());
+		const outer = Events.getGroup();
+		Events.setGroup(own?.group ?? true);
+		try {
+			run();
+			Events.fireNow_();
+			if (own?.xml && own.ids?.[0] === block.id) own.xml = Xml.blockToDomWithXY(block);
+		} finally {
+			created = void 0;
+			Events.setGroup(outer || false);
+		}
+	};
+	const quietly = (run) => {
+		Events.disable();
+		try {
+			run();
+		} finally {
+			Events.enable();
+		}
+	};
+	/** One step for undo. */
+	const together = (run, group = true) => {
+		const outer = Events.getGroup();
+		if (!outer) Events.setGroup(group);
+		try {
+			run();
+		} finally {
+			if (!outer) Events.setGroup(false);
+		}
+	};
+	const infoOf = (block) => JSON.parse(block.blockInfoText || "{}");
+	const shapeOf = (block) => readCallShape({ mutation: { blockInfo: infoOf(block) } }, void 0);
+	const valuesOf = (block) => readDefinitionValues({ blockInfo: infoOf(block) });
+	const dom = (xml) => Xml.textToDom(`<xml>${xml}</xml>`).firstElementChild;
+	const mutationXml = (info) => {
+		const mutation = document.createElement("mutation");
+		mutation.setAttribute("blockInfo", JSON.stringify(info));
+		return mutation;
+	};
+	/** Undo has it from text made of an element of the page, so in small letters. */
+	const savedText = (mutation) => mutation.getAttribute("blockInfo") ?? mutation.getAttribute("blockinfo") ?? "{}";
+	const shadowOf = ({ type }) => type === "boolean" ? null : dom(type === "string" || type === "function" ? "<shadow type=\"text\"><field name=\"TEXT\"></field></shadow>" : "<shadow type=\"math_number\"><field name=\"NUM\">0</field></shadow>");
+	const argumentShadow = (info) => {
+		const text = JSON.stringify(info).replace(/[<>&'"]/gu, (character) => `&#${character.charCodeAt(0)};`);
+		return dom(`<shadow type="${opcodes.argument}"><mutation blockInfo="${text}"></mutation></shadow>`);
+	};
+	const redraw = (block, run) => {
+		const { rendered } = block;
+		block.rendered = false;
+		run();
+		block.rendered = rendered;
+		if (rendered && !block.isInsertionMarker()) {
+			block.initSvg();
+			block.render();
+		}
+	};
+	/** Makes the inputs these, in this order. What is in one that stays is kept. */
+	const showInputs = (block, inputs) => {
+		const wanted = inputs.map(({ input }) => input);
+		for (const input of block.functionShown) if (!wanted.includes(input)) block.removeInput(input);
+		for (const { input, text, boolean } of inputs) {
+			let made = block.getInput(input);
+			if (!made) {
+				made = block.appendValueInput(input);
+				if (text !== void 0) made.appendField(label(text));
+			} else if (text !== void 0) made.fieldRow.at(-1).setText(label(text));
+			made.setCheck(boolean ? "Boolean" : null);
+			block.moveInputBefore(input, null);
+		}
+		block.functionShown = wanted;
+	};
+	const showLabel = (block) => {
+		const shape = shapeOf(block);
+		const field = block.getField(FIELD);
+		if (!shape || !field) return;
+		const text = functionLabel(host, functionKey(shape), shownTarget());
+		quietly(() => field.setText(text));
+		const missing = !host.functions(shownTarget()).some(({ id }) => id === shape.id);
+		block.setTooltip(missing ? text : "");
+	};
+	const showCall = (block) => redraw(block, () => {
+		const { parameters } = shapeOf(block);
+		showInputs(block, parameters.map(({ input, name, type }) => ({
+			input,
+			text: name,
+			boolean: type === "boolean"
+		})));
+		showLabel(block);
+	});
+	const showHat = (block) => redraw(block, () => {
+		const values = valuesOf(block);
+		const { arguments: parameters } = host.definitionBlock(values);
+		const { define: [before, after] } = host.texts();
+		block.getInput(HEAD).fieldRow.at(-1).setText(`${before} ${label(values.name)}${parameters.length ? ` ${after}` : ""}`);
+		showInputs(block, parameters.map(({ input, info }) => ({
+			input,
+			boolean: info.blockType === "Boolean"
+		})));
+	});
+	/** Without the text, the editor sets only the form of the block. */
+	const layOut = (given, block, mutation, build, show) => {
+		const text = savedText(mutation);
+		if (!block.functionShown) {
+			given.domToMutation.call(block, mutationXml({
+				...JSON.parse(text),
+				text: "",
+				arguments: {}
+			}));
+			block.functionShown = [];
+			build();
+		}
+		block.blockInfoText = text;
+		show(block);
+	};
+	const chooser = (block) => {
+		let opening = false;
+		const field = new FieldDropdown(() => {
+			const shape = block.blockInfoText ? shapeOf(block) : null;
+			const current = shape ? functionKey(shape) : "";
+			const target = shownTarget();
+			if (!opening || !target) return [[current, current]];
+			const items = functionGroups(host, target).flatMap(({ items: found }) => found);
+			return items.length ? items.map(({ value }) => [functionLabel(host, value, target), value]) : [[current, current]];
+		}, (value) => {
+			choose(block, value);
+			return null;
+		});
+		field.SERIALIZABLE = false;
+		const { showEditor_, getValue } = field;
+		field.getValue = () => {
+			const shape = block.blockInfoText ? shapeOf(block) : null;
+			return shape ? functionKey(shape) : getValue.call(field);
+		};
+		field.showEditor_ = function(...args) {
+			if (block.isInFlyout) return;
+			opening = true;
+			try {
+				showEditor_.apply(this, args);
+			} finally {
+				opening = false;
+			}
+		};
+		return field;
+	};
+	/** Changes what a block saves, and tells the VM and undo. */
+	const change = (block, info, show) => {
+		const before = Xml.domToText(block.mutationToDom());
+		block.blockInfoText = JSON.stringify(info);
+		show?.(block);
+		const after = Xml.domToText(block.mutationToDom());
+		if (before !== after && Events.isEnabled()) Events.fire(new Events.BlockChange(block, "mutation", null, before, after));
+	};
+	/** Takes what is in inputs out of them. What someone put there stays beside the block. */
+	const empty = (block, inputs) => {
+		for (const input of inputs) {
+			const connection = block.getInput(input)?.connection;
+			const child = connection?.targetBlock();
+			connection?.setShadowDom(null);
+			if (child?.isShadow()) child.dispose();
+			else if (child) {
+				child.unplug();
+				child.bumpNeighbours_?.();
+			}
+		}
+		Events.fireNow_();
+	};
+	const fill = (block, input, shadow) => {
+		const connection = block.getInput(input)?.connection;
+		if (!connection || !shadow) return;
+		connection.setShadowDom(shadow);
+		connection.respawnShadow_();
+	};
+	const applyShape = (block, wanted, renames = []) => {
+		const old = shapeOf(block);
+		if (!old) return;
+		const shape = keepInputs(old, wanted, renames);
+		if (JSON.stringify(shape) === JSON.stringify(old)) return showLabel(block);
+		const kept = new Set(shape.parameters.map(({ input }) => input));
+		empty(block, old.parameters.flatMap(({ input }) => kept.has(input) ? [] : [input]));
+		change(block, host.callInfo(shape), showCall);
+		for (const parameter of shape.parameters) if (!old.parameters.some(({ input }) => input === parameter.input)) fill(block, parameter.input, shadowOf(parameter));
+	};
+	const choose = (block, value) => {
+		const target = shownTarget();
+		const found = host.functions(target).find((definition) => functionKey(definition) === value);
+		const shape = found && callShapeOf(found);
+		if (shape) together(() => applyShape(block, shape));
+	};
+	const applyValues = (hat, values, renames) => {
+		const old = host.definitionBlock(valuesOf(hat));
+		const next = host.definitionBlock(values);
+		const changed = (left, right) => left.arguments.filter(({ input, info }) => JSON.stringify(info) !== JSON.stringify(right.arguments.find((other) => other.input === input)?.info));
+		empty(hat, changed(old, next).map(({ input }) => input));
+		change(hat, next.info, showHat);
+		for (const { input, info } of changed(next, old)) fill(hat, input, argumentShadow(info));
+		const named = new Map(renames);
+		for (const block of hat.getDescendants(false)) {
+			if (block.type !== opcodes.argument || block.isShadow()) continue;
+			const name = named.get(String(infoOf(block).argumentName));
+			const info = name === void 0 ? void 0 : next.arguments.find((argument) => argument.name === name)?.info;
+			if (info) change(block, info, () => redraw(block, () => block.inputList.at(-1).fieldRow.at(-1).setText(label(name))));
+		}
+	};
+	const isTaken = (target, name, exceptId) => host.functions().some((definition) => definition.target === target && definition.name === name && definition.id !== exceptId);
+	const schemaOf = (parameters, old) => {
+		const properties = old?.properties ?? {};
+		return JSON.stringify({
+			...old,
+			type: "object",
+			properties: Object.fromEntries(parameters.map(({ was, name, type }) => {
+				const rule = was === void 0 ? void 0 : properties[was];
+				return [name, rule && (type === "function" ? rule["x-function"] !== void 0 : rule.type === type) ? rule : type === "function" ? { "x-function": {} } : { type }];
+			})),
+			required: parameters.map(({ name }) => name),
+			additionalProperties: false
+		});
+	};
+	const make = () => {
+		const target = shownTarget();
+		if (!target) return;
+		const texts = host.texts();
+		openFunctionDialog({
+			document,
+			texts,
+			title: texts.makeTitle(target.isStage ? texts.stage : target.getName?.() ?? ""),
+			initial: {
+				name: "",
+				scope: "global",
+				parameters: []
+			},
+			isStage: target.isStage === true,
+			isTaken: (name) => isTaken(target, name)
+		}, ({ name, scope, parameters }) => {
+			const { info, arguments: shown } = host.definitionBlock({
+				id: newFunctionId(),
+				name,
+				scope,
+				description: "",
+				schema: schemaOf(parameters),
+				returns: "",
+				exportAs: "none",
+				runMode: "instant"
+			});
+			const workspace = editor.getMainWorkspace();
+			const { viewLeft, viewTop } = workspace.getMetrics();
+			const xml = definitionBlockXml({
+				type: opcodes.hat,
+				info
+			}, shown.map((argument) => ({
+				...argument,
+				type: opcodes.argument
+			})));
+			together(() => {
+				const block = Xml.domToBlock(dom(xml), workspace);
+				block.moveBy(viewLeft / workspace.scale + 48, viewTop / workspace.scale + 48 + LINE);
+				block.select?.();
+			});
+		});
+	};
+	/** The arguments may have been given a schema that this dialog has no place for, such as an optional one. */
+	const editable = (hat) => {
+		const id = valuesOf(hat)?.id;
+		const definition = host.functions().find((other) => other.id === id);
+		return definition !== void 0 && callShapeOf(definition) !== null;
+	};
+	const edit = (hat) => {
+		const target = shownTarget();
+		const values = valuesOf(hat);
+		const definition = values && host.functions().find(({ id }) => id === values.id);
+		const shape = definition && callShapeOf(definition);
+		if (!target || !values || !shape) return;
+		const texts = host.texts();
+		openFunctionDialog({
+			document,
+			texts,
+			title: texts.changeTitle(values.name),
+			initial: {
+				name: values.name,
+				scope: values.scope,
+				parameters: shape.parameters.map(({ name, type }) => ({
+					was: name,
+					name,
+					type
+				}))
+			},
+			isStage: target.isStage === true,
+			isTaken: (name) => isTaken(target, name, values.id)
+		}, ({ name, scope, parameters }) => {
+			const renames = parameters.flatMap(({ was, name: now }) => was === void 0 || was === now ? [] : [[was, now]]);
+			together(() => {
+				applyValues(hat, {
+					...values,
+					name,
+					scope,
+					schema: schemaOf(parameters, definition.parameters)
+				}, renames);
+				Events.fireNow_();
+				follow(renames, values.id);
+			});
+		});
+	};
+	const known = [];
+	/** Makes every block that names a function show and save what its definition says now. */
+	const follow = (renames = [], renamedId) => {
+		if (renamedId !== void 0) for (const [from, to] of renames) known.push({
+			id: renamedId,
+			from,
+			to
+		});
+		const all = host.functions();
+		const byId = new Map(all.flatMap((definition) => definition.id === void 0 ? [] : [[definition.id, definition]]));
+		/** Undo and redo change the names again, and tell nothing about them. */
+		const renamesOf = (old, wanted) => {
+			if (wanted.id === renamedId) return renames;
+			const has = ({ parameters }, name) => parameters.some((parameter) => parameter.name === name);
+			return known.flatMap(({ id, from, to }) => id !== wanted.id ? [] : [[from, to], [to, from]]).filter(([before, after]) => has(old, before) && !has(wanted, before) && has(wanted, after) && !has(old, after));
+		};
+		const nameOf = (value) => {
+			const key = readFunctionKey(String(value ?? ""));
+			const found = key && byId.get(key.id);
+			return found && found.name !== key.name ? functionKey(found) : void 0;
+		};
+		const target = shownTarget();
+		const workspace = editor.getMainWorkspace();
+		for (const block of workspace.getAllBlocks()) {
+			if (block.type === opcodes.call && block.functionShown) {
+				const old = shapeOf(block);
+				const definition = byId.get(old?.id ?? "");
+				const shape = definition && callShapeOf(definition);
+				if (old && shape) applyShape(block, shape, renamesOf(old, shape));
+				else showLabel(block);
+			}
+			for (const { opcode, field } of host.menus) {
+				const name = block.type === opcode ? nameOf(block.getFieldValue(field)) : void 0;
+				if (name) block.setFieldValue(name, field);
+			}
+		}
+		for (const other of host.targets()) {
+			if (other === target || other.isOriginal === false) continue;
+			let changed = false;
+			const blocks = other.blocks._blocks;
+			for (const block of Object.values(blocks)) {
+				if (block.opcode === opcodes.call) {
+					const old = readCallShape({ mutation: block.mutation }, void 0);
+					const definition = byId.get(old?.id ?? "");
+					const wanted = definition && callShapeOf(definition);
+					if (old && wanted) changed = alignHidden(blocks, block, old, keepInputs(old, wanted, renamesOf(old, wanted)), host, removed) || changed;
+				}
+				for (const { opcode, field } of host.menus) {
+					const saved = block.opcode === opcode ? block.fields?.[field] : void 0;
+					const name = nameOf(saved?.value);
+					if (saved && name) {
+						saved.value = name;
+						changed = true;
+					}
+				}
+			}
+			if (changed) other.blocks.resetCache?.();
+		}
+	};
+	/** What was in the calls of the other sprites for arguments that are gone, for when undo brings these back. */
+	const removed = /* @__PURE__ */ new Map();
+	/** Where each function was last, so that a copy can be told from it. */
+	const places = /* @__PURE__ */ new Map();
+	const separateCopies = (complete) => {
+		const found = /* @__PURE__ */ new Map();
+		for (const target of host.targets()) {
+			if (target.isOriginal === false) continue;
+			for (const block of Object.values(target.blocks._blocks)) {
+				const id = block.opcode === opcodes.hat ? readDefinitionValues(block.mutation)?.id : void 0;
+				if (id !== void 0) found.set(id, [...found.get(id) ?? [], {
+					target,
+					block
+				}]);
+			}
+		}
+		for (const [id, hats] of found) {
+			const place = places.get(id);
+			const first = hats.find(({ target, block }) => target === place?.target && block.id === place.blockId) ?? hats[0];
+			places.set(id, {
+				target: first.target,
+				blockId: first.block.id
+			});
+			for (const hat of hats) if (hat !== first) separate(id, hat, first.target, complete);
+		}
+	};
+	const separate = (id, { target, block }, from, complete) => {
+		const shown = target === shownTarget() ? editor.getMainWorkspace().getBlockById(block.id) : null;
+		if (shown && !complete && !created?.ids?.includes(block.id)) return;
+		const values = readDefinitionValues(block.mutation);
+		const blocks = target.blocks._blocks;
+		const taken = new Set(Object.values(blocks).flatMap((other) => other.id !== block.id && other.opcode === opcodes.hat ? [readDefinitionValues(other.mutation)?.name] : []));
+		let { name } = values;
+		const base = name.replace(/\d+$/u, "");
+		for (let number = 2; taken.has(name); number += 1) name = `${base}${number}`;
+		const copy = {
+			...values,
+			id: newFunctionId(),
+			name
+		};
+		places.set(copy.id, {
+			target,
+			blockId: block.id
+		});
+		const everywhere = target !== from && values.scope === "sprite";
+		const rename = (value) => readFunctionKey(String(value ?? ""))?.id === id ? functionKey(copy) : void 0;
+		if (shown?.functionShown && valuesOf(shown)?.id === id) {
+			withItsCreation(shown, () => {
+				change(shown, host.definitionBlock(copy).info, showHat);
+				for (const inside of shown.getDescendants(false)) {
+					const shape = inside.type === opcodes.call ? shapeOf(inside) : null;
+					if (shape?.id === id) change(inside, host.callInfo({
+						...shape,
+						id: copy.id,
+						name
+					}), showLabel);
+					for (const { opcode, field } of host.menus) {
+						const value = inside.type === opcode ? rename(inside.getFieldValue(field)) : void 0;
+						if (value) inside.setFieldValue(value, field);
+					}
+				}
+			});
+			return;
+		}
+		block.mutation = {
+			...block.mutation,
+			blockInfo: host.definitionBlock(copy).info
+		};
+		for (const inside of everywhere ? Object.values(blocks) : descendantsOf(blocks, block)) {
+			const shape = inside.opcode === opcodes.call ? readCallShape({ mutation: inside.mutation }, void 0) : null;
+			if (shape?.id === id) inside.mutation = {
+				...inside.mutation,
+				blockInfo: host.callInfo({
+					...shape,
+					id: copy.id,
+					name
+				})
+			};
+			for (const { opcode, field } of host.menus) {
+				const saved = inside.opcode === opcode ? inside.fields?.[field] : void 0;
+				const value = rename(saved?.value);
+				if (saved && value) saved.value = value;
+			}
+		}
+		target.blocks.resetCache?.();
+	};
+	const hasId = (mutation, key) => {
+		return JSON.parse(savedText(mutation))[key]?.id !== void 0;
+	};
+	const extend = (type, wrap) => {
+		const extended = (definition) => {
+			if (!definition) return void 0;
+			const given = definition[GIVEN] ?? definition;
+			return Object.assign({
+				...given,
+				...wrap(given)
+			}, { [GIVEN]: given });
+		};
+		let current = extended(Blocks[type]);
+		Object.defineProperty(Blocks, type, {
+			configurable: true,
+			enumerable: true,
+			get: () => current,
+			set: (definition) => {
+				current = extended(definition);
+			}
+		});
+	};
+	extend(opcodes.call, (given) => ({ domToMutation(mutation) {
+		if (!this.functionShown && !hasId(mutation, "namedFunction")) return given.domToMutation.call(this, mutation);
+		layOut(given, this, mutation, () => {
+			const { call: [before, after] } = host.texts();
+			const head = this.appendDummyInput(HEAD);
+			if (before) head.appendField(before);
+			head.appendField(chooser(this), FIELD);
+			if (after) head.appendField(after);
+		}, showCall);
+	} }));
+	extend(opcodes.hat, (given) => ({
+		domToMutation(mutation) {
+			if (!this.functionShown && !hasId(mutation, "namedDefinition")) return given.domToMutation.call(this, mutation);
+			layOut(given, this, mutation, () => {
+				this.appendDummyInput(HEAD).appendField(new FieldImage(host.icon, 24, 24, "")).appendField("-");
+			}, showHat);
+		},
+		customContextMenu(options) {
+			if (!this.isInFlyout && this.functionShown) options.push({
+				text: host.texts().change,
+				enabled: editable(this),
+				callback: () => edit(this)
+			});
+		}
+	}));
+	extend(opcodes.argument, (given) => ({ domToMutation(mutation) {
+		if (!this.blockInfoText || this.blockInfoText === "{}") return given.domToMutation.call(this, mutation);
+		this.blockInfoText = savedText(mutation);
+		redraw(this, () => this.inputList.at(-1).fieldRow.at(-1).setText(label(String(infoOf(this).argumentName))));
+	} }));
+	const removeMenus = installCascadingMenus(blockly, (opcode, field) => {
+		const target = shownTarget();
+		return (opcode === opcodes.call && field === FIELD || host.menus.some((menu) => menu.opcode === opcode && menu.field === field)) && target ? functionGroups(host, target) : void 0;
+	});
+	const removeCopying = letArgumentsBeCopied(blockly, opcodes);
+	const note = (event) => {
+		if (event.type === "create" && event.recordUndo !== false) created = event;
+		if (event.type !== "ui" && event.group) lastGroup = event.group;
+	};
+	/** An editor may open another workspace. */
+	let listening = null;
+	const listen = (to) => {
+		if (to === listening) return;
+		listening?.removeChangeListener(note);
+		to?.addChangeListener(note);
+		listening = to;
+	};
+	listen(editor.getMainWorkspace());
+	return {
+		make,
+		separateCopies() {
+			listen(editor.getMainWorkspace());
+			separateCopies(false);
+		},
+		follow() {
+			const workspace = editor.getMainWorkspace();
+			listen(workspace);
+			if (!workspace) return true;
+			if (workspace.isDragging?.()) return false;
+			separateCopies(true);
+			together(() => follow(), lastGroup || true);
+			return true;
+		},
+		dispose() {
+			listen(null);
+			removeMenus?.();
+			removeCopying?.();
+		}
+	};
+}
+/** The wanted shape, with the inputs of the old one for the arguments that it already had. */
+function keepInputs(old, wanted, renames = []) {
+	const was = new Map(renames.map(([from, to]) => [to, from]));
+	const reused = wanted.parameters.map(({ name, type }) => old.parameters.find((parameter) => parameter.name === (was.get(name) ?? name) && parameter.type === "boolean" === (type === "boolean"))?.input);
+	const taken = /* @__PURE__ */ new Set([...reused, ...old.parameters.map(({ input }) => input)]);
+	let number = 0;
+	const free = () => {
+		do
+			number += 1;
+		while (taken.has(`ARG${number}`));
+		return `ARG${number}`;
+	};
+	return {
+		...wanted,
+		parameters: wanted.parameters.map((parameter, index) => ({
+			...parameter,
+			input: reused[index] ?? free()
+		}))
+	};
+}
+function descendantsOf(blocks, top) {
+	const found = [];
+	const visit = (id) => {
+		const block = id ? blocks[id] : void 0;
+		if (!block) return;
+		found.push(block);
+		for (const input of Object.values(block.inputs ?? {})) visit(input.block);
+		visit(block.next);
+	};
+	visit(top.id);
+	return found;
+}
+/** Changes a call in a sprite that is not shown. A value for an argument that is gone goes with it, and comes back with it. */
+function alignHidden(blocks, block, old, shape, host, removed) {
+	if (JSON.stringify(old) === JSON.stringify(shape)) return false;
+	block.mutation = {
+		...block.mutation,
+		blockInfo: host.callInfo(shape)
+	};
+	const place = ({ name, type }, { id }) => JSON.stringify([
+		block.id,
+		id,
+		name,
+		type
+	]);
+	const contents = (input) => [.../* @__PURE__ */ new Set([input.block, input.shadow])].flatMap((id) => {
+		const top = id ? blocks[id] : void 0;
+		return top ? descendantsOf(blocks, top) : [];
+	});
+	const inputs = {};
+	for (const parameter of old.parameters) {
+		const input = block.inputs?.[parameter.input];
+		if (!input || shape.parameters.some((other) => other.input === parameter.input)) continue;
+		const inside = contents(input);
+		removed.set(place(parameter, old), {
+			input,
+			blocks: inside
+		});
+		for (const { id } of inside) delete blocks[id];
+	}
+	for (const parameter of shape.parameters) {
+		const { input: name, type } = parameter;
+		const kept = old.parameters.some(({ input }) => input === name) ? block.inputs?.[name] : void 0;
+		const back = kept ? void 0 : removed.get(place(parameter, shape));
+		if (kept) inputs[name] = kept;
+		else if (back && back.blocks.every(({ id }) => !blocks[id])) {
+			for (const inside of back.blocks) blocks[inside.id] = inside;
+			inputs[name] = {
+				...back.input,
+				name
+			};
+		} else if (type !== "boolean") {
+			const id = newFunctionId().slice(0, 20);
+			const [opcode, field, value] = type === "string" || type === "function" ? [
+				"text",
+				"TEXT",
+				""
+			] : [
+				"math_number",
+				"NUM",
+				"0"
+			];
+			blocks[id] = {
+				id,
+				opcode,
+				fields: { [field]: {
+					name: field,
+					value
+				} },
+				inputs: {},
+				next: null,
+				parent: block.id,
+				shadow: true,
+				topLevel: false
+			};
+			inputs[name] = {
+				name,
+				block: id,
+				shadow: id
+			};
+		}
+	}
+	block.inputs = inputs;
+	return true;
+}
+/** A drag of an argument out of its hat takes a copy, as in a custom block. TurboWarp Plus Editor does the same itself. */
+function letArgumentsBeCopied(blockly, { argument, hat }) {
+	const { scratchBlocksUtils: utils, RenderedConnection: connections, INPUT_VALUE } = blockly;
+	if (!utils?.isShadowArgumentReporter || !connections) return void 0;
+	const { isShadowArgumentReporter } = utils;
+	const isReporter = (block) => isShadowArgumentReporter(block) || block.isShadow() && block.type === argument;
+	utils.isShadowArgumentReporter = isReporter;
+	const { prototype } = connections;
+	const { isConnectionAllowed } = prototype;
+	const allowed = function(candidate, ...rest) {
+		return !(candidate.type === INPUT_VALUE && candidate.getSourceBlock().type === hat) && isConnectionAllowed.call(this, candidate, ...rest);
+	};
+	prototype.isConnectionAllowed = allowed;
+	return () => {
+		if (utils.isShadowArgumentReporter === isReporter) utils.isShadowArgumentReporter = isShadowArgumentReporter;
+		if (prototype.isConnectionAllowed === allowed) prototype.isConnectionAllowed = isConnectionAllowed;
+	};
+}
 var block_editor_fixed_inputs_schema_default = {
 	$schema: "https://json-schema.org/draft/2020-12/schema",
 	$id: "https://kubohiroya.github.io/turbowarp-named-functions/schemas/block-editor-fixed-inputs.schema.json",
@@ -2620,7 +3847,7 @@ var schemaBinding = (argument, schemas) => {
 	};
 };
 /** NAME is checked against the other hats in the scope the dialog currently selects. */
-var nameBinding = (scope, conflicts) => ({
+var nameBinding = (scope, conflicts, anyName) => ({
 	argument: "NAME",
 	schemaBundle: fixedInputSchemaBundle("NAME"),
 	control: {
@@ -2633,7 +3860,7 @@ var nameBinding = (scope, conflicts) => ({
 		return value.trim();
 	},
 	validateCandidate(value, _context, snapshot) {
-		if (typeof value !== "string" || !FUNCTION_NAME_PATTERN.test(value)) return [{
+		if (typeof value !== "string" || !value.trim() || !anyName(snapshot) && !FUNCTION_NAME_PATTERN.test(value)) return [{
 			path: "/inputs/NAME",
 			message: "Function names are 1-64 letters, digits, \"_\" or \"-\"."
 		}];
@@ -2674,7 +3901,7 @@ var inJapanese = (binding) => {
 * edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
 * its mutation, and `definitionBlock` makes that block from them.
 */
-function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false, inProject = (opcode) => opcode, argumentRenames = new ArgumentRenames()) {
+function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, japanese = false, inProject = (opcode) => opcode, argumentRenames = new ArgumentRenames(), anyName = () => false) {
 	const localize = japanese ? inJapanese : (binding) => binding;
 	const dialog = (hat) => ({
 		apiVersion: 1,
@@ -2684,7 +3911,7 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 		contractId: `turbowarp-named-functions:${hat}`,
 		contractRevision: FIXED_INPUT_CONTRACT_REVISION,
 		bindings: [
-			nameBinding("global", conflicts),
+			nameBinding("global", conflicts, anyName),
 			choiceBinding("SCOPE", scopeChoices, {
 				global: "all sprites",
 				sprite: "this sprite only"
@@ -2707,11 +3934,11 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 			cases: [{
 				values: ["global"],
 				activeDependents: ["NAME"],
-				bindings: [localize(nameBinding("global", conflicts))]
+				bindings: [localize(nameBinding("global", conflicts, anyName))]
 			}, {
 				values: ["sprite"],
 				activeDependents: ["NAME"],
-				bindings: [localize(nameBinding("sprite", conflicts))]
+				bindings: [localize(nameBinding("sprite", conflicts, anyName))]
 			}]
 		}],
 		validationContext: () => ({
@@ -2739,7 +3966,9 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 				};
 			},
 			write: (blockInfo, values, renames) => {
+				const own = readDefinitionValues({ blockInfo });
 				const { info, arguments: parameters } = definitionBlock({
+					...own?.id === void 0 ? {} : { id: own.id },
 					name: String(values.NAME),
 					scope: values.SCOPE === "sprite" ? "sprite" : "global",
 					description: String(values.DESCRIPTION),
@@ -3032,8 +4261,8 @@ var block_definitions_default = {
 			"blockType": "HAT",
 			"dynamic": true,
 			"text": "define my_function [ARG1] [ARG2]",
-			"description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
-			"descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
+			"description": "Defines a function and shows its arguments as blocks. The \"Make a function\" button of the palette makes this hat, with the name, arguments, and scope from its dialog and a unique id, so calls stay connected when these change. \"Change function…\" in the menu of the hat opens the dialog again. Drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. In TurboWarp Plus Editor, the form behind the icon also sets the description, schemas, export, and run mode. A hat saved without an id is found by its name, as with `define function`, which keeps working.",
+			"descriptionJa": "関数を定義し、引数をブロックとして並べます。パレットの「関数を作る」ボタンのダイアログで名前、引数、範囲を決めると、このハットができます。固有IDが付くので、あとで名前や引数を変えても、呼び出しは切れません。変えるときは、ハットのメニューの「関数を変える…」を使います。カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。TurboWarp Plus Editorでは、アイコンから開くフォームで、説明、Schema、公開、実行も設定できます。IDなしで保存したハットは、`define function`と同じく名前で探します。`define function`も引き続き使えます。",
 			"arguments": {
 				"ARG1": {
 					"type": "STRING",
@@ -3234,8 +4463,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"dynamic": true,
 			"text": "a",
-			"description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
-			"descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。TurboWarp Plus Editorでは、引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
+			"description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. You can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
+			"descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
 			"arguments": {}
 		},
 		{
@@ -3261,8 +4490,8 @@ var block_definitions_default = {
 			"opcode": "functionReference",
 			"blockType": "REPORTER",
 			"text": "function [FUNCTION]",
-			"description": "Reports a function as a value, such as {\"$function\":\"add\"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function for this sprite only also names the sprite, and only that sprite can call it.",
-			"descriptionJa": "関数を呼び出さずに、{\"$function\":\"add\"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。「このスプライトのみ」の関数の値にはスプライト名も入り、そのスプライトだけが呼べます。",
+			"description": "Reports a function as a value, such as {\"$function\":\"add\"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function with a unique id has the id before the name, and still works after a rename. Without an id, the value of a function for this sprite only also names the sprite. Only that sprite can call a function for this sprite only.",
+			"descriptionJa": "関数を呼び出さずに、{\"$function\":\"add\"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。固有IDを持つ関数の値は、名前の前にIDが入り、名前を変えたあとも使えます。IDのない「このスプライトのみ」の関数の値には、スプライト名も入ります。「このスプライトのみ」の関数は、そのスプライトだけが呼べます。",
 			"arguments": { "FUNCTION": {
 				"type": "STRING",
 				"defaultValue": "",
@@ -3276,7 +4505,7 @@ var block_definitions_default = {
 			"branchCount": 1,
 			"shape": "square",
 			"text": "anonymous function [PARAMETERS]",
-			"description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, and `current item`, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
+			"description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, `current item`, and the variables of the scopes of Named Values around it, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
 			"descriptionJa": "名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数と`current item`も、このブロックを実行した時点の値で読めます。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。",
 			"arguments": { "PARAMETERS": {
 				"type": "STRING",
@@ -3323,8 +4552,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"dynamic": true,
 			"text": "call add a [ARG1] b [ARG2]",
-			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
-			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. Press the function name to choose another function. A call of a function with a unique id follows changes of its name and arguments in every sprite, and shows \"not defined\" when the hat is gone. For a function without an id, TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名を押すと、別の関数を選べます。固有IDを持つ関数の呼び出しは、名前や引数の変更に、すべてのスプライトで合わせて変わり、ハットがなくなると「定義なし」と表示します。IDのない関数では、定義の側で引数を変えると、TurboWarp Plus Editorが置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
 			"arguments": {
 				"ARG1": {
 					"type": "NUMBER",
@@ -4404,7 +5633,9 @@ var DefinitionCatalog = class {
 		};
 		const functions = scanFunctionDefinitions(targets, this.hatOpcodes, this.schemaOpcodes ? { resolveSchema: (reference, label) => resolveSchemaReference(schemas.schemas, reference, label) } : {});
 		const byName = /* @__PURE__ */ new Map();
+		const byId = /* @__PURE__ */ new Map();
 		for (const definition of functions.functions) {
+			if (definition.id !== void 0 && !byId.has(definition.id)) byId.set(definition.id, definition);
 			const named = byName.get(definition.name);
 			if (named) named.push(definition);
 			else byName.set(definition.name, [definition]);
@@ -4412,7 +5643,8 @@ var DefinitionCatalog = class {
 		return {
 			functions,
 			schemas,
-			byName
+			byName,
+			byId
 		};
 	}
 };
@@ -4631,7 +5863,11 @@ var NamedFunctionsImpl = class {
 	}
 	/** Every function of the name that is called, whichever sprites can call it. */
 	named(callee) {
-		return this.catalog.current().byName.get(calleeName(callee)) ?? [];
+		const { byId, byName } = this.catalog.current();
+		const name = calleeName(callee);
+		const key = readFunctionKey(name);
+		const found = key && byId.get(key.id);
+		return key ? found ? [found] : [] : byName.get(name) ?? [];
 	}
 	lookup(ref) {
 		const id = typeof ref === "object" && ref !== null && typeof ref.$promise === "string" ? ref.$promise : void 0;
@@ -4678,8 +5914,10 @@ function resolveCallee(functions, callee, caller) {
 function unknownFunctionMessage(functions, callee, caller) {
 	const ref = readFunctionRef(callee);
 	if (ref && anonymousFunctionId(ref.$function) !== null) return "The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.";
-	const name = calleeName(callee);
-	const named = functions.filter((definition) => definition.name === name);
+	const key = readFunctionKey(calleeName(callee));
+	const name = key?.name ?? calleeName(callee);
+	const named = functions.filter((definition) => key ? definition.id === key.id : definition.name === name);
+	if (!key && named.length > 1 && named.every(({ id, scope }) => id !== void 0 && scope === "global")) return `Several sprites define a function ${name}. Choose one from the menu of a block.`;
 	const elsewhere = (ref?.sprite === void 0 ? void 0 : named.find(({ targetName }) => targetName === ref.sprite)) ?? named[0];
 	if (elsewhere && ref && caller && ref.sprite !== elsewhere.targetName && sameSprite(elsewhere.target, caller)) return `Function ${name} belongs to ${elsewhere.targetName}; a function value for it is ${JSON.stringify(toFunctionRef(elsewhere))}.`;
 	if (!elsewhere) return `Unknown function: ${name}`;
@@ -4807,8 +6045,9 @@ function makeReadable(icon) {
 *
 * An anonymous function runs as a script of its own, later and maybe in another sprite. So its value
 * carries a copy of what its blocks read from outside: the arguments of the functions around it, and
-* `current item`. No block can change those, so a copy cannot be told from the original. The value is still
-* JSON text, and nothing has to be freed.
+* `current item`. No block can change those, so a copy cannot be told from the original. With Named Values,
+* it also has the variables of the scopes around it, as they were when the block ran; see `closures-port.ts`.
+* The value is still JSON text, and nothing has to be freed.
 *
 * The script that runs the block is the one written around it, so its arguments, and what it captured
 * itself, are what the blocks inside mean by those names.
@@ -4955,6 +6194,36 @@ function closureIssueText(issue, japanese) {
 	return `${level}: ${message.charAt(0).toLowerCase()}${message.slice(1)}`;
 }
 //#endregion
+//#region src/closures-port.ts
+/**
+* How the variables of the `scope` blocks of Named Values (`kubohiroya/turbowarp-named-values`) get into anonymous
+* functions. Named Values knows which variables a block means, and this extension keeps them in the value of the
+* function. Each offers one half on the VM's runtime. Without the other half, a function has none of them.
+*/
+var CLOSURES_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/closures/v1");
+/** Offered by Named Values. */
+var SCOPES_PORT = Symbol.for("@kubohiroya/turbowarp-named-values/scopes/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerClosures(runtime, port) {
+	const holder = runtime;
+	holder[CLOSURES_PORT] = port;
+	return () => {
+		if (holder[CLOSURES_PORT] === port) delete holder[CLOSURES_PORT];
+	};
+}
+/** Looked up at each use, as the other extension can be loaded later. The values are ready to be written as JSON. */
+function captureScopes(runtime, blockId, thread) {
+	const values = runtime[SCOPES_PORT]?.capture(blockId, thread);
+	return values && mapValues(values, toJsonValue);
+}
+var readScopes = (kept) => kept && mapValues(kept, (value) => readFunctionRef(value) ? JSON.stringify(value) : value);
+/** JSON has no NaN, Infinity or -0, but as text they mean the same to every block. A function is not kept as text; see `capture`. */
+function toJsonValue(value) {
+	if (typeof value === "number") return Object.is(value, -0) ? "-0" : Number.isFinite(value) ? value : String(value);
+	return readFunctionRef(value) ?? value;
+}
+var mapValues = (values, change) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, change(value)]));
+//#endregion
 //#region src/extension.ts
 var blockDefinitions = block_definitions_default.blocks;
 var menuDefinitions = block_definitions_default.menus;
@@ -4974,6 +6243,12 @@ var ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
 var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
 /** What the hat in the palette defines. */
+var NO_ARGUMENTS = JSON.stringify({
+	type: "object",
+	properties: {},
+	required: [],
+	additionalProperties: false
+});
 var NEW_DEFINITION = {
 	name: "my_function",
 	scope: "global",
@@ -5002,6 +6277,7 @@ var ITEM_CALLS = {
 	arrayForEach: { operation: "forEach" }
 };
 var PALETTE_REFRESH_DELAY_MS = 100;
+var FOLLOW_DELAY_MS = 150;
 /** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
 var SQUARE_BLOCK_SHAPE = 3;
 /** Opcodes of the blocks that make up a `define schema` stack. */
@@ -5046,6 +6322,32 @@ var NamedFunctionsExtension = class {
 		this.fixedInputEditorsReleased = false;
 		this.argumentRenames = new ArgumentRenames();
 		this.formsInJapanese = false;
+		this.settling = false;
+		this.settleFunctions = () => {
+			if (this.settling) return;
+			this.settling = true;
+			queueMicrotask(() => {
+				this.settling = false;
+				if (!this.disposed) this.functionEditor?.separateCopies();
+			});
+			this.followFunctions();
+		};
+		this.followTimer = null;
+		this.followFunctions = () => {
+			if (this.followTimer !== null) clearTimeout(this.followTimer);
+			this.followTimer = setTimeout(() => {
+				this.followTimer = null;
+				if (!this.disposed && this.functionEditor?.follow() === false) this.followFunctions();
+			}, FOLLOW_DELAY_MS);
+		};
+		this.spriteCount = 0;
+		this.settleNow = () => {
+			const count = this.runtime.targets.filter(({ isOriginal }) => isOriginal !== false).length;
+			if (count === this.spriteCount) return;
+			this.spriteCount = count;
+			this.functionEditor?.separateCopies();
+			this.followFunctions();
+		};
 		this.refreshWarnings = () => this.warnings?.schedule();
 		this.releaseFixedInputEditors = () => {
 			this.fixedInputEditorsReleased = true;
@@ -5055,8 +6357,36 @@ var NamedFunctionsExtension = class {
 			this.fixedInputEditorsReleased = false;
 			this.unregisterFixedInputEditors = this.registerEditors();
 		};
+		this.makeEditorHost = () => ({
+			opcodes: {
+				hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+				call: this.inProject(CALL_WITH_INPUTS_OPCODE),
+				argument: this.inProject(NAMED_ARGUMENT_OPCODE)
+			},
+			menus: [...blockDefinitions.flatMap(({ opcode, arguments: given }) => Object.entries(given).flatMap(([field, { menu }]) => menu !== void 0 && menuDefinitions[menu]?.items === "functionMenu" && !menuDefinitions[menu].acceptReporters ? [{
+				opcode: this.inProject(`${extensionConfig.id}_${opcode}`),
+				field
+			}] : [])), ...Object.entries(menuDefinitions).flatMap(([menu, { items, acceptReporters }]) => items === "functionMenu" && acceptReporters ? [{
+				opcode: this.inProject(`${extensionConfig.id}_menu_${menu}`),
+				field: menu
+			}] : [])],
+			icon: extensionConfig.blockIconURI,
+			texts: () => functionTexts(isJapanese(this.scratch.translate)),
+			targets: () => this.runtime.targets,
+			editedTarget: () => this.runtime.getEditingTarget?.() ?? void 0,
+			functions: (target) => {
+				try {
+					return target ? this.functions.visible(target) : this.functions.scan().functions;
+				} catch {
+					return [];
+				}
+			},
+			callInfo: (shape) => this.toCallBlock(callBlockDefinition, shape),
+			definitionBlock: (values) => this.definitionBlock(values)
+		});
 		this.givenScratch = scratch;
 		this.runtime = deps.runtime;
+		this.editorHost = this.makeEditorHost();
 		this.unregisterFixedInputEditors = this.registerEditors();
 		try {
 			this.functions = createNamedFunctions({
@@ -5074,14 +6404,34 @@ var NamedFunctionsExtension = class {
 			opcode: this.inProject(CALL_WITH_INPUTS_OPCODE),
 			callBlocks: (targetId) => {
 				const target = this.runtime.getTargetById?.(targetId);
-				return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
+				return target ? this.callShapes(target).filter(({ id }) => id === void 0).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
 			},
 			renamedArguments: (name, before, after) => this.argumentRenames.find(name, before, after)
 		});
 		this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
 			hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
 			argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
-			definitionBlock: (values) => this.definitionBlock(values)
+			definitionBlock: (values) => this.definitionBlock(values),
+			newDefinition: (targetId, name) => {
+				const { info, arguments: parameters } = this.definitionBlock({
+					id: newFunctionId(),
+					name,
+					scope: this.runtime.getTargetById?.(targetId)?.isStage ? "global" : "sprite",
+					description: "",
+					schema: NO_ARGUMENTS,
+					returns: "",
+					exportAs: "none",
+					runMode: "instant"
+				});
+				const type = this.inProject(NAMED_ARGUMENT_OPCODE);
+				return definitionBlockXml({
+					type: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+					info
+				}, parameters.map((argument) => ({
+					...argument,
+					type
+				})));
+			}
 		});
 		this.withdrawFunctionValues = offerFunctionValues(this.runtime, {
 			opcode: this.inProject(FUNCTION_REFERENCE_OPCODE),
@@ -5096,6 +6446,7 @@ var NamedFunctionsExtension = class {
 		});
 		this.withdrawSchemas = offerSchemas(this.runtime, { schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, "schema", false, { resolveSchema })) });
 		this.withdrawFunctionCalls = this.offerCalls();
+		this.withdrawClosures = offerClosures(this.runtime, { scopeVariables: (thread) => readScopes(this.functions.capturedFor(thread)?.scope) });
 		this.withdrawBlockNotes = offerBlockNotes(this.runtime, { notes: (targetId, locale) => {
 			const target = this.runtime.getTargetById?.(targetId);
 			const japanese = isJapanese({ language: locale });
@@ -5133,6 +6484,7 @@ var NamedFunctionsExtension = class {
 		this.runtime.on("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
 		this.runtime.on("PROJECT_LOADED", this.restoreFixedInputEditors);
 		this.showWarnings();
+		this.extendEditor();
 	}
 	dispose() {
 		this.disposed = true;
@@ -5141,6 +6493,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawFunctionValues();
 		this.withdrawSchemas();
 		this.withdrawFunctionCalls();
+		this.withdrawClosures();
 		this.withdrawBlockNotes();
 		this.withdrawCompiledCalls?.();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
@@ -5148,12 +6501,17 @@ var NamedFunctionsExtension = class {
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
 		this.runtime.off?.("PROJECT_CHANGED", this.schedulePaletteRefresh);
 		if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
+		if (this.followTimer !== null) clearTimeout(this.followTimer);
+		this.givenVm?.off?.("targetsUpdate", this.settleNow);
 		this.runtime.off?.("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
 		this.runtime.off?.("PROJECT_LOADED", this.restoreFixedInputEditors);
 		this.runtime.off?.("PROJECT_LOADED", this.refreshWarnings);
 		this.runtime.off?.("PROJECT_CHANGED", this.refreshWarnings);
 		this.givenVm?.off?.("workspaceUpdate", this.refreshWarnings);
+		this.givenVm?.off?.("workspaceUpdate", this.settleFunctions);
+		this.runtime.off?.("PROJECT_CHANGED", this.settleFunctions);
 		this.warnings?.dispose();
+		this.functionEditor?.dispose();
 		this.fixedInputEditorsReleased = false;
 		this.unregisterFixedInputEditors();
 		this.functions.release();
@@ -5262,7 +6620,7 @@ var NamedFunctionsExtension = class {
 		return this.settleCall(() => {
 			const shape = readCallShape(args, util);
 			if (!shape) throw new Error("This call block does not say which function it calls.");
-			return this.functions.callNow(shape.name, collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)), util?.thread ? { caller: util.thread } : {});
+			return this.functions.callNow(functionKey(shape), collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)), util?.thread ? { caller: util.thread } : {});
 		});
 	}
 	/** Applies a function to every item of an array. See `array-functions.ts`. */
@@ -5411,7 +6769,12 @@ var NamedFunctionsExtension = class {
 				captured: this.functions.capturedFor(thread),
 				item: this.itemAround(thread)
 			};
-			const captured = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+			const own = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+			const scope = captureScopes(this.runtime, block.id, thread);
+			const captured = scope ? {
+				...own,
+				scope
+			} : own;
 			return JSON.stringify(this.functions.anonymousReference(block.id, target, captured));
 		});
 	}
@@ -5437,18 +6800,30 @@ var NamedFunctionsExtension = class {
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
 	functionMenu(targetId) {
 		const target = targetId ? this.runtime.getTargetById?.(targetId) : void 0;
-		let names = [];
+		let items = [];
 		try {
-			names = this.functions.visible(target).map((definition) => definition.name);
+			items = this.functions.visible(target).map((definition) => {
+				const value = functionKey(definition);
+				return {
+					text: functionLabel(this.editorHost, value, target),
+					value
+				};
+			});
 		} catch {}
-		if (names.length === 0) return [{
+		const listed = new Set(items.map(({ value }) => value));
+		for (const { opcode, field } of this.editorHost.menus) for (const block of Object.values(target?.blocks._blocks ?? {})) {
+			const value = block.opcode === opcode ? String(block.fields?.[field]?.value ?? "") : "";
+			if (!readFunctionKey(value) || listed.has(value)) continue;
+			listed.add(value);
+			items.push({
+				text: functionLabel(this.editorHost, value, target),
+				value
+			});
+		}
+		return items.length > 0 ? items : [{
 			text: this.menuText("(no functions)"),
 			value: ""
 		}];
-		return names.map((name) => ({
-			text: name,
-			value: name
-		}));
 	}
 	startFunction(args, util) {
 		return this.guard("", () => {
@@ -5514,6 +6889,20 @@ var NamedFunctionsExtension = class {
 			adopt: (promise) => this.functions.adopt(promise)
 		});
 	}
+	makeFunction() {
+		this.functionEditor?.make();
+	}
+	/** In an editor, makes functions in a dialog, and lets the blocks choose and follow them. */
+	extendEditor() {
+		const { gui, vm } = this.scratch;
+		gui?.getBlockly?.().then((blockly) => {
+			if (this.disposed || typeof document === "undefined") return;
+			this.functionEditor = installFunctionEditor(blockly, this.editorHost, document);
+			this.runtime.on("PROJECT_CHANGED", this.settleFunctions);
+			vm?.on?.("workspaceUpdate", this.settleFunctions);
+			vm?.on?.("targetsUpdate", this.settleNow);
+		}).catch((error) => console.error(error));
+	}
 	/** In an editor, marks the blocks that ask an anonymous function for what it cannot do. */
 	showWarnings() {
 		const { gui, vm } = this.scratch;
@@ -5562,7 +6951,7 @@ var NamedFunctionsExtension = class {
 			}, {
 				list: () => schemaNames(this.functions.schemas().schemas),
 				resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-			}, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames), this.runtime));
+			}, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames, ({ targetId, blockId }) => readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== void 0), this.runtime));
 			removers.push(registerJsonInputEditors(this.scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime));
 		} catch (error) {
 			unregister();
@@ -5763,6 +7152,15 @@ var NamedFunctionsExtension = class {
 			...parameters[0].info,
 			hideFromPalette: true
 		}, ...editedArguments.map((argument) => this.argumentInfo(argument))];
+		const { BUTTON } = this.scratch.BlockType;
+		if (BUTTON) return [{
+			...info,
+			hideFromPalette: true
+		}, {
+			blockType: BUTTON,
+			text: functionTexts(isJapanese(this.scratch.translate)).make,
+			func: "makeFunction"
+		}];
 		return [{
 			...info,
 			hideFromPalette: true

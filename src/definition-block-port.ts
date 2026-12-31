@@ -19,6 +19,11 @@ export interface DefinitionBlocksPort {
   readonly hatOpcode: string;
   readonly argumentOpcode: string;
   definitionBlock(values: DefinitionValues): DefinitionBlock;
+  /**
+   * XML of the hat of a new function with a unique id and no arguments, for an editor to put in this sprite or
+   * stage. The blocks in it have no block ids. Missing in versions before functions had unique ids.
+   */
+  newDefinition?(targetId: string, name: string): string;
 }
 
 /** Offers the port on the runtime; the returned function withdraws it. */

@@ -3,8 +3,9 @@
  *
  * An anonymous function runs as a script of its own, later and maybe in another sprite. So its value
  * carries a copy of what its blocks read from outside: the arguments of the functions around it, and
- * `current item`. No block can change those, so a copy cannot be told from the original. The value is still
- * JSON text, and nothing has to be freed.
+ * `current item`. No block can change those, so a copy cannot be told from the original. With Named Values,
+ * it also has the variables of the scopes around it, as they were when the block ran; see `closures-port.ts`.
+ * The value is still JSON text, and nothing has to be freed.
  *
  * The script that runs the block is the one written around it, so its arguments, and what it captured
  * itself, are what the blocks inside mean by those names.

@@ -29,6 +29,8 @@ export interface Definitions {
   readonly schemas: SchemaScan;
   /** The functions of each name, in the order of `functions`: a global one, or one per sprite. */
   readonly byName: ReadonlyMap<string, readonly FunctionDefinition[]>;
+  /** Those with an id, by it. */
+  readonly byId: ReadonlyMap<string, FunctionDefinition>;
 }
 
 /** A sprite or the stage as it was when its blocks were read. */
@@ -80,12 +82,14 @@ export class DefinitionCatalog {
       ? {resolveSchema: (reference, label) => resolveSchemaReference(schemas.schemas, reference, label)}
       : {});
     const byName = new Map<string, FunctionDefinition[]>();
+    const byId = new Map<string, FunctionDefinition>();
     for (const definition of functions.functions) {
+      if (definition.id !== undefined && !byId.has(definition.id)) byId.set(definition.id, definition);
       const named = byName.get(definition.name);
       if (named) named.push(definition);
       else byName.set(definition.name, [definition]);
     }
-    return {functions, schemas, byName};
+    return {functions, schemas, byName, byId};
   }
 }
 

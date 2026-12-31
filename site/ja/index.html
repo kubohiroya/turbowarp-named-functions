@@ -115,7 +115,7 @@
             <h2 id="quick-start-title">4ステップで準備完了</h2>
           </div>
           <p>
-            関数は<strong>「関数を定義する」</strong>ハットを読み取って見つけるため、起動時の登録は不要です。ハットを置き、本体を書き、呼び出すだけです。
+            関数は<strong>「関数を定義する」</strong>ハットを読み取って見つけるため、起動時の登録は不要です。関数を作り、本体を書き、呼び出すだけです。
           </p>
         </div>
 
@@ -127,9 +127,9 @@
             </p>
           </li>
           <li>
-            <h3>定義のハットを置く</h3>
+            <h3>関数を作る</h3>
             <p>
-              任意のスプライトに、引数が並んだハット<strong>「関数 my_function (a) (b) を定義する」</strong>を置きます。TurboWarp Plus Editorでは、左端のアイコンを押すと、名前と引数をフォームで決められます。
+              パレットの<strong>「関数を作る」</strong>を押し、名前、引数、範囲を決めます。スプライトのコードに、定義のハットができます。あとで変えるときは、ハットのメニューの<strong>「関数を変える…」</strong>を使います。呼び出しも合わせて変わります。
             </p>
           </li>
           <li>
@@ -141,12 +141,12 @@
           <li>
             <h3>どこからでも呼ぶ</h3>
             <p>
-              パレットに加わる<strong>「関数 add を呼び出す a ( ) b ( )」</strong>の欄に値を入れます。ブロックは関数の終了を待ち、戻り値を返します。ほかのスプライトからも呼ぶ関数は、範囲を「すべてのスプライト」にします。
+              パレットに加わる<strong>「関数 add を呼び出す a ( ) b ( )」</strong>の欄に値を入れます。ブロックは関数の終了を待ち、戻り値を返します。ほかのスプライトからも呼ぶ関数は、範囲を「すべて」にします。
             </p>
           </li>
         </ol>
         <p>
-          素のTurboWarpではフォームを使えません。名前・説明・引数のSchemaを直接入力するハット<strong>「関数 [NAME] を定義する」</strong>と、JSONで引数を渡す<strong>「関数 [NAME] を引数 [ARGS] で呼び出す」</strong>を使います。どちらのハットも、TurboWarp Plusと素のTurboWarpの両方で動きます。
+          TurboWarp Plusと素のTurboWarpの両方で使えます。説明、戻り値のSchema、ツールとしての公開を自分で書くときは、それらを直接入力するハット<strong>「関数 [NAME] を定義する」</strong>と、JSONで引数を渡す<strong>「関数 [NAME] を引数 [ARGS] で呼び出す」</strong>を使います。
         </p>
 
         <figure class="flow-figure">
@@ -186,7 +186,7 @@
           <div>
             <strong>拡張機能のURL</strong>
             <p>
-              バージョン固定のビルドを使ってください：<a href="https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-named-functions@0.28.2/dist/turbowarp-named-functions.js"><code>@kubohiroya/turbowarp-named-functions@0.28.2</code></a>。信頼できる配布元の拡張機能だけを読み込んでください。
+              バージョン固定のビルドを使ってください：<a href="https://cdn.jsdelivr.net/npm/@kubohiroya/turbowarp-named-functions@0.29.0/dist/turbowarp-named-functions.js"><code>@kubohiroya/turbowarp-named-functions@0.29.0</code></a>。信頼できる配布元の拡張機能だけを読み込んでください。
             </p>
           </div>
         </div>
@@ -437,7 +437,7 @@ functions.release();</code></pre>
           <article class="reference-card">
             <h3>定義</h3>
             <ul>
-              <li><strong>関数 my_function (a) (b) を定義する</strong> 引数がブロックとして並ぶハットです。設定はフォームで編集します。</li>
+              <li><strong>関数を作る</strong> ダイアログで名前と引数を決めると、引数がブロックとして並ぶハット<strong>「関数 加算 引数 a b」</strong>ができます。</li>
               <li><strong>a</strong> 名前の付いた引数1つの値です。</li>
               <li><strong>関数 [NAME] を定義する …</strong> 名前・説明・引数のSchemaなどを直接入力するハットです。</li>
               <li><strong>関数の引数 [PATH]</strong> <code>items.0.name</code>のように引数を1つ読みます。</li>

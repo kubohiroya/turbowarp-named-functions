@@ -6,6 +6,7 @@
  * without looking at the function definition.
  */
 import {readFunctionRef, type FunctionRef} from './function-reference.js';
+import {isFunctionId} from './function-id.js';
 import {FUNCTION_TYPE_KEYWORD} from './schema-validator.js';
 import type {ScratchApi} from './runtime-api.js';
 import type {FunctionDefinition} from './function-registry.js';
@@ -23,6 +24,8 @@ export interface CallParameter {
 }
 
 export interface CallShape {
+  /** Of the function that is called, when it has one. The name is then only for people to read. */
+  id?: string;
   name: string;
   parameters: CallParameter[];
 }
@@ -31,7 +34,7 @@ export interface CallShape {
  * The shape for calling a function, or null when a block cannot express it yet: every argument must
  * be required and a function or of a single number, integer, string, or boolean type.
  */
-export function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'parameters'>): CallShape | null {
+export function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'parameters' | 'id'>): CallShape | null {
   const schema = asRecord(definition.parameters);
   if (!schema || schema.type !== 'object') return null;
   const properties = Object.entries(asRecord(schema.properties) ?? {});
@@ -43,7 +46,7 @@ export function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'param
     if (!required.has(name) || !isParameterType(type)) return null;
     parameters.push({input: inputName(parameters.length), name, type});
   }
-  return {name: definition.name, parameters};
+  return {...(definition.id === undefined ? {} : {id: definition.id}), name: definition.name, parameters};
 }
 
 /** Inputs are named by position: an argument name can be any JSON key. */
@@ -84,7 +87,7 @@ export function readCallShape(
     }
     parameters.push({input: parameter.input, name: parameter.name, type: parameter.type});
   }
-  return {name: saved.name, parameters};
+  return {...(isFunctionId(saved.id) ? {id: saved.id} : {}), name: saved.name, parameters};
 }
 
 /** Builds the arguments object. A value that does not fit its type is kept, so validation reports it. */

@@ -46,8 +46,8 @@
       "blockType": "HAT",
       "dynamic": true,
       "text": "define my_function [ARG1] [ARG2]",
-      "description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
-      "descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
+      "description": "Defines a function and shows its arguments as blocks. The \"Make a function\" button of the palette makes this hat, with the name, arguments, and scope from its dialog and a unique id, so calls stay connected when these change. \"Change function…\" in the menu of the hat opens the dialog again. Drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. In TurboWarp Plus Editor, the form behind the icon also sets the description, schemas, export, and run mode. A hat saved without an id is found by its name, as with `define function`, which keeps working.",
+      "descriptionJa": "関数を定義し、引数をブロックとして並べます。パレットの「関数を作る」ボタンのダイアログで名前、引数、範囲を決めると、このハットができます。固有IDが付くので、あとで名前や引数を変えても、呼び出しは切れません。変えるときは、ハットのメニューの「関数を変える…」を使います。カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。TurboWarp Plus Editorでは、アイコンから開くフォームで、説明、Schema、公開、実行も設定できます。IDなしで保存したハットは、`define function`と同じく名前で探します。`define function`も引き続き使えます。",
       "arguments": {
         "ARG1": {
           "type": "STRING",
@@ -258,8 +258,8 @@
       "blockType": "REPORTER",
       "dynamic": true,
       "text": "a",
-      "description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
-      "descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。TurboWarp Plus Editorでは、引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
+      "description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. You can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
+      "descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
       "arguments": {}
     },
     {
@@ -287,8 +287,8 @@
       "opcode": "functionReference",
       "blockType": "REPORTER",
       "text": "function [FUNCTION]",
-      "description": "Reports a function as a value, such as {\"$function\":\"add\"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function for this sprite only also names the sprite, and only that sprite can call it.",
-      "descriptionJa": "関数を呼び出さずに、{\"$function\":\"add\"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。「このスプライトのみ」の関数の値にはスプライト名も入り、そのスプライトだけが呼べます。",
+      "description": "Reports a function as a value, such as {\"$function\":\"add\"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function with a unique id has the id before the name, and still works after a rename. Without an id, the value of a function for this sprite only also names the sprite. Only that sprite can call a function for this sprite only.",
+      "descriptionJa": "関数を呼び出さずに、{\"$function\":\"add\"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。固有IDを持つ関数の値は、名前の前にIDが入り、名前を変えたあとも使えます。IDのない「このスプライトのみ」の関数の値には、スプライト名も入ります。「このスプライトのみ」の関数は、そのスプライトだけが呼べます。",
       "arguments": {
         "FUNCTION": {
           "type": "STRING",
@@ -304,7 +304,7 @@
       "branchCount": 1,
       "shape": "square",
       "text": "anonymous function [PARAMETERS]",
-      "description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, and `current item`, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
+      "description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, `current item`, and the variables of the scopes of Named Values around it, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
       "descriptionJa": "名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数と`current item`も、このブロックを実行した時点の値で読めます。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。",
       "arguments": {
         "PARAMETERS": {
@@ -353,8 +353,8 @@
       "blockType": "REPORTER",
       "dynamic": true,
       "text": "call add a [ARG1] b [ARG2]",
-      "description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
-      "descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+      "description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. Press the function name to choose another function. A call of a function with a unique id follows changes of its name and arguments in every sprite, and shows \"not defined\" when the hat is gone. For a function without an id, TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
+      "descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名を押すと、別の関数を選べます。固有IDを持つ関数の呼び出しは、名前や引数の変更に、すべてのスプライトで合わせて変わり、ハットがなくなると「定義なし」と表示します。IDのない関数では、定義の側で引数を変えると、TurboWarp Plus Editorが置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
       "arguments": {
         "ARG1": {
           "type": "NUMBER",

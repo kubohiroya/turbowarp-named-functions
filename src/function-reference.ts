@@ -15,6 +15,7 @@
  * the same signature.
  */
 import {anonymousReferenceName} from './anonymous-functions.js';
+import {functionKey, readFunctionKey} from './function-id.js';
 import {resolveFunction, sameSprite, type FunctionDefinition, type ResolvedFunction} from './function-registry.js';
 import type {RuntimeTarget} from './runtime-types.js';
 import {FUNCTION_TYPE_KEYWORD} from './schema-validator.js';
@@ -35,14 +36,17 @@ export interface Captured {
   args?: Record<string, unknown>;
   /** `current item` and its number. */
   item?: readonly [value: unknown, number: number];
+  /** Variables of the scopes of Named Values around it, by name. */
+  scope?: Record<string, unknown>;
 }
 
 export function toFunctionRef(
-  definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId'>>
+  definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId' | 'id'>>
 ): FunctionRef {
   if (definition.anonymous && definition.blockId !== undefined) {
     return {$function: anonymousReferenceName(definition.blockId), sprite: definition.targetName};
   }
+  if (definition.id !== undefined) return {$function: functionKey(definition)};
   return definition.scope === 'global'
     ? {$function: definition.name}
     : {$function: definition.name, sprite: definition.targetName};
@@ -67,10 +71,13 @@ export function readFunctionRef(value: unknown): FunctionRef | null {
 }
 
 function readCaptured(value: unknown): Captured | undefined {
-  const {args, item} = asRecord(value) ?? {};
+  const {args, item, scope} = asRecord(value) ?? {};
   const named = asRecord(args);
+  const variables = asRecord(scope);
   const loop = Array.isArray(item) && typeof item[1] === 'number' ? [item[0] as unknown, item[1]] as const : undefined;
-  return named || loop ? {...(named ? {args: named} : {}), ...(loop ? {item: loop} : {})} : undefined;
+  return named || loop || variables
+    ? {...(named ? {args: named} : {}), ...(loop ? {item: loop} : {}), ...(variables ? {scope: variables} : {})}
+    : undefined;
 }
 
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
@@ -86,7 +93,7 @@ export function resolveFunctionRef(
     if (own) return caller && sameSprite(own.target, caller) ? {definition: own, runAs: caller} : undefined;
   }
   // The function may have been made available to all sprites after the reference was stored.
-  const found = resolveFunction(functions, ref.$function);
+  const found = resolveFunction(functions, ref.$function, readFunctionKey(ref.$function) ? caller : undefined);
   return found && (ref.sprite === undefined || found.definition.targetName === ref.sprite) ? found : undefined;
 }
 

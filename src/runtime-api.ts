@@ -31,7 +31,7 @@ export interface ScratchApi {
     /** Read where the forms are registered. */
     blockEditors?: unknown;
   };
-  BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP' | 'XML', string>;
+  BlockType: Record<'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP' | 'XML', string> & {BUTTON?: string};
   ArgumentType: Record<'STRING' | 'NUMBER' | 'BOOLEAN' | 'IMAGE', string>;
   Cast: {
     toString(value: unknown): string;

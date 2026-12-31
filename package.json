@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-named-functions",
-  "version": "0.28.2",
+  "version": "0.29.0",
   "description": "Named, JSON-in/JSON-out functions for TurboWarp that can be called by name, synchronously or asynchronously, and exported as tools.",
   "author": {
     "name": "Hiroya Kubo",
@@ -58,6 +58,7 @@
     "site:check": "node scripts/check-site.ts",
     "pack:check": "npm pack --dry-run --ignore-scripts",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run docs:check && pnpm run site:check && pnpm run check:dist && pnpm run check:module && pnpm run types:composition:check && pnpm run repo:check && pnpm run pack:check && pnpm run samples:check",
+    "test:browser": "node --test tests/*.browser.ts",
     "check:dist": "pnpm run build && node scripts/check-dist.ts",
     "types:composition:check": "tsc --project tsconfig.composition-consumer.json",
     "samples:build": "node scripts/build-samples.mjs",
@@ -70,7 +71,9 @@
     "@eslint/js": "^9.39.5",
     "@kubohiroya/turbowarp-extension-data-editor": "^0.13.4",
     "@kubohiroya/turbowarp-extension-manifest": "^0.10.0",
+    "@kubohiroya/turbowarp-plus-editor-test-runtime": "^0.3.6",
     "@kubohiroya/vite-plugin-turbowarp-extension": "^1.0.0",
+    "@playwright/test": "1.65.1",
     "@types/node": "^24.13.3",
     "eslint": "^9.39.5",
     "jiti": "^2.7.0",

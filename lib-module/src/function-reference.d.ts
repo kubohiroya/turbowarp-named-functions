@@ -14,8 +14,10 @@ export interface Captured {
     args?: Record<string, unknown>;
     /** `current item` and its number. */
     item?: readonly [value: unknown, number: number];
+    /** Variables of the scopes of Named Values around it, by name. */
+    scope?: Record<string, unknown>;
 }
-export declare function toFunctionRef(definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId'>>): FunctionRef;
+export declare function toFunctionRef(definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId' | 'id'>>): FunctionRef;
 /** Reads a reference from JSON or from its text; null for anything else, such as a plain function name. */
 export declare function readFunctionRef(value: unknown): FunctionRef | null;
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */

@@ -19,6 +19,8 @@ export interface CallParameter {
     type: CallParameterType;
 }
 export interface CallShape {
+    /** Of the function that is called, when it has one. The name is then only for people to read. */
+    id?: string;
     name: string;
     parameters: CallParameter[];
 }
@@ -26,7 +28,7 @@ export interface CallShape {
  * The shape for calling a function, or null when a block cannot express it yet: every argument must
  * be required and a function or of a single number, integer, string, or boolean type.
  */
-export declare function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'parameters'>): CallShape | null;
+export declare function callShapeOf(definition: Pick<FunctionDefinition, 'name' | 'parameters' | 'id'>): CallShape | null;
 /** Inputs are named by position: an argument name can be any JSON key. */
 export declare const inputName: (index: number) => string;
 /** Block text such as `call add a [ARG1] b [ARG2]`. `after` is for languages with words after the name. */

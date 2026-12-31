@@ -23,6 +23,8 @@ export interface Definitions {
     readonly schemas: SchemaScan;
     /** The functions of each name, in the order of `functions`: a global one, or one per sprite. */
     readonly byName: ReadonlyMap<string, readonly FunctionDefinition[]>;
+    /** Those with an id, by it. */
+    readonly byId: ReadonlyMap<string, FunctionDefinition>;
 }
 export declare class DefinitionCatalog {
     private readonly runtime;
