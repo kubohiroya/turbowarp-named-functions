@@ -34,10 +34,11 @@ export interface FunctionEditorHost {
 }
 export interface FunctionEditor {
     make(): void;
-    /** Gives copies an id of their own. */
+    /** Gives a copy an id of its own as soon as it is made. What undo brings back is left to `follow`, as it can come in parts. */
     separateCopies(): void;
-    /** Makes the calls follow their functions. False when it has to be tried again, as something is being dragged. */
+    /** Once an edit is complete, makes every call follow its function. False when it has to be tried again, during a drag. */
     follow(): boolean;
+    dispose(): void;
 }
 /** What a menu offers in a sprite, by owner. Every function that is not only for this sprite is under the one that defines it. */
 export declare function functionGroups(host: FunctionEditorHost, target: RuntimeTarget): MenuGroup[];

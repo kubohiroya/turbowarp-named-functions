@@ -28,6 +28,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 
 ## What it does
 
+- Makes a function in a dialog, with its name, arguments, and scope. Calls stay connected when the name or the arguments change later.
 - Defines functions with a `define function` hat: a name, a scope (this sprite only, or all sprites), a description, and a JSON Schema for the arguments.
 - Calls a function by typing its name, or by choosing it from the functions the sprite can call.
 - Calls a function by name and waits for its result (`call function`), or starts it and awaits it later (`start function`, `await`, `await all`).
@@ -74,6 +75,12 @@ node_modules/@kubohiroya/turbowarp-named-functions/dist/turbowarp-named-function
 
 ## Quick start
 
+1. Press "Make a function" in the palette, enter a name (`add`) and arguments (`a` and `b`), and press OK.
+2. Under the new hat `function add arguments a b`, put `return ((a) + (b))`. Drag `a` and `b` out of the hat.
+3. Use the `call add a ( ) b ( )` block that is now in the palette.
+
+See [Making a function](#making-a-function). A name and a schema can also be written as text:
+
 ```text
 define function [add] description [Adds two numbers.] args schema [{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"]}] export as [none]
 return ((function argument [a]) + (function argument [b]))
@@ -108,7 +115,7 @@ Defines a named function. NAME, DESCRIPTION, and SCHEMA must be literal text. SC
 
 ### `define my_function [ARG1] [ARG2]`
 
-Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.
+Defines a function and shows its arguments as blocks. The "Make a function" button of the palette makes this hat, with the name, arguments, and scope from its dialog and a unique id, so calls stay connected when these change. "Change function…" in the menu of the hat opens the dialog again. Drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. In TurboWarp Plus Editor, the form behind the icon also sets the description, schemas, export, and run mode. A hat saved without an id is found by its name, as with `define function`, which keeps working.
 
 | Property | Value |
 |---|---|
@@ -240,7 +247,7 @@ Inside a function, reports the argument at a dotted path such as a or items.0.na
 
 ### `a`
 
-The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.
+The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. You can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.
 
 | Property | Value |
 |---|---|
@@ -268,7 +275,7 @@ Inside a function, returns a value and ends the script. JSON text is returned as
 
 ### `function [FUNCTION]`
 
-Reports a function as a value, such as {"$function":"add"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function for this sprite only also names the sprite, and only that sprite can call it.
+Reports a function as a value, such as {"$function":"add"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function with a unique id has the id before the name, and still works after a rename. Without an id, the value of a function for this sprite only also names the sprite. Only that sprite can call a function for this sprite only.
 
 | Property | Value |
 |---|---|
@@ -310,7 +317,7 @@ Calls a function chosen from the functions this sprite can call: its own functio
 
 ### `call add a [ARG1] b [ARG2]`
 
-Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.
+Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. Press the function name to choose another function. A call of a function with a unique id follows changes of its name and arguments in every sprite, and shows "not defined" when the hat is gone. For a function without an id, TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.
 
 | Property | Value |
 |---|---|
@@ -670,7 +677,7 @@ Reports the most recent function error, or an empty string.
 | Situation | Behavior |
 |---|---|
 | Scope | A new `define function` hat is for this sprite only: scripts of that sprite (or the stage), and its clones, can call it. Choose all sprites to call it from anywhere, including tools. Hats saved before scopes existed are for all sprites. |
-| Function names | A name for all sprites is unique in the project. A name for one sprite is unique in that sprite and must differ from every name for all sprites. Different sprites may each have a function of the same name. |
+| Function names | A name for all sprites is unique in the project. A name for one sprite is unique in that sprite and must differ from every name for all sprites. The name of a [function with an id](#making-a-function) only has to be unique in its sprite. Different sprites may each have a function of the same name. |
 | Which sprite runs the function | A sprite's own function runs as the caller (a clone runs it as itself). A function for all sprites runs as the sprite or stage that defines it. |
 | A sprite calls another sprite's function | The call fails with `Function f belongs to Cat; make it for all sprites to call it from here.` |
 | A call starts (TurboWarp Plus runtime) | The function's script starts directly and runs inside the calling block. |
@@ -747,8 +754,9 @@ call function (compare) with [[1,2]]
 |---|---|
 | All sprites | `{"$function":"ascending"}` |
 | This sprite only | `{"$function":"ascending","sprite":"Cat"}` |
+| Any, for a [function with an id](#making-a-function) | `{"$function":"0123456789abcdef0123456789abcdef:ascending"}` |
 
-- Because the value names the sprite, passing it to another sprite never calls a different function of the same name. The call fails instead, and the error says to change the scope. Make the value again after renaming the sprite or the function.
+- Because the value names the sprite, passing it to another sprite never calls a different function of the same name. The call fails instead, and the error says to change the scope. Make the value again after renaming the sprite or the function. The value of a function with an id still works after a rename, because the id finds the function.
 - Arguments can be `{"a":1,"b":2}` or a list in the order of the definition, `[1,2]`. A script can therefore call a function it was given without knowing its argument names. Extra arguments are dropped, as in JavaScript.
 - A constant can hold one too: plug this block into `define constant [NAME] as [VALUE]` of [Named Values](https://github.com/kubohiroya/turbowarp-named-values).
 - A named function keeps nothing from the script that uses it. An [anonymous function](#functions-without-a-name) keeps the arguments around it.
@@ -1104,6 +1112,13 @@ pnpm install --frozen-lockfile
 pnpm check
 ```
 
+To also try the function dialog and the block editing in a real browser:
+
+```bash
+pnpm exec playwright install chromium
+pnpm run test:browser
+```
+
 To also run the integration test on a real headless TurboWarp VM:
 
 ```bash
@@ -1126,9 +1141,32 @@ The icon of `call function`, `call [FUNCTION]`, and `start function` opens a for
 
 This needs a GUI that includes `@kubohiroya/turbowarp-extension-data-editor` 0.12.0 or later.
 
+## Making a function
+
+"Make a function" in the palette opens a dialog for the name, the arguments, and the scope ("For all sprites" or "For this sprite only") of a function. OK puts its definition, the hat `function [add] arguments a b`, in the code of the edited sprite. This works in TurboWarp Plus Editor and on stock TurboWarp.
+
+- **Body**: connect blocks under the hat. Dragging an argument out of the hat makes a copy of it.
+- **Changes**: "Change function…" in the menu of the hat (right click) opens the same dialog. To change the order of the arguments, drag the ⠿ at the left of a row, or select it and press the up and down keys.
+- **Calls**: press the function name in a `call` block to choose where the function is defined (this sprite only, or a sprite) and then the function.
+- **Argument names**: a name cannot be only digits, because its place would not be kept.
+
+A function gets a unique id when it is made. The id is saved in the hat, and calls find the function by it.
+
+| What you do | Calls and definitions |
+|---|---|
+| Change the name, the arguments, or their order | The calls in every sprite and the argument blocks in the body change too. Arguments that stay keep their values. The value of a removed argument leaves the call, and undo brings it back. |
+| Make a function of the same name in another sprite | It is a different function. Within one sprite a name can be used once. |
+| Duplicate the hat | The copy is a function of its own, with a new id and a number after its name. Calls of the original do not change. |
+| Duplicate the sprite | The hats of the copy get new ids. Its calls of functions for that sprite only go to the copied functions, and its calls of functions for all sprites stay with the original. |
+| Delete the hat | Its calls show `⚠ add (not defined)` and report an error when they run. They work again when the hat is back. |
+
+- A function with an id can still be called by its name as text. The order is: a function of the calling sprite, a function without an id for all sprites, then one with an id for all sprites. If several sprites have one of that last kind with the same name, the call is an error; choose the function from a menu instead.
+- Definitions and calls without an id, made before this, are still connected by name. They are never given an id automatically.
+- "Change function…" is not available for a hat that has an optional, array, or object argument. Use the form in TurboWarp Plus Editor, or `define function`.
+
 ## A definition that shows its arguments as blocks
 
-The palette's `define my_function a b` is a definition hat with its arguments in it as blocks. Dragging an argument out of the hat makes a copy to use as a value inside the definition, and the hat keeps its own. The palette has the argument blocks too. `define function` and `function argument` work as before.
+The hat that "Make a function" makes is a definition with its arguments in it as blocks. `define my_function a b`, without an id, is the same kind of block and keeps working in saved projects. Dragging an argument out of the hat makes a copy to use as a value inside the definition, and the hat keeps its own. The palette has the argument blocks too. `define function` and `function argument` work as before.
 
 - The arguments are the `properties` of the args schema, in order. A Boolean argument is a hexagonal block; every other type is a round one, including optional arguments, arrays, and objects. An argument that was left out is an empty string, and an array or object is its JSON text. For a value inside one, use `function argument [PATH]`.
 - The name, scope, description, schemas, export, and run mode are edited in the form that the block's icon opens, with the same fields and checks as `define function`. Saving makes the hat again; the script under it, its comment, and its place stay. The form needs `@kubohiroya/turbowarp-extension-data-editor` 0.13.0 or later, which can edit blocks that keep their values in their mutation.
@@ -1137,7 +1175,7 @@ The palette's `define my_function a b` is a definition hat with its arguments in
 - The palette shows the arguments of the functions the edited sprite defines as blocks with their names, such as `a` and `b`. That includes functions defined with `define function`, so its script can be `return ((a) + (b))`. Arguments with the same name and shape share one block. It is the same block as the one from the hat, and a name such as `a.b` is one name, not a path.
 - An argument block outside a definition is an empty string.
 - The values are saved in the block (`mutation.blockInfo.namedDefinition`, and `argumentName` in an argument block). Callers see no difference from `define function`.
-- On stock TurboWarp a saved script runs the same, but dragging an argument moves the whole hat instead of copying the argument, and the form does not open. To build a function there, use `define function` and take the argument blocks from the palette.
+- On stock TurboWarp a saved script runs the same, and arguments can be dragged out of the hat. The form behind the icon does not open there; a function with an id is changed with "Change function…". To set the description, the returns schema, the export, or the run mode there, use `define function`.
 - An editor reads `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/definition-blocks/v1')]` for the saved `hatOpcode` and `argumentOpcode`, and `definitionBlock(values)`, which makes the block for a set of values.
 
 ## Call blocks with one input per argument
@@ -1146,7 +1184,7 @@ The palette shows a `call` block for each function the edited sprite can call, w
 
 - A function gets a block when every argument is required and has one of the types number, integer, string, boolean, or function. The input for a function takes a function value or a name. For any other function, use `call function`.
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
-- The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). When the arguments change in the definition, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. On stock TurboWarp, and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
+- The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). For a [function with an id](#making-a-function), this extension makes the calls follow its name and arguments in both editors. When the arguments of a function without an id change, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. For a function without an id, on stock TurboWarp and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
 - An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
 - Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `call(callee, args, targetId)` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.

@@ -10,7 +10,7 @@ import type {DefinitionBlock} from './definition-block-port.js';
 import {openFunctionDialog, type EnteredFunction, type FunctionTexts} from './function-dialog.js';
 import {functionKey, newFunctionId, readFunctionKey} from './function-id.js';
 import {sameSprite, type FunctionDefinition} from './function-registry.js';
-import type {RuntimeTarget, SerializedBlock} from './runtime-types.js';
+import type {RuntimeTarget, SerializedBlock, SerializedInput} from './runtime-types.js';
 
 type Info = Record<string, unknown>;
 type Renames = readonly (readonly [string, string])[];
@@ -67,6 +67,15 @@ interface BlockSvg {
   bumpNeighbours_?(): void;
   mutationToDom(): Element;
 }
+interface BlockEvent {
+  type: string;
+  group?: string;
+  ids?: string[];
+  /** What a creation made. */
+  xml?: Element;
+  /** False for what undo does. */
+  recordUndo?: boolean;
+}
 interface Workspace {
   RTL?: boolean;
   scale: number;
@@ -74,7 +83,8 @@ interface Workspace {
   getAllBlocks(): BlockSvg[];
   getBlockById(id: string): BlockSvg | null;
   isDragging?(): boolean;
-  addChangeListener(listener: (event: {type: string; group?: string; ids?: string[]}) => void): unknown;
+  addChangeListener(listener: (event: BlockEvent) => void): unknown;
+  removeChangeListener(listener: (event: BlockEvent) => void): void;
 }
 type Definition = Record<string, unknown> & {init(this: BlockSvg): void; domToMutation(this: BlockSvg, mutation: Element): void};
 interface BlocklyLike {
@@ -91,7 +101,7 @@ interface BlocklyLike {
     getGroup(): string;
     setGroup(group: string | boolean): void;
   };
-  Xml: {domToText(dom: Element): string; textToDom(text: string): Element; domToBlock(dom: Element, workspace: Workspace): BlockSvg};
+  Xml: {domToText(dom: Element): string; textToDom(text: string): Element; domToBlock(dom: Element, workspace: Workspace): BlockSvg; blockToDomWithXY(block: BlockSvg): Element};
   getMainWorkspace(): Workspace;
 }
 
@@ -110,10 +120,11 @@ export interface FunctionEditorHost {
 }
 export interface FunctionEditor {
   make(): void;
-  /** Gives copies an id of their own. */
+  /** Gives a copy an id of its own as soon as it is made. What undo brings back is left to `follow`, as it can come in parts. */
   separateCopies(): void;
-  /** Makes the calls follow their functions. False when it has to be tried again, as something is being dragged. */
+  /** Once an edit is complete, makes every call follow its function. False when it has to be tried again, during a drag. */
   follow(): boolean;
+  dispose(): void;
 }
 
 const HEAD = 'HEAD';
@@ -155,7 +166,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
   const shownTarget = () => host.editedTarget();
   let lastGroup = '';
   /** What made the blocks that came last, so that the new id of a copy is one step of undo with the copy. */
-  let created: {group?: string; ids?: string[]} | undefined;
+  let created: BlockEvent | undefined;
   const withItsCreation = (block: BlockSvg, run: () => void) => {
     Events.fireNow_();
     const own = created?.ids?.includes(block.id) ? created : undefined;
@@ -165,7 +176,10 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     try {
       run();
       Events.fireNow_();
+      // ScratchBlocks does a change again before the creation in the same step, so that has to have the id already.
+      if (own?.xml && own.ids?.[0] === block.id) own.xml = Xml.blockToDomWithXY(block);
     } finally {
+      created = undefined;
       Events.setGroup(outer || false);
     }
   };
@@ -411,6 +425,12 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
       });
     });
   };
+  /** The arguments may have been given a schema that this dialog has no place for, such as an optional one. */
+  const editable = (hat: BlockSvg) => {
+    const id = valuesOf(hat)?.id;
+    const definition = host.functions().find((other) => other.id === id);
+    return definition !== undefined && callShapeOf(definition) !== null;
+  };
   const edit = (hat: BlockSvg) => {
     const target = shownTarget();
     const values = valuesOf(hat);
@@ -434,11 +454,19 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
 
   // ---- following -------------------------------------------------------------------------------------
 
+  const known: {id: string; from: string; to: string}[] = [];
   /** Makes every block that names a function show and save what its definition says now. */
   const follow = (renames: Renames = [], renamedId?: string) => {
+    if (renamedId !== undefined) for (const [from, to] of renames) known.push({id: renamedId, from, to});
     const all = host.functions();
     const byId = new Map(all.flatMap((definition) => definition.id === undefined ? [] : [[definition.id, definition] as const]));
-    const renamesOf = (id: string | undefined) => id === renamedId ? renames : [];
+    /** Undo and redo change the names again, and tell nothing about them. */
+    const renamesOf = (old: CallShape, wanted: CallShape): Renames => {
+      if (wanted.id === renamedId) return renames;
+      const has = ({parameters}: CallShape, name: string) => parameters.some((parameter) => parameter.name === name);
+      return known.flatMap(({id, from, to}) => id !== wanted.id ? [] : [[from, to], [to, from]] as const)
+        .filter(([before, after]) => has(old, before) && !has(wanted, before) && has(wanted, after) && !has(old, after));
+    };
     const nameOf = (value: unknown): string | undefined => {
       const key = readFunctionKey(String(value ?? ''));
       const found = key && byId.get(key.id);
@@ -448,9 +476,10 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     const workspace = editor.getMainWorkspace();
     for (const block of workspace.getAllBlocks()) {
       if (block.type === opcodes.call && block.functionShown) {
-        const definition = byId.get(shapeOf(block)?.id ?? '');
+        const old = shapeOf(block);
+        const definition = byId.get(old?.id ?? '');
         const shape = definition && callShapeOf(definition);
-        if (shape) applyShape(block, shape, renamesOf(shape.id));
+        if (old && shape) applyShape(block, shape, renamesOf(old, shape));
         else showLabel(block);
       }
       for (const {opcode, field} of host.menus) {
@@ -467,7 +496,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
           const old = readCallShape({mutation: block.mutation}, undefined);
           const definition = byId.get(old?.id ?? '');
           const wanted = definition && callShapeOf(definition);
-          if (old && wanted) changed = alignHidden(blocks, block, old, keepInputs(old, wanted, renamesOf(wanted.id)), host) || changed;
+          if (old && wanted) changed = alignHidden(blocks, block, old, keepInputs(old, wanted, renamesOf(old, wanted)), host, removed) || changed;
         }
         for (const {opcode, field} of host.menus) {
           const saved = block.opcode === opcode ? block.fields?.[field] : undefined;
@@ -482,9 +511,12 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     }
   };
 
+  /** What was in the calls of the other sprites for arguments that are gone, for when undo brings these back. */
+  const removed: RemovedValues = new Map();
+
   /** Where each function was last, so that a copy can be told from it. */
   const places = new Map<string, {target: RuntimeTarget; blockId: string}>();
-  const separateCopies = () => {
+  const separateCopies = (complete: boolean) => {
     const found = new Map<string, {target: RuntimeTarget; block: SerializedBlock}[]>();
     for (const target of host.targets()) {
       if (target.isOriginal === false) continue;
@@ -497,10 +529,12 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
       const place = places.get(id);
       const first = hats.find(({target, block}) => target === place?.target && block.id === place.blockId) ?? hats[0]!;
       places.set(id, {target: first.target, blockId: first.block.id});
-      for (const hat of hats) if (hat !== first) separate(id, hat, first.target);
+      for (const hat of hats) if (hat !== first) separate(id, hat, first.target, complete);
     }
   };
-  const separate = (id: string, {target, block}: {target: RuntimeTarget; block: SerializedBlock}, from: RuntimeTarget) => {
+  const separate = (id: string, {target, block}: {target: RuntimeTarget; block: SerializedBlock}, from: RuntimeTarget, complete: boolean) => {
+    const shown = target === shownTarget() ? editor.getMainWorkspace().getBlockById(block.id) : null;
+    if (shown && !complete && !created?.ids?.includes(block.id)) return;
     const values = readDefinitionValues(block.mutation)!;
     const blocks = target.blocks._blocks;
     const taken = new Set(Object.values(blocks).flatMap((other) =>
@@ -512,7 +546,6 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     places.set(copy.id!, {target, blockId: block.id});
     // In a copied sprite, everything that called its own function calls the copy.
     const everywhere = target !== from && values.scope === 'sprite';
-    const shown = target === shownTarget() ? editor.getMainWorkspace().getBlockById(block.id) : null;
     const rename = (value: unknown) => readFunctionKey(String(value ?? ''))?.id === id ? functionKey(copy) : undefined;
     if (shown?.functionShown && valuesOf(shown)?.id === id) {
       withItsCreation(shown, () => {
@@ -583,7 +616,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
       }, showHat);
     },
     customContextMenu(this: BlockSvg, options: {text: string; enabled: boolean; callback(): void}[]) {
-      if (!this.isInFlyout && this.functionShown) options.push({text: host.texts().change, enabled: true, callback: () => edit(this)});
+      if (!this.isInFlyout && this.functionShown) options.push({text: host.texts().change, enabled: editable(this), callback: () => edit(this)});
     }
   }));
   extend(opcodes.argument, (given) => ({
@@ -594,24 +627,45 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
       redraw(this, () => this.inputList.at(-1)!.fieldRow.at(-1)!.setText(label(String(infoOf(this).argumentName))));
     }
   }));
-  installCascadingMenus(blockly, (opcode, field) => {
+  const removeMenus = installCascadingMenus(blockly, (opcode, field) => {
     const target = shownTarget();
     const isOwn = (opcode === opcodes.call && field === FIELD) || host.menus.some((menu) => menu.opcode === opcode && menu.field === field);
     return isOwn && target ? functionGroups(host, target) : undefined;
   });
-  letArgumentsBeCopied(blockly, opcodes);
-  editor.getMainWorkspace()?.addChangeListener((event) => {
-    if (event.type === 'create') created = event;
+  const removeCopying = letArgumentsBeCopied(blockly, opcodes);
+  const note = (event: BlockEvent) => {
+    if (event.type === 'create' && event.recordUndo !== false) created = event;
     if (event.type !== 'ui' && event.group) lastGroup = event.group;
-  });
+  };
+  /** An editor may open another workspace. */
+  let listening: Workspace | null = null;
+  const listen = (to: Workspace | null) => {
+    if (to === listening) return;
+    listening?.removeChangeListener(note);
+    to?.addChangeListener(note);
+    listening = to;
+  };
+  listen(editor.getMainWorkspace());
 
   return {
     make,
-    separateCopies,
+    separateCopies() {
+      listen(editor.getMainWorkspace());
+      separateCopies(false);
+    },
     follow() {
-      if (editor.getMainWorkspace().isDragging?.()) return false;
+      const workspace = editor.getMainWorkspace();
+      listen(workspace);
+      if (!workspace) return true;
+      if (workspace.isDragging?.()) return false;
+      separateCopies(true);
       together(() => follow(), lastGroup || true);
       return true;
+    },
+    dispose() {
+      listen(null);
+      removeMenus?.();
+      removeCopying?.();
     }
   };
 }
@@ -643,28 +697,41 @@ function descendantsOf(blocks: Record<string, SerializedBlock>, top: SerializedB
   return found;
 }
 
-/** Changes a call in a sprite that is not shown. A value for an argument that is gone goes with it. */
+/** By the call, its function, and the argument with its type. */
+type RemovedValues = Map<string, {input: SerializedInput; blocks: SerializedBlock[]}>;
+
+/** Changes a call in a sprite that is not shown. A value for an argument that is gone goes with it, and comes back with it. */
 function alignHidden(
-  blocks: Record<string, SerializedBlock>, block: SerializedBlock, old: CallShape, shape: CallShape, host: FunctionEditorHost
+  blocks: Record<string, SerializedBlock>, block: SerializedBlock, old: CallShape, shape: CallShape, host: FunctionEditorHost, removed: RemovedValues
 ): boolean {
   if (JSON.stringify(old) === JSON.stringify(shape)) return false;
   block.mutation = {...block.mutation as Info, blockInfo: host.callInfo(shape)};
-  const inputs: NonNullable<SerializedBlock['inputs']> = {};
-  for (const {input, type} of shape.parameters) {
-    const kept = block.inputs?.[input];
-    if (kept) inputs[input] = kept;
-    else if (type !== 'boolean') {
+  const place = ({name, type}: CallParameter, {id}: CallShape) => JSON.stringify([block.id, id, name, type]);
+  const contents = (input: SerializedInput) => [...new Set([input.block, input.shadow])].flatMap((id) => {
+    const top = id ? blocks[id] : undefined;
+    return top ? descendantsOf(blocks, top) : [];
+  });
+  const inputs: Record<string, SerializedInput> = {};
+  for (const parameter of old.parameters) {
+    const input = block.inputs?.[parameter.input];
+    if (!input || shape.parameters.some((other) => other.input === parameter.input)) continue;
+    const inside = contents(input);
+    removed.set(place(parameter, old), {input, blocks: inside});
+    for (const {id} of inside) delete blocks[id];
+  }
+  for (const parameter of shape.parameters) {
+    const {input: name, type} = parameter;
+    const kept = old.parameters.some(({input}) => input === name) ? block.inputs?.[name] : undefined;
+    const back = kept ? undefined : removed.get(place(parameter, shape));
+    if (kept) inputs[name] = kept;
+    else if (back && back.blocks.every(({id}) => !blocks[id])) {
+      for (const inside of back.blocks) blocks[inside.id] = inside;
+      inputs[name] = {...back.input, name} as SerializedInput;
+    } else if (type !== 'boolean') {
       const id = newFunctionId().slice(0, 20);
       const [opcode, field, value] = type === 'string' || type === 'function' ? ['text', 'TEXT', ''] as const : ['math_number', 'NUM', '0'] as const;
       blocks[id] = {id, opcode, fields: {[field]: {name: field, value}}, inputs: {}, next: null, parent: block.id, shadow: true, topLevel: false} as SerializedBlock;
-      inputs[input] = {name: input, block: id, shadow: id} as (typeof inputs)[string];
-    }
-  }
-  for (const [name, {block: plugged, shadow}] of Object.entries(block.inputs ?? {})) {
-    if (inputs[name]) continue;
-    for (const id of new Set([plugged, shadow as string | null | undefined])) {
-      const gone = id ? blocks[id] : undefined;
-      if (gone) for (const {id: each} of descendantsOf(blocks, gone)) delete blocks[each];
+      inputs[name] = {name, block: id, shadow: id} as SerializedInput;
     }
   }
   block.inputs = inputs;
@@ -672,19 +739,25 @@ function alignHidden(
 }
 
 /** A drag of an argument out of its hat takes a copy, as in a custom block. TurboWarp Plus Editor does the same itself. */
-function letArgumentsBeCopied(blockly: unknown, {argument, hat}: FunctionEditorHost['opcodes']): void {
+function letArgumentsBeCopied(blockly: unknown, {argument, hat}: FunctionEditorHost['opcodes']): (() => void) | undefined {
   interface Side {type: number; getSourceBlock(): BlockSvg}
   const {scratchBlocksUtils: utils, RenderedConnection: connections, INPUT_VALUE} = blockly as {
     scratchBlocksUtils?: {isShadowArgumentReporter(block: BlockSvg): boolean};
     RenderedConnection?: {prototype: {isConnectionAllowed(candidate: Side, ...rest: unknown[]): boolean}};
     INPUT_VALUE?: number;
   };
-  if (!utils?.isShadowArgumentReporter || !connections) return;
+  if (!utils?.isShadowArgumentReporter || !connections) return undefined;
   const {isShadowArgumentReporter} = utils;
-  utils.isShadowArgumentReporter = (block) => isShadowArgumentReporter(block) || (block.isShadow() && block.type === argument);
+  const isReporter = (block: BlockSvg) => isShadowArgumentReporter(block) || (block.isShadow() && block.type === argument);
+  utils.isShadowArgumentReporter = isReporter;
   const {prototype} = connections;
   const {isConnectionAllowed} = prototype;
-  prototype.isConnectionAllowed = function (candidate, ...rest) {
+  const allowed: typeof isConnectionAllowed = function (this: unknown, candidate, ...rest) {
     return !(candidate.type === INPUT_VALUE && candidate.getSourceBlock().type === hat) && isConnectionAllowed.call(this, candidate, ...rest);
+  };
+  prototype.isConnectionAllowed = allowed;
+  return () => {
+    if (utils.isShadowArgumentReporter === isReporter) utils.isShadowArgumentReporter = isShadowArgumentReporter;
+    if (prototype.isConnectionAllowed === allowed) prototype.isConnectionAllowed = isConnectionAllowed;
   };
 }

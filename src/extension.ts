@@ -385,6 +385,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.givenVm?.off?.('workspaceUpdate', this.settleFunctions);
     this.runtime.off?.('PROJECT_CHANGED', this.settleFunctions);
     this.warnings?.dispose();
+    this.functionEditor?.dispose();
     this.fixedInputEditorsReleased = false;
     this.unregisterFixedInputEditors();
     this.functions.release();

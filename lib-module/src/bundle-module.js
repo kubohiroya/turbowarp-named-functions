@@ -2895,7 +2895,9 @@ function installFunctionEditor(blockly, host, document) {
 		try {
 			run();
 			Events.fireNow_();
+			if (own?.xml && own.ids?.[0] === block.id) own.xml = Xml.blockToDomWithXY(block);
 		} finally {
+			created = void 0;
 			Events.setGroup(outer || false);
 		}
 	};
@@ -3146,6 +3148,12 @@ function installFunctionEditor(blockly, host, document) {
 			});
 		});
 	};
+	/** The arguments may have been given a schema that this dialog has no place for, such as an optional one. */
+	const editable = (hat) => {
+		const id = valuesOf(hat)?.id;
+		const definition = host.functions().find((other) => other.id === id);
+		return definition !== void 0 && callShapeOf(definition) !== null;
+	};
 	const edit = (hat) => {
 		const target = shownTarget();
 		const values = valuesOf(hat);
@@ -3182,11 +3190,22 @@ function installFunctionEditor(blockly, host, document) {
 			});
 		});
 	};
+	const known = [];
 	/** Makes every block that names a function show and save what its definition says now. */
 	const follow = (renames = [], renamedId) => {
+		if (renamedId !== void 0) for (const [from, to] of renames) known.push({
+			id: renamedId,
+			from,
+			to
+		});
 		const all = host.functions();
 		const byId = new Map(all.flatMap((definition) => definition.id === void 0 ? [] : [[definition.id, definition]]));
-		const renamesOf = (id) => id === renamedId ? renames : [];
+		/** Undo and redo change the names again, and tell nothing about them. */
+		const renamesOf = (old, wanted) => {
+			if (wanted.id === renamedId) return renames;
+			const has = ({ parameters }, name) => parameters.some((parameter) => parameter.name === name);
+			return known.flatMap(({ id, from, to }) => id !== wanted.id ? [] : [[from, to], [to, from]]).filter(([before, after]) => has(old, before) && !has(wanted, before) && has(wanted, after) && !has(old, after));
+		};
 		const nameOf = (value) => {
 			const key = readFunctionKey(String(value ?? ""));
 			const found = key && byId.get(key.id);
@@ -3196,9 +3215,10 @@ function installFunctionEditor(blockly, host, document) {
 		const workspace = editor.getMainWorkspace();
 		for (const block of workspace.getAllBlocks()) {
 			if (block.type === opcodes.call && block.functionShown) {
-				const definition = byId.get(shapeOf(block)?.id ?? "");
+				const old = shapeOf(block);
+				const definition = byId.get(old?.id ?? "");
 				const shape = definition && callShapeOf(definition);
-				if (shape) applyShape(block, shape, renamesOf(shape.id));
+				if (old && shape) applyShape(block, shape, renamesOf(old, shape));
 				else showLabel(block);
 			}
 			for (const { opcode, field } of host.menus) {
@@ -3215,7 +3235,7 @@ function installFunctionEditor(blockly, host, document) {
 					const old = readCallShape({ mutation: block.mutation }, void 0);
 					const definition = byId.get(old?.id ?? "");
 					const wanted = definition && callShapeOf(definition);
-					if (old && wanted) changed = alignHidden(blocks, block, old, keepInputs(old, wanted, renamesOf(wanted.id)), host) || changed;
+					if (old && wanted) changed = alignHidden(blocks, block, old, keepInputs(old, wanted, renamesOf(old, wanted)), host, removed) || changed;
 				}
 				for (const { opcode, field } of host.menus) {
 					const saved = block.opcode === opcode ? block.fields?.[field] : void 0;
@@ -3229,9 +3249,11 @@ function installFunctionEditor(blockly, host, document) {
 			if (changed) other.blocks.resetCache?.();
 		}
 	};
+	/** What was in the calls of the other sprites for arguments that are gone, for when undo brings these back. */
+	const removed = /* @__PURE__ */ new Map();
 	/** Where each function was last, so that a copy can be told from it. */
 	const places = /* @__PURE__ */ new Map();
-	const separateCopies = () => {
+	const separateCopies = (complete) => {
 		const found = /* @__PURE__ */ new Map();
 		for (const target of host.targets()) {
 			if (target.isOriginal === false) continue;
@@ -3250,10 +3272,12 @@ function installFunctionEditor(blockly, host, document) {
 				target: first.target,
 				blockId: first.block.id
 			});
-			for (const hat of hats) if (hat !== first) separate(id, hat, first.target);
+			for (const hat of hats) if (hat !== first) separate(id, hat, first.target, complete);
 		}
 	};
-	const separate = (id, { target, block }, from) => {
+	const separate = (id, { target, block }, from, complete) => {
+		const shown = target === shownTarget() ? editor.getMainWorkspace().getBlockById(block.id) : null;
+		if (shown && !complete && !created?.ids?.includes(block.id)) return;
 		const values = readDefinitionValues(block.mutation);
 		const blocks = target.blocks._blocks;
 		const taken = new Set(Object.values(blocks).flatMap((other) => other.id !== block.id && other.opcode === opcodes.hat ? [readDefinitionValues(other.mutation)?.name] : []));
@@ -3270,7 +3294,6 @@ function installFunctionEditor(blockly, host, document) {
 			blockId: block.id
 		});
 		const everywhere = target !== from && values.scope === "sprite";
-		const shown = target === shownTarget() ? editor.getMainWorkspace().getBlockById(block.id) : null;
 		const rename = (value) => readFunctionKey(String(value ?? ""))?.id === id ? functionKey(copy) : void 0;
 		if (shown?.functionShown && valuesOf(shown)?.id === id) {
 			withItsCreation(shown, () => {
@@ -3354,7 +3377,7 @@ function installFunctionEditor(blockly, host, document) {
 		customContextMenu(options) {
 			if (!this.isInFlyout && this.functionShown) options.push({
 				text: host.texts().change,
-				enabled: true,
+				enabled: editable(this),
 				callback: () => edit(this)
 			});
 		}
@@ -3364,22 +3387,43 @@ function installFunctionEditor(blockly, host, document) {
 		this.blockInfoText = savedText(mutation);
 		redraw(this, () => this.inputList.at(-1).fieldRow.at(-1).setText(label(String(infoOf(this).argumentName))));
 	} }));
-	installCascadingMenus(blockly, (opcode, field) => {
+	const removeMenus = installCascadingMenus(blockly, (opcode, field) => {
 		const target = shownTarget();
 		return (opcode === opcodes.call && field === FIELD || host.menus.some((menu) => menu.opcode === opcode && menu.field === field)) && target ? functionGroups(host, target) : void 0;
 	});
-	letArgumentsBeCopied(blockly, opcodes);
-	editor.getMainWorkspace()?.addChangeListener((event) => {
-		if (event.type === "create") created = event;
+	const removeCopying = letArgumentsBeCopied(blockly, opcodes);
+	const note = (event) => {
+		if (event.type === "create" && event.recordUndo !== false) created = event;
 		if (event.type !== "ui" && event.group) lastGroup = event.group;
-	});
+	};
+	/** An editor may open another workspace. */
+	let listening = null;
+	const listen = (to) => {
+		if (to === listening) return;
+		listening?.removeChangeListener(note);
+		to?.addChangeListener(note);
+		listening = to;
+	};
+	listen(editor.getMainWorkspace());
 	return {
 		make,
-		separateCopies,
+		separateCopies() {
+			listen(editor.getMainWorkspace());
+			separateCopies(false);
+		},
 		follow() {
-			if (editor.getMainWorkspace().isDragging?.()) return false;
+			const workspace = editor.getMainWorkspace();
+			listen(workspace);
+			if (!workspace) return true;
+			if (workspace.isDragging?.()) return false;
+			separateCopies(true);
 			together(() => follow(), lastGroup || true);
 			return true;
+		},
+		dispose() {
+			listen(null);
+			removeMenus?.();
+			removeCopying?.();
 		}
 	};
 }
@@ -3415,18 +3459,46 @@ function descendantsOf(blocks, top) {
 	visit(top.id);
 	return found;
 }
-/** Changes a call in a sprite that is not shown. A value for an argument that is gone goes with it. */
-function alignHidden(blocks, block, old, shape, host) {
+/** Changes a call in a sprite that is not shown. A value for an argument that is gone goes with it, and comes back with it. */
+function alignHidden(blocks, block, old, shape, host, removed) {
 	if (JSON.stringify(old) === JSON.stringify(shape)) return false;
 	block.mutation = {
 		...block.mutation,
 		blockInfo: host.callInfo(shape)
 	};
+	const place = ({ name, type }, { id }) => JSON.stringify([
+		block.id,
+		id,
+		name,
+		type
+	]);
+	const contents = (input) => [.../* @__PURE__ */ new Set([input.block, input.shadow])].flatMap((id) => {
+		const top = id ? blocks[id] : void 0;
+		return top ? descendantsOf(blocks, top) : [];
+	});
 	const inputs = {};
-	for (const { input, type } of shape.parameters) {
-		const kept = block.inputs?.[input];
-		if (kept) inputs[input] = kept;
-		else if (type !== "boolean") {
+	for (const parameter of old.parameters) {
+		const input = block.inputs?.[parameter.input];
+		if (!input || shape.parameters.some((other) => other.input === parameter.input)) continue;
+		const inside = contents(input);
+		removed.set(place(parameter, old), {
+			input,
+			blocks: inside
+		});
+		for (const { id } of inside) delete blocks[id];
+	}
+	for (const parameter of shape.parameters) {
+		const { input: name, type } = parameter;
+		const kept = old.parameters.some(({ input }) => input === name) ? block.inputs?.[name] : void 0;
+		const back = kept ? void 0 : removed.get(place(parameter, shape));
+		if (kept) inputs[name] = kept;
+		else if (back && back.blocks.every(({ id }) => !blocks[id])) {
+			for (const inside of back.blocks) blocks[inside.id] = inside;
+			inputs[name] = {
+				...back.input,
+				name
+			};
+		} else if (type !== "boolean") {
 			const id = newFunctionId().slice(0, 20);
 			const [opcode, field, value] = type === "string" || type === "function" ? [
 				"text",
@@ -3450,18 +3522,11 @@ function alignHidden(blocks, block, old, shape, host) {
 				shadow: true,
 				topLevel: false
 			};
-			inputs[input] = {
-				name: input,
+			inputs[name] = {
+				name,
 				block: id,
 				shadow: id
 			};
-		}
-	}
-	for (const [name, { block: plugged, shadow }] of Object.entries(block.inputs ?? {})) {
-		if (inputs[name]) continue;
-		for (const id of /* @__PURE__ */ new Set([plugged, shadow])) {
-			const gone = id ? blocks[id] : void 0;
-			if (gone) for (const { id: each } of descendantsOf(blocks, gone)) delete blocks[each];
 		}
 	}
 	block.inputs = inputs;
@@ -3470,13 +3535,19 @@ function alignHidden(blocks, block, old, shape, host) {
 /** A drag of an argument out of its hat takes a copy, as in a custom block. TurboWarp Plus Editor does the same itself. */
 function letArgumentsBeCopied(blockly, { argument, hat }) {
 	const { scratchBlocksUtils: utils, RenderedConnection: connections, INPUT_VALUE } = blockly;
-	if (!utils?.isShadowArgumentReporter || !connections) return;
+	if (!utils?.isShadowArgumentReporter || !connections) return void 0;
 	const { isShadowArgumentReporter } = utils;
-	utils.isShadowArgumentReporter = (block) => isShadowArgumentReporter(block) || block.isShadow() && block.type === argument;
+	const isReporter = (block) => isShadowArgumentReporter(block) || block.isShadow() && block.type === argument;
+	utils.isShadowArgumentReporter = isReporter;
 	const { prototype } = connections;
 	const { isConnectionAllowed } = prototype;
-	prototype.isConnectionAllowed = function(candidate, ...rest) {
+	const allowed = function(candidate, ...rest) {
 		return !(candidate.type === INPUT_VALUE && candidate.getSourceBlock().type === hat) && isConnectionAllowed.call(this, candidate, ...rest);
+	};
+	prototype.isConnectionAllowed = allowed;
+	return () => {
+		if (utils.isShadowArgumentReporter === isReporter) utils.isShadowArgumentReporter = isShadowArgumentReporter;
+		if (prototype.isConnectionAllowed === allowed) prototype.isConnectionAllowed = isConnectionAllowed;
 	};
 }
 var block_editor_fixed_inputs_schema_default = {
@@ -4178,8 +4249,8 @@ var block_definitions_default = {
 			"blockType": "HAT",
 			"dynamic": true,
 			"text": "define my_function [ARG1] [ARG2]",
-			"description": "Defines a function and shows its arguments as blocks. In TurboWarp Plus Editor, drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. The name, scope, description, schemas, export, and run mode of the function are kept in the block and edited in its form. Otherwise the same as `define function`, which keeps working. On stock TurboWarp the block is shown and runs, but its form is not available and dragging an argument moves the whole hat; take the argument blocks from the palette there.",
-			"descriptionJa": "関数を定義し、引数をブロックとして並べます。TurboWarp Plus Editorでは、カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。関数の名前、範囲、説明、Schema、公開、実行の設定はブロックに保存され、フォームで編集します。それ以外は`define function`と同じで、`define function`も引き続き使えます。本家のTurboWarpでも表示と実行はできますが、フォームは使えず、引数をドラッグするとハット全体が動きます。本家では、引数ブロックをパレットから取り出してください。",
+			"description": "Defines a function and shows its arguments as blocks. The \"Make a function\" button of the palette makes this hat, with the name, arguments, and scope from its dialog and a unique id, so calls stay connected when these change. \"Change function…\" in the menu of the hat opens the dialog again. Drag an argument out of the hat to use its value in the script, as with a custom block; a boolean argument is hexagonal. In TurboWarp Plus Editor, the form behind the icon also sets the description, schemas, export, and run mode. A hat saved without an id is found by its name, as with `define function`, which keeps working.",
+			"descriptionJa": "関数を定義し、引数をブロックとして並べます。パレットの「関数を作る」ボタンのダイアログで名前、引数、範囲を決めると、このハットができます。固有IDが付くので、あとで名前や引数を変えても、呼び出しは切れません。変えるときは、ハットのメニューの「関数を変える…」を使います。カスタムブロックと同じように、引数をハットからドラッグして取り出し、その値をスクリプトで使えます。真偽値の引数は六角形になります。TurboWarp Plus Editorでは、アイコンから開くフォームで、説明、Schema、公開、実行も設定できます。IDなしで保存したハットは、`define function`と同じく名前で探します。`define function`も引き続き使えます。",
 			"arguments": {
 				"ARG1": {
 					"type": "STRING",
@@ -4380,8 +4451,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"dynamic": true,
 			"text": "a",
-			"description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. In the TurboWarp Plus Editor, you can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
-			"descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。TurboWarp Plus Editorでは、引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
+			"description": "The value of one argument, by its name. The palette has one for each argument of the functions that the edited sprite defines (`a` is an example), whichever hat defines them. You can also drag one out of the hat that shows its arguments. Outside a running function, or when the definition no longer has the argument, it is empty.",
+			"descriptionJa": "名前の付いた引数1つの値です。編集中のスプライトが定義している関数の引数ごとに、1つずつパレットに並びます（`a` は例です）。どちらの定義ハットで作った関数でも使えます。引数を並べたハットからドラッグして取り出すこともできます。実行中の関数の外で使ったときと、定義からその引数がなくなったときは、空になります。",
 			"arguments": {}
 		},
 		{
@@ -4407,8 +4478,8 @@ var block_definitions_default = {
 			"opcode": "functionReference",
 			"blockType": "REPORTER",
 			"text": "function [FUNCTION]",
-			"description": "Reports a function as a value, such as {\"$function\":\"add\"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function for this sprite only also names the sprite, and only that sprite can call it.",
-			"descriptionJa": "関数を呼び出さずに、{\"$function\":\"add\"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。「このスプライトのみ」の関数の値にはスプライト名も入り、そのスプライトだけが呼べます。",
+			"description": "Reports a function as a value, such as {\"$function\":\"add\"}, without calling it. Keep it in a variable, pass it to a function, or plug it into a block that calls a function. The value of a function with a unique id has the id before the name, and still works after a rename. Without an id, the value of a function for this sprite only also names the sprite. Only that sprite can call a function for this sprite only.",
+			"descriptionJa": "関数を呼び出さずに、{\"$function\":\"add\"}のような値として返します。変数に入れたり、関数に渡したり、関数を呼び出すブロックに差し込んだりできます。固有IDを持つ関数の値は、名前の前にIDが入り、名前を変えたあとも使えます。IDのない「このスプライトのみ」の関数の値には、スプライト名も入ります。「このスプライトのみ」の関数は、そのスプライトだけが呼べます。",
 			"arguments": { "FUNCTION": {
 				"type": "STRING",
 				"defaultValue": "",
@@ -4469,8 +4540,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"dynamic": true,
 			"text": "call add a [ARG1] b [ARG2]",
-			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. The block keeps the function name and arguments it was made with. TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
-			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名と引数の形は、ブロックに保存されます。定義の側で引数を変えると、TurboWarp Plus Editorは置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
+			"description": "Calls a function with one input per argument, so variables and other blocks can be plugged in directly. The palette shows one such block for each function the edited sprite can call; `add` with `a` and `b` is an example. A function appears when all of its arguments are required and each is a number, integer, string, boolean, or function. Press the function name to choose another function. A call of a function with a unique id follows changes of its name and arguments in every sprite, and shows \"not defined\" when the hat is gone. For a function without an id, TurboWarp Plus Editor updates placed blocks when the arguments change in the definition; on stock TurboWarp, or after renaming the function, replace them with new ones from the palette. Otherwise the same as `call function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ呼び出しブロックです。変数や計算のブロックをそのまま入れられます。編集中のスプライトから呼べる関数ごとに、1つずつパレットに並びます（`add` と `a`、`b` は例です）。並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数名を押すと、別の関数を選べます。固有IDを持つ関数の呼び出しは、名前や引数の変更に、すべてのスプライトで合わせて変わり、ハットがなくなると「定義なし」と表示します。IDのない関数では、定義の側で引数を変えると、TurboWarp Plus Editorが置いたブロックの形も更新します。本家のTurboWarpで変えたときと、関数名を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`call function`と同じです。",
 			"arguments": {
 				"ARG1": {
 					"type": "NUMBER",
@@ -6402,6 +6473,7 @@ var NamedFunctionsExtension = class {
 		this.givenVm?.off?.("workspaceUpdate", this.settleFunctions);
 		this.runtime.off?.("PROJECT_CHANGED", this.settleFunctions);
 		this.warnings?.dispose();
+		this.functionEditor?.dispose();
 		this.fixedInputEditorsReleased = false;
 		this.unregisterFixedInputEditors();
 		this.functions.release();
