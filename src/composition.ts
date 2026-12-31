@@ -5,6 +5,7 @@
  * predicate and the argument/return blocks here. Importing this module does not register a
  * TurboWarp extension and does not touch the `Scratch` global.
  */
+import {readFunctionKey} from './function-id.js';
 import {anonymousFunctionId, readAnonymousFunction, resolveAnonymousFunction} from './anonymous-functions.js';
 import {DefinitionCatalog} from './definition-catalog.js';
 import {FunctionDispatcher, outcomeToPromise, type CallOutcome} from './function-dispatcher.js';
@@ -396,7 +397,11 @@ class NamedFunctionsImpl implements NamedFunctions {
 
   /** Every function of the name that is called, whichever sprites can call it. */
   private named(callee: string | FunctionRef): readonly FunctionDefinition[] {
-    return this.catalog.current().byName.get(calleeName(callee)) ?? [];
+    const {byId, byName} = this.catalog.current();
+    const name = calleeName(callee);
+    const key = readFunctionKey(name);
+    const found = key && byId.get(key.id);
+    return key ? found ? [found] : [] : byName.get(name) ?? [];
   }
 
   private lookup(ref: unknown): PromiseEntry | undefined {
@@ -464,8 +469,12 @@ function unknownFunctionMessage(
   if (ref && anonymousFunctionId(ref.$function) !== null) {
     return 'The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.';
   }
-  const name = calleeName(callee);
-  const named = functions.filter((definition) => definition.name === name);
+  const key = readFunctionKey(calleeName(callee));
+  const name = key?.name ?? calleeName(callee);
+  const named = functions.filter((definition) => key ? definition.id === key.id : definition.name === name);
+  if (!key && named.length > 1 && named.every(({id, scope}) => id !== undefined && scope === 'global')) {
+    return `Several sprites define a function ${name}. Choose one from the menu of a block.`;
+  }
   const elsewhere = (ref?.sprite === undefined ? undefined : named.find(({targetName}) => targetName === ref.sprite)) ?? named[0];
   if (elsewhere && ref && caller && ref.sprite !== elsewhere.targetName && sameSprite(elsewhere.target, caller)) {
     return `Function ${name} belongs to ${elsewhere.targetName}; a function value for it is ${JSON.stringify(toFunctionRef(elsewhere))}.`;

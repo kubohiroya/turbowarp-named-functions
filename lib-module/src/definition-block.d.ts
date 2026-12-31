@@ -2,6 +2,8 @@ import type { FunctionRunMode, FunctionScope } from './function-registry.js';
 import type { BlockUtilityLike } from './runtime-types.js';
 /** The values of a definition, as text: the same ones the inputs of `define function` hold. */
 export interface DefinitionValues {
+    /** Only a function made in the editor has one. Calls find it by this, whatever its name. */
+    id?: string;
     name: string;
     scope: FunctionScope;
     description: string;

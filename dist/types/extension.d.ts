@@ -69,6 +69,15 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private formsInJapanese;
     private warnings;
     private givenVm;
+    private readonly editorHost;
+    private functionEditor;
+    private settling;
+    private readonly settleFunctions;
+    private followTimer;
+    /** An editor can deliver one edit or undo in parts, and the calls may be among them. */
+    private readonly followFunctions;
+    private spriteCount;
+    private readonly settleNow;
     private readonly refreshWarnings;
     private readonly releaseFixedInputEditors;
     private readonly restoreFixedInputEditors;
@@ -162,6 +171,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     isDefined(args: Args, util?: Util): boolean;
     lastError(): string;
     private offerCalls;
+    makeFunction(): void;
+    private readonly makeEditorHost;
+    /** In an editor, makes functions in a dialog, and lets the blocks choose and follow them. */
+    private extendEditor;
     /** In an editor, marks the blocks that ask an anonymous function for what it cannot do. */
     private showWarnings;
     /** By the block, for the sprite that is edited. */

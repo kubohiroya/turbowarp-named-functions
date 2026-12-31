@@ -112,7 +112,9 @@ const schemaBinding = (argument: 'SCHEMA' | 'RETURNS', schemas: SchemaNames): Fi
 };
 
 /** NAME is checked against the other hats in the scope the dialog currently selects. */
-const nameBinding = (scope: FunctionScope, conflicts: NameConflictCheck): FixedInputBinding => ({
+const nameBinding = (
+  scope: FunctionScope, conflicts: NameConflictCheck, anyName: (where: {targetId: string; blockId: string}) => boolean
+): FixedInputBinding => ({
   argument: 'NAME', schemaBundle: fixedInputSchemaBundle('NAME'),
   control: {kind: 'text', label: 'NAME'},
   read: literalString,
@@ -121,7 +123,7 @@ const nameBinding = (scope: FunctionScope, conflicts: NameConflictCheck): FixedI
     return value.trim();
   },
   validateCandidate(value, _context, snapshot) {
-    if (typeof value !== 'string' || !FUNCTION_NAME_PATTERN.test(value)) {
+    if (typeof value !== 'string' || !value.trim() || (!anyName(snapshot) && !FUNCTION_NAME_PATTERN.test(value))) {
       return [{path: '/inputs/NAME', message: 'Function names are 1-64 letters, digits, "_" or "-".'}];
     }
     return conflicts({targetId: snapshot.targetId, blockId: snapshot.blockId}, value, scope)
@@ -155,7 +157,9 @@ const inJapanese = (binding: FixedInputBinding): FixedInputBinding => {
  */
 export function createFixedInputEditorDefinitions(
   conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock,
-  japanese = false, inProject: (opcode: string) => string = (opcode) => opcode, argumentRenames = new ArgumentRenames()
+  japanese = false, inProject: (opcode: string) => string = (opcode) => opcode, argumentRenames = new ArgumentRenames(),
+  /** Whether the hat may have any name, as calls find it by its id. */
+  anyName: (where: {targetId: string; blockId: string}) => boolean = () => false
 ): readonly FixedInputEditorOptions[] {
   const localize = japanese ? inJapanese : (binding: FixedInputBinding): FixedInputBinding => binding;
   const dialog = (hat: 'defineFunction' | 'defineFunctionWithArguments'): FixedInputEditorOptions => ({
@@ -163,7 +167,7 @@ export function createFixedInputEditorDefinitions(
     opcodes: [`${extensionConfig.id}_${hat}`],
     contractId: `turbowarp-named-functions:${hat}`, contractRevision: FIXED_INPUT_CONTRACT_REVISION,
     bindings: [
-      nameBinding('global', conflicts),
+      nameBinding('global', conflicts, anyName),
       choiceBinding('SCOPE', scopeChoices, {global: 'all sprites', sprite: 'this sprite only'}),
       descriptionBinding(),
       schemaBinding('SCHEMA', schemas),
@@ -175,8 +179,8 @@ export function createFixedInputEditorDefinitions(
     branchPolicies: [{
       selector: 'SCOPE',
       cases: [
-        {values: ['global'], activeDependents: ['NAME'], bindings: [localize(nameBinding('global', conflicts))]},
-        {values: ['sprite'], activeDependents: ['NAME'], bindings: [localize(nameBinding('sprite', conflicts))]}
+        {values: ['global'], activeDependents: ['NAME'], bindings: [localize(nameBinding('global', conflicts, anyName))]},
+        {values: ['sprite'], activeDependents: ['NAME'], bindings: [localize(nameBinding('sprite', conflicts, anyName))]}
       ]
     }],
     validationContext: () => ({consumerId: extensionConfig.id, nowMs: Date.now(), settings: null})
@@ -193,8 +197,9 @@ export function createFixedInputEditorDefinitions(
           SCHEMA: values.schema, RETURNS: values.returns, EXPORT: values.exportAs, RUN: values.runMode ?? 'instant'};
       },
       write: (blockInfo, values, renames?: Readonly<Record<string, readonly (readonly [string, string])[]>>) => {
+        const own = readDefinitionValues({blockInfo});
         const {info, arguments: parameters} = definitionBlock({
-          name: String(values.NAME), scope: values.SCOPE === 'sprite' ? 'sprite' : 'global',
+          ...(own?.id === undefined ? {} : {id: own.id}), name: String(values.NAME), scope: values.SCOPE === 'sprite' ? 'sprite' : 'global',
           description: String(values.DESCRIPTION), schema: String(values.SCHEMA), returns: String(values.RETURNS),
           exportAs: values.EXPORT === 'tool' ? 'tool' : 'none', runMode: values.RUN === 'frames' ? 'frames' : 'instant'
         });

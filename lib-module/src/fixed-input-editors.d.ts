@@ -20,7 +20,12 @@ export type NameConflictCheck = (where: {
  * edited by name, in a form, or as JSON text. The hat that shows its arguments keeps the same values in
  * its mutation, and `definitionBlock` makes that block from them.
  */
-export declare function createFixedInputEditorDefinitions(conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock, japanese?: boolean, inProject?: (opcode: string) => string, argumentRenames?: ArgumentRenames): readonly FixedInputEditorOptions[];
+export declare function createFixedInputEditorDefinitions(conflicts: NameConflictCheck, schemas: SchemaNames, definitionBlock: (values: DefinitionValues) => DefinitionBlock, japanese?: boolean, inProject?: (opcode: string) => string, argumentRenames?: ArgumentRenames, 
+/** Whether the hat may have any name, as calls find it by its id. */
+anyName?: (where: {
+    targetId: string;
+    blockId: string;
+}) => boolean): readonly FixedInputEditorOptions[];
 interface RuntimeLifetime {
     on?: (event: string, listener: () => void) => void;
     off?: (event: string, listener: () => void) => void;

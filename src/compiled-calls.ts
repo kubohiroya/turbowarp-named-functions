@@ -20,6 +20,7 @@
  * of a sprite when one of its blocks changes; `Blocks.resetCache` is extended to drop it in the sprites that
  * call its functions as well.
  */
+import {functionKey} from './function-id.js';
 import {hasFunctionType} from './function-reference.js';
 import {readCallShape, type CallShape} from './call-inputs.js';
 import {anonymousReferenceName, readAnonymousFunction} from './anonymous-functions.js';
@@ -410,7 +411,10 @@ class CompiledCalls {
   /** The function a block calls, by its name, or as `#` and the id of an anonymous function block. */
   private calleeOf(block: SerializedBlock, blocks: Blocks): string | null {
     const {functionMenu: menu, opcodes} = this.options;
-    if (block.opcode === opcodes.callWithInputs) return readCallShape({mutation: block.mutation}, undefined)?.name ?? null;
+    if (block.opcode === opcodes.callWithInputs) {
+      const shape = readCallShape({mutation: block.mutation}, undefined);
+      return shape && functionKey(shape);
+    }
     const named = ({fields}: SerializedBlock, field: string): string | null => {
       const name = String(fields?.[field]?.value ?? '').trim();
       return name === '' || name.startsWith('#') || name.startsWith('{') ? null : name;

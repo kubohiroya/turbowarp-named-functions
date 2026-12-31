@@ -11,6 +11,7 @@ import {
   definitionBlockText,
   definitionBlockXml,
   readArgumentName,
+  readDefinitionValues,
   readRunningDefinition,
   type ShownArgument,
   type DefinitionValues
@@ -20,6 +21,9 @@ import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-po
 import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
 import {offerFunctionValues} from './function-value-port.js';
 import {offerSchemas} from './schema-port.js';
+import {functionTexts} from './function-dialog.js';
+import {functionLabel, installFunctionEditor, type FunctionEditor, type FunctionEditorHost} from './function-editor.js';
+import {functionKey, readFunctionKey} from './function-id.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {projectOpcode} from './project-opcode.js';
@@ -135,6 +139,7 @@ const ITEM_CALLS: Record<string, {operation?: ArrayOperation; test?: boolean}> =
 };
 
 const PALETTE_REFRESH_DELAY_MS = 100;
+const FOLLOW_DELAY_MS = 150;
 /** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
 const SQUARE_BLOCK_SHAPE = 3;
 
@@ -225,6 +230,36 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private formsInJapanese = false;
   private warnings: BlockWarnings | undefined;
   private givenVm: ScratchApi['vm'];
+  private readonly editorHost: FunctionEditorHost;
+  private functionEditor: FunctionEditor | undefined;
+  private settling = false;
+  private readonly settleFunctions = () => {
+    if (this.settling) return;
+    this.settling = true;
+    // One edit reports several changes.
+    queueMicrotask(() => {
+      this.settling = false;
+      if (!this.disposed) this.functionEditor?.separateCopies();
+    });
+    this.followFunctions();
+  };
+  private followTimer: ReturnType<typeof setTimeout> | null = null;
+  /** An editor can deliver one edit or undo in parts, and the calls may be among them. */
+  private readonly followFunctions = () => {
+    if (this.followTimer !== null) clearTimeout(this.followTimer);
+    this.followTimer = setTimeout(() => {
+      this.followTimer = null;
+      if (!this.disposed && this.functionEditor?.follow() === false) this.followFunctions();
+    }, FOLLOW_DELAY_MS);
+  };
+  private spriteCount = 0;
+  private readonly settleNow = () => {
+    const count = this.runtime.targets.filter(({isOriginal}) => isOriginal !== false).length;
+    if (count === this.spriteCount) return;
+    this.spriteCount = count;
+    this.functionEditor?.separateCopies();
+    this.followFunctions();
+  };
   private readonly refreshWarnings = () => this.warnings?.schedule();
   private readonly releaseFixedInputEditors = () => {
     this.fixedInputEditorsReleased = true;
@@ -238,6 +273,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   public constructor({scratch, ...deps}: NamedFunctionsExtensionDependencies) {
     this.givenScratch = scratch;
     this.runtime = deps.runtime;
+    this.editorHost = this.makeEditorHost();
     this.unregisterFixedInputEditors = this.registerEditors();
     try {
       this.functions = createNamedFunctions({
@@ -257,7 +293,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       opcode: this.inProject(CALL_WITH_INPUTS_OPCODE),
       callBlocks: (targetId) => {
         const target = this.runtime.getTargetById?.(targetId);
-        return target ? this.callShapes(target).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
+        // An editor tells these apart by their names. The calls of those with an id follow by themselves.
+        return target ? this.callShapes(target).filter(({id}) => id === undefined).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
       },
       renamedArguments: (name, before, after) => this.argumentRenames.find(name, before, after)
     });
@@ -320,6 +357,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime.on('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
     this.runtime.on('PROJECT_LOADED', this.restoreFixedInputEditors);
     this.showWarnings();
+    this.extendEditor();
   }
 
   public dispose(): void {
@@ -337,11 +375,15 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
     this.runtime.off?.('PROJECT_CHANGED', this.schedulePaletteRefresh);
     if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
+    if (this.followTimer !== null) clearTimeout(this.followTimer);
+    this.givenVm?.off?.('targetsUpdate', this.settleNow);
     this.runtime.off?.('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
     this.runtime.off?.('PROJECT_LOADED', this.restoreFixedInputEditors);
     this.runtime.off?.('PROJECT_LOADED', this.refreshWarnings);
     this.runtime.off?.('PROJECT_CHANGED', this.refreshWarnings);
     this.givenVm?.off?.('workspaceUpdate', this.refreshWarnings);
+    this.givenVm?.off?.('workspaceUpdate', this.settleFunctions);
+    this.runtime.off?.('PROJECT_CHANGED', this.settleFunctions);
     this.warnings?.dispose();
     this.fixedInputEditorsReleased = false;
     this.unregisterFixedInputEditors();
@@ -504,7 +546,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       const shape = readCallShape(args, util);
       if (!shape) throw new Error('This call block does not say which function it calls.');
       return this.functions.callNow(
-        shape.name,
+        functionKey(shape),
         collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
         util?.thread ? {caller: util.thread} : {}
       );
@@ -718,14 +760,26 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   /** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
   public functionMenu(targetId?: string | null): Array<{text: string; value: string}> {
     const target = targetId ? this.runtime.getTargetById?.(targetId) : undefined;
-    let names: string[] = [];
+    let items: Array<{text: string; value: string}> = [];
     try {
-      names = this.functions.visible(target).map((definition) => definition.name);
+      items = this.functions.visible(target).map((definition) => {
+        const value = functionKey(definition);
+        return {text: functionLabel(this.editorHost, value, target), value};
+      });
     } catch {
       // A broken definition must not break the block palette.
     }
-    if (names.length === 0) return [{text: this.menuText('(no functions)'), value: ''}];
-    return names.map((name) => ({text: name, value: name}));
+    // Listed so that a block tells which one it is about, and keeps it.
+    const listed = new Set(items.map(({value}) => value));
+    for (const {opcode, field} of this.editorHost.menus) {
+      for (const block of Object.values(target?.blocks._blocks ?? {})) {
+        const value = block.opcode === opcode ? String(block.fields?.[field]?.value ?? '') : '';
+        if (!readFunctionKey(value) || listed.has(value)) continue;
+        listed.add(value);
+        items.push({text: functionLabel(this.editorHost, value, target), value});
+      }
+    }
+    return items.length > 0 ? items : [{text: this.menuText('(no functions)'), value: ''}];
   }
 
   public startFunction(args: Args, util?: Util): string {
@@ -801,6 +855,49 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     });
   }
 
+  public makeFunction(): void {
+    this.functionEditor?.make();
+  }
+
+  private readonly makeEditorHost = (): FunctionEditorHost => ({
+    opcodes: {
+      hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE), call: this.inProject(CALL_WITH_INPUTS_OPCODE), argument: this.inProject(NAMED_ARGUMENT_OPCODE)
+    },
+    menus: [
+      ...blockDefinitions.flatMap(({opcode, arguments: given}) => Object.entries(given).flatMap(([field, {menu}]) =>
+        menu !== undefined && menuDefinitions[menu]?.items === 'functionMenu' && !menuDefinitions[menu].acceptReporters
+          ? [{opcode: this.inProject(`${extensionConfig.id}_${opcode}`), field}] : [])),
+      ...Object.entries(menuDefinitions).flatMap(([menu, {items, acceptReporters}]) =>
+        items === 'functionMenu' && acceptReporters ? [{opcode: this.inProject(`${extensionConfig.id}_menu_${menu}`), field: menu}] : [])
+    ],
+    icon: extensionConfig.blockIconURI,
+    texts: () => functionTexts(isJapanese(this.scratch.translate)),
+    targets: () => this.runtime.targets,
+    editedTarget: () => this.runtime.getEditingTarget?.() ?? undefined,
+    functions: (target) => {
+      try {
+        return target ? this.functions.visible(target) : this.functions.scan().functions;
+      } catch {
+        return [];
+      }
+    },
+    callInfo: (shape) => this.toCallBlock(callBlockDefinition, shape),
+    definitionBlock: (values) => this.definitionBlock(values)
+  });
+
+  /** In an editor, makes functions in a dialog, and lets the blocks choose and follow them. */
+  private extendEditor(): void {
+    const {gui, vm} = this.scratch;
+    gui?.getBlockly?.().then((blockly) => {
+      if (this.disposed || typeof document === 'undefined') return;
+      this.functionEditor = installFunctionEditor(blockly, this.editorHost, document);
+      this.runtime.on('PROJECT_CHANGED', this.settleFunctions);
+      vm?.on?.('workspaceUpdate', this.settleFunctions);
+      // A copied sprite is told by this alone, before the editor shows its blocks.
+      vm?.on?.('targetsUpdate', this.settleNow);
+    }).catch((error: unknown) => console.error(error));
+  }
+
   /** In an editor, marks the blocks that ask an anonymous function for what it cannot do. */
   private showWarnings(): void {
     const {gui, vm} = this.scratch;
@@ -854,7 +951,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         }, {
           list: () => schemaNames(this.functions.schemas().schemas),
           resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-        }, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames),
+        }, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames, ({targetId, blockId}) =>
+          readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== undefined),
         this.runtime
       ));
       // Called only while a dialog is open, after the constructor has created the functions.
@@ -1115,6 +1213,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         {...parameters[0]!.info, hideFromPalette: true},
         ...editedArguments.map((argument) => this.argumentInfo(argument))
       ];
+    }
+    const {BUTTON} = this.scratch.BlockType;
+    if (BUTTON) {
+      return [{...info, hideFromPalette: true}, {blockType: BUTTON, text: functionTexts(isJapanese(this.scratch.translate)).make, func: 'makeFunction'}];
     }
     return [
       {...info, hideFromPalette: true},

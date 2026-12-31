@@ -15,6 +15,7 @@
  * the same signature.
  */
 import {anonymousReferenceName} from './anonymous-functions.js';
+import {functionKey, readFunctionKey} from './function-id.js';
 import {resolveFunction, sameSprite, type FunctionDefinition, type ResolvedFunction} from './function-registry.js';
 import type {RuntimeTarget} from './runtime-types.js';
 import {FUNCTION_TYPE_KEYWORD} from './schema-validator.js';
@@ -40,11 +41,12 @@ export interface Captured {
 }
 
 export function toFunctionRef(
-  definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId'>>
+  definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId' | 'id'>>
 ): FunctionRef {
   if (definition.anonymous && definition.blockId !== undefined) {
     return {$function: anonymousReferenceName(definition.blockId), sprite: definition.targetName};
   }
+  if (definition.id !== undefined) return {$function: functionKey(definition)};
   return definition.scope === 'global'
     ? {$function: definition.name}
     : {$function: definition.name, sprite: definition.targetName};
@@ -91,7 +93,7 @@ export function resolveFunctionRef(
     if (own) return caller && sameSprite(own.target, caller) ? {definition: own, runAs: caller} : undefined;
   }
   // The function may have been made available to all sprites after the reference was stored.
-  const found = resolveFunction(functions, ref.$function);
+  const found = resolveFunction(functions, ref.$function, readFunctionKey(ref.$function) ? caller : undefined);
   return found && (ref.sprite === undefined || found.definition.targetName === ref.sprite) ? found : undefined;
 }
 

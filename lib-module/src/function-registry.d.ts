@@ -20,6 +20,8 @@ export type FunctionScope = 'sprite' | 'global';
  */
 export type FunctionRunMode = 'instant' | 'frames';
 export interface FunctionDefinition {
+    /** Only a function made in the editor has one. */
+    id?: string;
     name: string;
     /** Hats saved before scopes existed have no SCOPE field and stay `global`. */
     scope: FunctionScope;

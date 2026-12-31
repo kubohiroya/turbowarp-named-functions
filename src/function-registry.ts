@@ -1,5 +1,6 @@
 import {readLiteralInput, readOptionalLiteralInput} from './block-literals.js';
 import {readDefinitionValues} from './definition-block.js';
+import {readFunctionKey} from './function-id.js';
 import {hasFunctionType} from './function-reference.js';
 import type {RuntimeTarget, SerializedBlock} from './runtime-types.js';
 import {validateSchemaDefinition} from './schema-validator.js';
@@ -29,6 +30,8 @@ export type FunctionScope = 'sprite' | 'global';
 export type FunctionRunMode = 'instant' | 'frames';
 
 export interface FunctionDefinition {
+  /** Only a function made in the editor has one. */
+  id?: string;
   name: string;
   /** Hats saved before scopes existed have no SCOPE field and stay `global`. */
   scope: FunctionScope;
@@ -92,7 +95,7 @@ export function scanFunctionDefinitions(
   const functions: FunctionDefinition[] = [];
   const globals = new Map<string, string>();
   for (const {definition, where} of scanned) {
-    if (definition.scope !== 'global') continue;
+    if (definition.scope !== 'global' || definition.id !== undefined) continue;
     const previous = globals.get(definition.name);
     if (previous !== undefined) {
       errors.push(`${where}: function "${definition.name}" is already defined in ${previous}`);
@@ -103,7 +106,7 @@ export function scanFunctionDefinitions(
   }
   const locals = new Map<RuntimeTarget, Map<string, string>>();
   for (const {definition, where} of scanned) {
-    if (definition.scope !== 'sprite') continue;
+    if (definition.scope !== 'sprite' || definition.id !== undefined) continue;
     const global = globals.get(definition.name);
     if (global !== undefined) {
       errors.push(`${where}: function "${definition.name}" is already defined for all sprites in ${global}`);
@@ -117,6 +120,18 @@ export function scanFunctionDefinitions(
       continue;
     }
     own.set(definition.name, where);
+    functions.push(definition);
+  }
+  // One with an id is not found by its name, so only one sprite must not have the same name twice.
+  const tools = new Set(functions.filter(({exportAs}) => exportAs === 'tool').map(({name}) => name));
+  for (const {definition, where} of scanned) {
+    if (definition.id === undefined) continue;
+    const {name, target, exportAs} = definition;
+    if (functions.some((other) => other.target === target && other.name === name) || (exportAs === 'tool' && tools.has(name))) {
+      errors.push(`${where}: function "${name}" is already defined`);
+      continue;
+    }
+    if (exportAs === 'tool') tools.add(name);
     functions.push(definition);
   }
   functions.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
@@ -178,6 +193,8 @@ export function hasNameConflict(
   candidate: {target: RuntimeTarget; blockId: string; name: string; scope: FunctionScope}
 ): boolean {
   const name = candidate.name.trim();
+  const ownHat = candidate.target.blocks._blocks[candidate.blockId];
+  const hasId = readDefinitionValues(ownHat?.mutation)?.id !== undefined;
   for (const target of targets) {
     if (target.isOriginal === false) continue;
     const blocks = target.blocks._blocks;
@@ -192,6 +209,8 @@ export function hasNameConflict(
         continue;
       }
       if (other !== name) continue;
+      // With an id, the same name may be used in another sprite.
+      if ((hasId || readDefinitionValues(block.mutation)?.id !== undefined) && !sameSprite(target, candidate.target)) continue;
       if (candidate.scope === 'global' || otherScope === 'global' || sameSprite(target, candidate.target)) return true;
     }
   }
@@ -219,13 +238,23 @@ export function resolveFunction(
   name: string,
   caller?: RuntimeTarget
 ): ResolvedFunction | undefined {
+  const key = readFunctionKey(name);
+  if (key) {
+    const found = functions.find(({id}) => id === key.id);
+    if (!found) return undefined;
+    if (found.scope === 'global') return {definition: found, runAs: found.target};
+    return caller && sameSprite(found.target, caller) ? {definition: found, runAs: caller} : undefined;
+  }
   if (caller) {
     const own = functions.find(
       (definition) => definition.scope === 'sprite' && definition.name === name && sameSprite(definition.target, caller)
     );
     if (own) return {definition: own, runAs: caller};
   }
-  const global = functions.find((definition) => definition.scope === 'global' && definition.name === name);
+  const globals = functions.filter((definition) => definition.scope === 'global' && definition.name === name);
+  // Several functions with an id may share a name. Then it only tells which one within a sprite.
+  const global = globals.find(({id, target}) => id === undefined || (caller && sameSprite(target, caller))) ??
+    (globals.length === 1 ? globals[0] : undefined);
   return global ? {definition: global, runAs: global.target} : undefined;
 }
 
@@ -259,7 +288,11 @@ function readDefinition(
 ): FunctionDefinition {
   const values = readHat(block, blocks);
   const name = values.name.trim();
-  if (!FUNCTION_NAME_PATTERN.test(name)) {
+  const stored = readDefinitionValues(block.mutation);
+  const id = stored?.id;
+  if (id !== undefined && name === '') throw new Error('a function needs a name');
+  // A model is given the name of a tool, and a function without an id is called by its name.
+  if ((id === undefined || stored?.exportAs === 'tool') && !FUNCTION_NAME_PATTERN.test(name)) {
     throw new Error('function name must be 1-64 letters, digits, "_" or "-"');
   }
   const description = readHatText(block, blocks, 'DESCRIPTION', 'description').trim();
@@ -267,7 +300,6 @@ function readDefinition(
     throw new Error(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
   }
   const parameters = parseSchema(readHatText(block, blocks, 'SCHEMA', 'schema'), 'args schema', true, options);
-  const stored = readDefinitionValues(block.mutation);
   const returnsText = stored ? stored.returns : readOptionalLiteralInput(block, blocks, 'RETURNS');
   const returns = returnsText === undefined || returnsText.trim() === ''
     ? undefined
@@ -286,6 +318,7 @@ function readDefinition(
     throw new Error('a function exported as a tool must be for all sprites');
   }
   return {
+    ...(id === undefined ? {} : {id}),
     name,
     scope,
     description,

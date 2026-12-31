@@ -7,11 +7,14 @@
  * arguments of a custom block, gives the script its value blocks.
  */
 import {inputName, label, savedBlockInfo} from './call-inputs.js';
+import {isFunctionId} from './function-id.js';
 import type {FunctionRunMode, FunctionScope} from './function-registry.js';
 import type {BlockUtilityLike} from './runtime-types.js';
 
 /** The values of a definition, as text: the same ones the inputs of `define function` hold. */
 export interface DefinitionValues {
+  /** Only a function made in the editor has one. Calls find it by this, whatever its name. */
+  id?: string;
   name: string;
   scope: FunctionScope;
   description: string;
@@ -80,6 +83,7 @@ export function readDefinitionValues(mutation: unknown): DefinitionValues | null
   if (!saved) return null;
   const text = (key: string) => (typeof saved[key] === 'string' ? saved[key] : '');
   return {
+    ...(isFunctionId(saved.id) ? {id: saved.id} : {}),
     name: text('name'),
     scope: saved.scope === 'sprite' ? 'sprite' : 'global',
     description: text('description'),
