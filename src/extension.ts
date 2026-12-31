@@ -855,10 +855,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         const {name, blockId, parameters, returns} = definition;
         return {name, blockId, targetId: definition.target.id, parameters, ...(returns ? {returns} : {})};
       },
-      call: (callee, args, targetId) => {
+      call: (callee, args, targetId, options) => {
         const target = targetOf(targetId);
         return target
-          ? this.functions.call(callee, args, {target})
+          ? this.functions.call(callee, args, {target, ...(options?.onThread ? {onThread: options.onThread} : {})})
           : Promise.reject(new Error('The sprite that asked for this call is gone.'));
       },
       adopt: (promise) => this.functions.adopt(promise)

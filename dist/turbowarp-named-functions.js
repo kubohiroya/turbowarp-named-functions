@@ -3,7 +3,7 @@
 // Description: Named JSON functions that scripts can call by name, synchronously or asynchronously.
 // By: Hiroya Kubo
 // License: MPL-2.0
-// Version: 0.29.0
+// Version: 0.29.1
 // Package: @kubohiroya/turbowarp-named-functions
 // Repository: https://github.com/kubohiroya/turbowarp-named-functions
 
@@ -1275,6 +1275,7 @@ var FunctionDispatcher = class {
 			const thread = this.startThread(this.port, request.script, request.anonymous === true);
 			invocation.thread = thread;
 			this.byThread.set(thread, invocation);
+			request.onThread?.(thread);
 			if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
 		} catch (error) {
 			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
@@ -5803,7 +5804,8 @@ var NamedFunctionsImpl = class {
 				target: runAs,
 				blockId: anonymous?.firstBlockId ?? definition.blockId
 			},
-			runMode: definition.runMode
+			runMode: definition.runMode,
+			onThread: options.onThread
 		});
 	}
 	start(callee, args, options = {}) {
@@ -6882,9 +6884,12 @@ var NamedFunctionsExtension = class {
 					...returns ? { returns } : {}
 				};
 			},
-			call: (callee, args, targetId) => {
+			call: (callee, args, targetId, options) => {
 				const target = targetOf(targetId);
-				return target ? this.functions.call(callee, args, { target }) : Promise.reject(/* @__PURE__ */ new Error("The sprite that asked for this call is gone."));
+				return target ? this.functions.call(callee, args, {
+					target,
+					...options?.onThread ? { onThread: options.onThread } : {}
+				}) : Promise.reject(/* @__PURE__ */ new Error("The sprite that asked for this call is gone."));
 			},
 			adopt: (promise) => this.functions.adopt(promise)
 		});

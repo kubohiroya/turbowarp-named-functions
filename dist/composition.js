@@ -1229,6 +1229,7 @@ var FunctionDispatcher = class {
 			const thread = this.startThread(this.port, request.script, request.anonymous === true);
 			invocation.thread = thread;
 			this.byThread.set(thread, invocation);
+			request.onThread?.(thread);
 			if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
 		} catch (error) {
 			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
@@ -1517,7 +1518,8 @@ var NamedFunctionsImpl = class {
 				target: runAs,
 				blockId: anonymous?.firstBlockId ?? definition.blockId
 			},
-			runMode: definition.runMode
+			runMode: definition.runMode,
+			onThread: options.onThread
 		});
 	}
 	start(callee, args, options = {}) {
