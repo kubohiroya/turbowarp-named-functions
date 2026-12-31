@@ -44,6 +44,7 @@ import {runningAnonymousBlock} from './anonymous-functions.js';
 import {offerBlockNotes} from './block-notes-port.js';
 import {showBlockWarnings, type BlockWarnings} from './block-warnings.js';
 import {closureIssueMessage, closureIssues, closureIssueText, isClosureError, type ClosureIssue} from './closure-issues.js';
+import {captureScopes, offerClosures, readScopes} from './closures-port.js';
 import {capture, freeReads, parametersOf, readVisibleArgument, type ClosureOpcodes} from './closures.js';
 import {readFunctionRef} from './function-reference.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, RuntimeThread} from './runtime-types.js';
@@ -210,6 +211,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawFunctionValues: () => void;
   private readonly withdrawSchemas: () => void;
   private readonly withdrawFunctionCalls: () => void;
+  private readonly withdrawClosures: () => void;
   private readonly withdrawBlockNotes: () => void;
   private readonly withdrawCompiledCalls: (() => void) | undefined;
   private unregisterFixedInputEditors: () => void;
@@ -279,6 +281,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, 'schema', false, {resolveSchema}))
     });
     this.withdrawFunctionCalls = this.offerCalls();
+    this.withdrawClosures = offerClosures(this.runtime, {
+      scopeVariables: (thread) => readScopes(this.functions.capturedFor(thread as RuntimeThread)?.scope)
+    });
     this.withdrawBlockNotes = offerBlockNotes(this.runtime, {
       notes: (targetId, locale) => {
         const target = this.runtime.getTargetById?.(targetId);
@@ -324,6 +329,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawFunctionValues();
     this.withdrawSchemas();
     this.withdrawFunctionCalls();
+    this.withdrawClosures();
     this.withdrawBlockNotes();
     this.withdrawCompiledCalls?.();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
@@ -681,7 +687,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       if (!target || !block) throw new Error('Drag the anonymous function out of the palette to use it.');
       const {thread} = util!;
       const around = {args: this.argumentsAround(thread), captured: this.functions.capturedFor(thread), item: this.itemAround(thread)};
-      const captured = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+      const own = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+      const scope = captureScopes(this.runtime, block.id, thread!);
+      const captured = scope ? {...own, scope} : own;
       return JSON.stringify(this.functions.anonymousReference(block.id, target, captured));
     });
   }

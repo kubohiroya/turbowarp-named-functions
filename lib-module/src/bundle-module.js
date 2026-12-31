@@ -752,12 +752,14 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item } = asRecord$1(value) ?? {};
+	const { args, item, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
+	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop ? {
+	return named || loop || variables ? {
 		...named ? { args: named } : {},
-		...loop ? { item: loop } : {}
+		...loop ? { item: loop } : {},
+		...variables ? { scope: variables } : {}
 	} : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
@@ -3264,7 +3266,7 @@ var block_definitions_default = {
 			"branchCount": 1,
 			"shape": "square",
 			"text": "anonymous function [PARAMETERS]",
-			"description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, and `current item`, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
+			"description": "A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, `current item`, and the variables of the scopes of Named Values around it, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.",
 			"descriptionJa": "名前のない関数です。中に関数のブロックを入れます。中のブロックは、その場では実行しません。このブロックは関数を値として返すので、`[LIST] [METHOD] with [FUNCTION]`や`call function`など、関数を呼び出すブロックに差し込むか、変数に入れて使います。PARAMETERSには引数の名前をカンマ区切りで直接書きます。引数は`function argument`か、パレットに並ぶ引数のブロックで読み、結果は`return`で返します。引数はPARAMETERSの順に渡され、足りない引数は空になり、余った引数は捨てられます。関数は、このブロックを置いたスプライトとして一気に実行します。値を受け取れば、ほかのスプライトからも呼べます。外側の関数の引数と`current item`も、このブロックを実行した時点の値で読めます。値はこのブロックを指すので、ブロックを消すと使えなくなります。このブロックを置いたスクリプトはコンパイラを使わずに動きますが、中のブロックはコンパイルされます。",
 			"arguments": { "PARAMETERS": {
 				"type": "STRING",
@@ -4795,8 +4797,9 @@ function makeReadable(icon) {
 *
 * An anonymous function runs as a script of its own, later and maybe in another sprite. So its value
 * carries a copy of what its blocks read from outside: the arguments of the functions around it, and
-* `current item`. No block can change those, so a copy cannot be told from the original. The value is still
-* JSON text, and nothing has to be freed.
+* `current item`. No block can change those, so a copy cannot be told from the original. With Named Values,
+* it also has the variables of the scopes around it, as they were when the block ran; see `closures-port.ts`.
+* The value is still JSON text, and nothing has to be freed.
 *
 * The script that runs the block is the one written around it, so its arguments, and what it captured
 * itself, are what the blocks inside mean by those names.
@@ -4943,6 +4946,36 @@ function closureIssueText(issue, japanese) {
 	return `${level}: ${message.charAt(0).toLowerCase()}${message.slice(1)}`;
 }
 //#endregion
+//#region src/closures-port.ts
+/**
+* How the variables of the `scope` blocks of Named Values (`kubohiroya/turbowarp-named-values`) get into anonymous
+* functions. Named Values knows which variables a block means, and this extension keeps them in the value of the
+* function. Each offers one half on the VM's runtime. Without the other half, a function has none of them.
+*/
+var CLOSURES_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/closures/v1");
+/** Offered by Named Values. */
+var SCOPES_PORT = Symbol.for("@kubohiroya/turbowarp-named-values/scopes/v1");
+/** Offers the port on the runtime; the returned function withdraws it. */
+function offerClosures(runtime, port) {
+	const holder = runtime;
+	holder[CLOSURES_PORT] = port;
+	return () => {
+		if (holder[CLOSURES_PORT] === port) delete holder[CLOSURES_PORT];
+	};
+}
+/** Looked up at each use, as the other extension can be loaded later. The values are ready to be written as JSON. */
+function captureScopes(runtime, blockId, thread) {
+	const values = runtime[SCOPES_PORT]?.capture(blockId, thread);
+	return values && mapValues(values, toJsonValue);
+}
+var readScopes = (kept) => kept && mapValues(kept, (value) => readFunctionRef(value) ? JSON.stringify(value) : value);
+/** JSON has no NaN, Infinity or -0, but as text they mean the same to every block. A function is not kept as text; see `capture`. */
+function toJsonValue(value) {
+	if (typeof value === "number") return Object.is(value, -0) ? "-0" : Number.isFinite(value) ? value : String(value);
+	return readFunctionRef(value) ?? value;
+}
+var mapValues = (values, change) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, change(value)]));
+//#endregion
 //#region src/extension.ts
 var blockDefinitions = block_definitions_default.blocks;
 var menuDefinitions = block_definitions_default.menus;
@@ -5084,6 +5117,7 @@ var NamedFunctionsExtension = class {
 		});
 		this.withdrawSchemas = offerSchemas(this.runtime, { schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, "schema", false, { resolveSchema })) });
 		this.withdrawFunctionCalls = this.offerCalls();
+		this.withdrawClosures = offerClosures(this.runtime, { scopeVariables: (thread) => readScopes(this.functions.capturedFor(thread)?.scope) });
 		this.withdrawBlockNotes = offerBlockNotes(this.runtime, { notes: (targetId, locale) => {
 			const target = this.runtime.getTargetById?.(targetId);
 			const japanese = isJapanese({ language: locale });
@@ -5129,6 +5163,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawFunctionValues();
 		this.withdrawSchemas();
 		this.withdrawFunctionCalls();
+		this.withdrawClosures();
 		this.withdrawBlockNotes();
 		this.withdrawCompiledCalls?.();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
@@ -5399,7 +5434,12 @@ var NamedFunctionsExtension = class {
 				captured: this.functions.capturedFor(thread),
 				item: this.itemAround(thread)
 			};
-			const captured = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+			const own = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
+			const scope = captureScopes(this.runtime, block.id, thread);
+			const captured = scope ? {
+				...own,
+				scope
+			} : own;
 			return JSON.stringify(this.functions.anonymousReference(block.id, target, captured));
 		});
 	}

@@ -833,9 +833,10 @@ call function (compare) with [[1,2]]
 - 値は、中のブロックが読むものの写しを、ブロックを実行した時点で持ちます。`{"$function":"#<ブロックのID>","sprite":"Cat","with":{"args":{"n":10}}}`のようになります。引数を変えるブロックはないので、写しが古くなることはありません。長いリストや文字を読むと、値もそのぶん長くなります。
 - `current item`と`current item number`も同じように、`with.item`として持ちます。
 - 自分の引数は、外側にある同じ名前の引数を隠します。呼び出しで省いたときも同じです。`function arguments`と、名前のない`function argument`は、自分の引数だけを返します。
-- 変数とリストは持ちません。関数が動いた時点の値を読みます。
+- [Named Values](https://github.com/kubohiroya/turbowarp-named-values)の`スコープ`ブロックの変数も、同じように`with.scope`として持ちます。引数と違って、あとで値が変わることがありますが、関数は、ブロックを実行した時点の値を使い続けます。関数の中から変えることはできません。渡せるのは、JSONで表せる値です。`スコープ`ブロックのある版のNamed Valuesが必要です。2つの拡張機能は、どちらを先に読み込んでもかまいません。
+- Scratchの変数とリストは持ちません。関数が動いた時点の値を読みます。
 - 外側を読む関数の呼び出しは、[一緒にコンパイルする呼び出し](#一緒にコンパイルする呼び出し)になりません。これまでの方式で動き、結果は同じです。
-- [TurboWarp-Compute](https://github.com/kubohiroya/turbowarp-compute)は、外側の引数を読む関数を実行できません。
+- [TurboWarp-Compute](https://github.com/kubohiroya/turbowarp-compute)は、外側の引数やスコープ変数を読む関数を実行できません。
 
 エディターでは、無名関数にできないことを求めているブロックに警告のアイコンが付きます。アイコンをクリックすると理由を読めます。作品の実行は止めません。
 

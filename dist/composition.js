@@ -217,12 +217,14 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item } = asRecord$1(value) ?? {};
+	const { args, item, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
+	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop ? {
+	return named || loop || variables ? {
 		...named ? { args: named } : {},
-		...loop ? { item: loop } : {}
+		...loop ? { item: loop } : {},
+		...variables ? { scope: variables } : {}
 	} : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */

@@ -55,6 +55,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawFunctionValues;
     private readonly withdrawSchemas;
     private readonly withdrawFunctionCalls;
+    private readonly withdrawClosures;
     private readonly withdrawBlockNotes;
     private readonly withdrawCompiledCalls;
     private unregisterFixedInputEditors;

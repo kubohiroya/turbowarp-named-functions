@@ -278,7 +278,7 @@ Reports a function as a value, such as {"$function":"add"}, without calling it. 
 
 ### `anonymous function [PARAMETERS]`
 
-A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, and `current item`, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.
+A function without a name. Put its blocks inside; they do not run here. The block reports the function as a value, to plug into a block that calls a function, such as `[LIST] [METHOD] with [FUNCTION]` or `call function`, or to keep in a variable. PARAMETERS lists the names of the arguments, separated by commas, as literal text; read them with `function argument` or the argument blocks in the palette, and use `return` for the result. Arguments follow the order of PARAMETERS; those left out are empty, and extra ones are dropped. The function runs all at once, as the sprite that holds the block, and other sprites can call it through its value. It can read the arguments of the functions around it, `current item`, and the variables of the scopes of Named Values around it, as they were when this block ran. The value stands for this block, so it stops working when the block is deleted. The script that holds this block runs without the compiler, but the blocks inside are compiled.
 
 | Property | Value |
 |---|---|
@@ -787,9 +787,10 @@ call function (add ten) with [[5]]   → 15
 - The value keeps a copy of what the blocks inside read, from the moment the block runs: `{"$function":"#<block id>","sprite":"Cat","with":{"args":{"n":10}}}`. No block changes an argument, so the copy is never out of date. A long list or text makes the value as long.
 - `current item` and `current item number` are kept in the same way, as `with.item`.
 - An argument of the function itself hides one of the same name around it, also when the call leaves it out. `function arguments` and `function argument` without a name give only its own.
-- Variables and lists are not kept. The function reads them as they are when it runs.
+- Variables of the `scope` block of [Named Values](https://github.com/kubohiroya/turbowarp-named-values) are kept in the same way, as `with.scope`. Unlike arguments, they can change later; the function goes on with the value from when its block ran, and cannot change it. A value passed on that way has to be something JSON can hold. This needs a version of Named Values that has the block; the two extensions can be loaded in any order.
+- Variables and lists of Scratch are not kept. The function reads them as they are when it runs.
 - Such a call is not [compiled together](#compiled-calls) with its script. It runs as before, with the same result.
-- [TurboWarp-Compute](https://github.com/kubohiroya/turbowarp-compute) cannot run a function that reads an argument from around it.
+- [TurboWarp-Compute](https://github.com/kubohiroya/turbowarp-compute) cannot run a function that reads an argument or a scope variable from around it.
 
 In the editor, a warning icon marks blocks inside an anonymous function that ask for what it cannot do. Click the icon to read why. The project still runs.
 

@@ -35,6 +35,8 @@ export interface Captured {
   args?: Record<string, unknown>;
   /** `current item` and its number. */
   item?: readonly [value: unknown, number: number];
+  /** Variables of the scopes of Named Values around it, by name. */
+  scope?: Record<string, unknown>;
 }
 
 export function toFunctionRef(
@@ -67,10 +69,13 @@ export function readFunctionRef(value: unknown): FunctionRef | null {
 }
 
 function readCaptured(value: unknown): Captured | undefined {
-  const {args, item} = asRecord(value) ?? {};
+  const {args, item, scope} = asRecord(value) ?? {};
   const named = asRecord(args);
+  const variables = asRecord(scope);
   const loop = Array.isArray(item) && typeof item[1] === 'number' ? [item[0] as unknown, item[1]] as const : undefined;
-  return named || loop ? {...(named ? {args: named} : {}), ...(loop ? {item: loop} : {})} : undefined;
+  return named || loop || variables
+    ? {...(named ? {args: named} : {}), ...(loop ? {item: loop} : {}), ...(variables ? {scope: variables} : {})}
+    : undefined;
 }
 
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
