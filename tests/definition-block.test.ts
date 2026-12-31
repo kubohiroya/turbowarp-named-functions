@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {compilerOf} from './helpers/compiled-calls.js';
-import type {DefinitionValues} from '../src/definition-block.js';
+import {readDefinitionValues, type DefinitionValues} from '../src/definition-block.js';
 import {DEFINITION_BLOCKS_PORT, type DefinitionBlocksPort} from '../src/definition-block-port.js';
 import {
   DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE, FUNCTION_HAT_OPCODES, NAMED_ARGUMENT_OPCODE, NamedFunctionsExtension
@@ -64,6 +64,20 @@ describe('the hat that shows its arguments', () => {
     expect(port()!.definitionBlock(values({schema: '{'})).arguments).toEqual([]);
     extension.dispose();
     expect(port()).toBeUndefined();
+  });
+
+  it('is made for an editor with a name and an id of its own', () => {
+    const {port} = setup();
+    const read = () => {
+      const xml = port()!.newDefinition!('none', '足す & <引く>');
+      expect(xml.startsWith(`<block type="${DEFINE_WITH_ARGUMENTS_OPCODE}">`)).toBe(true);
+      const text = /blockInfo="([^"]*)"/u.exec(xml)![1]!.replace(/&#(\d+);/gu, (_match, code: string) => String.fromCharCode(Number(code)));
+      return readDefinitionValues({blockInfo: JSON.parse(text) as unknown})!;
+    };
+    const [first, second] = [read(), read()];
+    expect(first).toMatchObject({name: '足す & <引く>', scope: 'sprite', exportAs: 'none', runMode: 'instant'});
+    expect(first.id).toMatch(/^[0-9a-f]{32}$/u);
+    expect(second.id).not.toBe(first.id);
   });
 
   it('is in the palette with its argument blocks inside, and declared hidden for the VM when no sprite is edited', () => {

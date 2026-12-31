@@ -1123,7 +1123,7 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 - 引数ブロックを定義の外で使うと、空文字列になります。
 - 値はブロックに保存します（`mutation.blockInfo.namedDefinition`、引数ブロックは`argumentName`）。呼び出し側から見た働きは `define function` と同じで、`call function` でも引数ごとのブロックでも呼べます。
 - 本家のTurboWarpでも、保存した台本はそのまま動き、引数もハットからドラッグして取り出せます。アイコンから開くフォームは使えません。固有IDを持つ関数は「関数を変える…」で変えられます。説明、戻り値のSchema、公開、実行のしかたも決めるときは、`define function` を使ってください。
-- エディターは、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/definition-blocks/v1')]` から、保存時の`hatOpcode`と`argumentOpcode`、値からブロックを作る`definitionBlock(values)`を読めます。
+- エディターは、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/definition-blocks/v1')]` から、保存時の`hatOpcode`と`argumentOpcode`、値からブロックを作る`definitionBlock(values)`を読めます。`newDefinition(targetId, name)` は、固有IDを持つ、引数のない新しい関数のハットをXMLで返します。範囲は「このスプライトのみ」で、ステージでは「すべて」です。
 
 ## 引数ごとの差し込み口を持つ呼び出しブロック
 

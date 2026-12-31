@@ -23,7 +23,7 @@ import {offerFunctionValues} from './function-value-port.js';
 import {offerSchemas} from './schema-port.js';
 import {functionTexts} from './function-dialog.js';
 import {functionLabel, installFunctionEditor, type FunctionEditor, type FunctionEditorHost} from './function-editor.js';
-import {functionKey, readFunctionKey} from './function-id.js';
+import {functionKey, newFunctionId, readFunctionKey} from './function-id.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {projectOpcode} from './project-opcode.js';
@@ -112,6 +112,7 @@ export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, 
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
 
 /** What the hat in the palette defines. */
+const NO_ARGUMENTS = JSON.stringify({type: 'object', properties: {}, required: [], additionalProperties: false});
 const NEW_DEFINITION: DefinitionValues = {
   name: 'my_function',
   scope: 'global',
@@ -301,7 +302,15 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
       hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
       argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
-      definitionBlock: (values) => this.definitionBlock(values)
+      definitionBlock: (values) => this.definitionBlock(values),
+      newDefinition: (targetId, name) => {
+        const {info, arguments: parameters} = this.definitionBlock({
+          id: newFunctionId(), name, scope: this.runtime.getTargetById?.(targetId)?.isStage ? 'global' : 'sprite', description: '',
+          schema: NO_ARGUMENTS, returns: '', exportAs: 'none', runMode: 'instant'
+        });
+        const type = this.inProject(NAMED_ARGUMENT_OPCODE);
+        return definitionBlockXml({type: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE), info}, parameters.map((argument) => ({...argument, type})));
+      }
     });
     this.withdrawFunctionValues = offerFunctionValues(this.runtime, {
       opcode: this.inProject(FUNCTION_REFERENCE_OPCODE),

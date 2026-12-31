@@ -6243,6 +6243,12 @@ var ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
 var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
 /** What the hat in the palette defines. */
+var NO_ARGUMENTS = JSON.stringify({
+	type: "object",
+	properties: {},
+	required: [],
+	additionalProperties: false
+});
 var NEW_DEFINITION = {
 	name: "my_function",
 	scope: "global",
@@ -6405,7 +6411,27 @@ var NamedFunctionsExtension = class {
 		this.withdrawDefinitionBlocks = offerDefinitionBlocks(this.runtime, {
 			hatOpcode: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
 			argumentOpcode: this.inProject(NAMED_ARGUMENT_OPCODE),
-			definitionBlock: (values) => this.definitionBlock(values)
+			definitionBlock: (values) => this.definitionBlock(values),
+			newDefinition: (targetId, name) => {
+				const { info, arguments: parameters } = this.definitionBlock({
+					id: newFunctionId(),
+					name,
+					scope: this.runtime.getTargetById?.(targetId)?.isStage ? "global" : "sprite",
+					description: "",
+					schema: NO_ARGUMENTS,
+					returns: "",
+					exportAs: "none",
+					runMode: "instant"
+				});
+				const type = this.inProject(NAMED_ARGUMENT_OPCODE);
+				return definitionBlockXml({
+					type: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
+					info
+				}, parameters.map((argument) => ({
+					...argument,
+					type
+				})));
+			}
 		});
 		this.withdrawFunctionValues = offerFunctionValues(this.runtime, {
 			opcode: this.inProject(FUNCTION_REFERENCE_OPCODE),

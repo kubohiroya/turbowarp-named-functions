@@ -1176,7 +1176,7 @@ The hat that "Make a function" makes is a definition with its arguments in it as
 - An argument block outside a definition is an empty string.
 - The values are saved in the block (`mutation.blockInfo.namedDefinition`, and `argumentName` in an argument block). Callers see no difference from `define function`.
 - On stock TurboWarp a saved script runs the same, and arguments can be dragged out of the hat. The form behind the icon does not open there; a function with an id is changed with "Change function…". To set the description, the returns schema, the export, or the run mode there, use `define function`.
-- An editor reads `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/definition-blocks/v1')]` for the saved `hatOpcode` and `argumentOpcode`, and `definitionBlock(values)`, which makes the block for a set of values.
+- An editor reads `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/definition-blocks/v1')]` for the saved `hatOpcode` and `argumentOpcode`, and `definitionBlock(values)`, which makes the block for a set of values. `newDefinition(targetId, name)` returns the XML of the hat of a new function with a unique id and no arguments, for that sprite only, or for all sprites when the target is the stage.
 
 ## Call blocks with one input per argument
 
