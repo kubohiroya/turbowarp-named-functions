@@ -28,6 +28,8 @@ export interface CallOptions {
     target?: RuntimeTarget;
     /** Refuse functions that are not exported as tools (for calls chosen by a model). */
     exportedOnly?: boolean;
+    /** Told of the function's thread before any block of it runs. Not called for a function without blocks. */
+    onThread?: (thread: RuntimeThread) => void;
 }
 export interface NamedFunctionsOptions {
     runtime: RuntimeLike;

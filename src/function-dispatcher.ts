@@ -68,6 +68,8 @@ export interface InvokeRequest {
   anonymous?: boolean | undefined;
   /** Default `instant`. */
   runMode?: FunctionRunMode | undefined;
+  /** Told of the function's thread before any block of it runs. */
+  onThread?: ((thread: RuntimeThread) => void) | undefined;
 }
 
 /** A call that settled while it was made, or the promise of one that settles later. */
@@ -232,6 +234,7 @@ export class FunctionDispatcher {
       const thread = this.startThread(this.port, request.script, request.anonymous === true);
       invocation.thread = thread;
       this.byThread.set(thread, invocation);
+      request.onThread?.(thread);
       if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === 'done') {
         // The script ended without `return`.
         this.settleWithValue(invocation, null);

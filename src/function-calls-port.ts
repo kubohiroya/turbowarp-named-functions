@@ -30,8 +30,11 @@ export interface FunctionCallsPort {
   argumentName(block: SerializedBlock, blocks: Blocks): string | undefined;
   /** The function that scripts of this sprite or stage call by this name, function value or its JSON text. */
   resolve(callee: string, targetId: string): FunctionSource | undefined;
-  /** Calls a function as a script of this sprite or stage would, without one. Rejects as `call` does. */
-  call(callee: string, args: unknown, targetId: string): Promise<unknown>;
+  /**
+   * Calls a function as a script of this sprite or stage would, without one. Rejects as `call` does. `onThread` is
+   * told of the function's thread before any block of it runs, and not at all for a function without blocks.
+   */
+  call(callee: string, args: unknown, targetId: string, options?: {onThread?(thread: object): void}): Promise<unknown>;
   /** A reference that `await`, `await all` and `settled?` take, for a promise made elsewhere. */
   adopt(promise: Promise<unknown>): {$promise: string};
 }

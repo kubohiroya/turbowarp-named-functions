@@ -52,6 +52,20 @@ describe('the function calls port', () => {
     await expect(port().call('own', {a: 1}, 'gone')).rejects.toThrow('gone');
   });
 
+  it('tells which thread runs the function, before its first block', async () => {
+    const onThread = vi.fn((thread: object) => {
+      // The arguments are there already, and nothing has run.
+      expect(extension.functionArgument({PATH: 'a'}, {thread: thread as never})).toBe(1);
+    });
+    const result = port().call('own', {a: 1}, 'Cat', {onThread});
+    const thread = runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own');
+    expect(onThread.mock.calls).toEqual([[thread]]);
+    extension.returnValue({VALUE: '7'}, {thread});
+    await expect(result).resolves.toBe(7);
+    await expect(port().call('own', {}, 'Cat', {onThread})).rejects.toThrow('$.a is required');
+    expect(onThread).toHaveBeenCalledTimes(1);
+  });
+
   it('lets the await blocks take a promise made elsewhere', async () => {
     let finish!: (value: unknown) => void;
     const PROMISE = JSON.stringify(port().adopt(new Promise((resolve) => { finish = resolve; })));
