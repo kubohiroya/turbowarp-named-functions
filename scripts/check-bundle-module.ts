@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {copyFile, mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {copyFile, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -13,11 +13,9 @@ try {
   const {stdout} = await run('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', temporary], {cwd: root});
   const [packed] = JSON.parse(stdout) as {filename: string}[];
   if (!packed) throw new Error('npm pack must report a package');
-  // The package has no runtime dependencies, so unpacking it is installing it.
-  const installed = path.join(temporary, 'node_modules/@kubohiroya/turbowarp-named-functions');
-  await mkdir(installed, {recursive: true});
-  await run('tar', ['-xzf', path.join(temporary, packed.filename), '--strip-components=1', '-C', installed]);
   await writeFile(path.join(temporary, 'package.json'), JSON.stringify({private: true, type: 'module'}));
+  await run('npm', ['install', path.join(temporary, packed.filename), '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund',
+    '--package-lock=false', '--cache', path.join(temporary, 'cache')], {cwd: temporary});
   await copyFile(path.join(root, 'tests/fixtures/bundle-module-consumer.mjs'), path.join(temporary, 'consumer.mjs'));
   await run(process.execPath, ['consumer.mjs'], {cwd: temporary});
   await writeFile(

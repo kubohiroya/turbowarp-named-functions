@@ -1,3 +1,4 @@
+import { type EditorLifetime, type InputEditors } from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 import type { SchemaBundleEditorOptions } from '@kubohiroya/turbowarp-extension-data-editor/rjsf';
 import type { SchemaJsonObject } from '@kubohiroya/turbowarp-extension-data-editor/schema';
 import type { BlockSnapshot, JsonValue, ValidationIssue } from '@kubohiroya/turbowarp-extension-data-editor';
@@ -15,10 +16,6 @@ type FunctionInput = 'NAME' | 'FUNCTION';
 /** Checks call arguments against the schema of the function the block names in `input`. */
 export declare function validateCallArguments(data: JsonValue, snapshot: BlockSnapshot, input: FunctionInput, functions: FunctionLookup): ValidationIssue[];
 export declare function jsonInputEditorDefinitions(functions: FunctionLookup): SchemaBundleEditorOptions[];
-interface RuntimeLifetime {
-    on?: (event: string, listener: () => void) => void;
-    off?: (event: string, listener: () => void) => void;
-}
 /** Registers the editors when the GUI offers schema bundle editors; otherwise does nothing. */
-export declare function registerJsonInputEditors(scratch: unknown, definitions: readonly SchemaBundleEditorOptions[], runtimeOverride?: RuntimeLifetime): () => void;
+export declare const registerJsonInputEditors: (scratch: unknown, definitions: readonly SchemaBundleEditorOptions[] | (() => readonly SchemaBundleEditorOptions[]), runtime?: EditorLifetime) => InputEditors;
 export {};

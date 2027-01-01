@@ -64,7 +64,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.30.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.31.0
 ```
 
 Standalone bundle:
@@ -774,7 +774,7 @@ call function (compare) with [[1,2]]
 ```
 
 - It fits wherever a function value does: the array blocks, `call function`, a variable, or an argument declared as a function.
-- The value is `{"$function":"#<id>","sprite":"Cat"}`. It stands for the block, so editing the blocks inside changes what the value does, and deleting the block or renaming the sprite makes it unusable. The block is saved with this id, so a value left in a variable still calls the same function when the project is reopened. A copy of the block is another function. Values made by versions up to 0.30.0 do not work; run the block again to make a new one.
+- The value is `{"$function":"#<id>","sprite":"Cat"}`. It stands for the block, so editing the blocks inside changes what the value does, and deleting the block or renaming the sprite makes it unusable. The block is saved with this id, so a value left in a variable still calls the same function when the project is reopened. A copy of the block is another function. Values made by versions before 0.31.0 do not work; run the block again to make a new one.
 - Arguments have no declared types, and a call may leave some out. Where a function type asks for a result type, an anonymous function is accepted without a check of its result.
 - The blocks inside run as their own script. What they can read from around them is described under [closures](#closures).
 - Except in a [compiled call](#compiled-calls), the VM cannot compile a script that holds this block, so that script runs in the interpreter, which is slower, and the editor shows a script error (`IR: Unknown input`) although the result is right. The blocks inside are compiled. For heavy loops around the block, make the function value once, keep it in a variable, and loop in another script.

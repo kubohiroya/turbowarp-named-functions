@@ -1,7 +1,7 @@
 /** The dialog that makes or changes a function: its name, its arguments, and who can call it. */
 import type {FunctionScope} from './function-registry.js';
 import type {CallParameterType} from './call-inputs.js';
-import {drawIcon, type IconName} from './icons.js';
+import {drawIcon, type IconName} from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 
 export interface EnteredArgument {
   /** The name before this dialog; undefined for a new argument. */
