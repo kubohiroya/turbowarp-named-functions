@@ -198,6 +198,9 @@ importers:
       '@kubohiroya/turbowarp-extension-manifest':
         specifier: ^0.10.0
         version: 0.10.0
+      '@kubohiroya/turbowarp-extension-tools':
+        specifier: ^0.1.2
+        version: 0.1.2
       '@kubohiroya/turbowarp-plus-editor-test-runtime':
         specifier: ^0.3.6
         version: 0.3.6
@@ -479,6 +482,11 @@ packages:
   '@kubohiroya/turbowarp-extension-manifest@0.10.0':
     resolution: {integrity: sha512-wVfguUWhAeMu3mDQCURSHGILdq6YN9CnkCISokbUV26c13FP0Y/Q30sMPs/ktrndIXIpVWlJu+KG9RzB7ydGPA==}
     engines: {node: '>=24'}
+
+  '@kubohiroya/turbowarp-extension-tools@0.1.2':
+    resolution: {integrity: sha512-3Ad8kYftq55AFpxtN9scSNSmRRgUcWkFaf6Jn+H1hm1+xay9zlocCtOSvF81/5ZMh+vGImPDJ+ajbKlznSqlRw==}
+    engines: {node: ^22.18.0 || >=24}
+    hasBin: true
 
   '@kubohiroya/turbowarp-plus-editor-host@0.1.2':
     resolution: {integrity: sha512-NlDGDUXWk+fWYx2tqjlyGS7vMp9EJ7bTZcgKBsFA2xf8VRLo7PtLVNgT9PTXl8QwAXtZudAg2Iah4p8W5WUSkw==}
@@ -1594,6 +1602,8 @@ snapshots:
       react-dom: 18.3.1(react@18.3.1)
 
   '@kubohiroya/turbowarp-extension-manifest@0.10.0': {}
+
+  '@kubohiroya/turbowarp-extension-tools@0.1.2': {}
 
   '@kubohiroya/turbowarp-plus-editor-host@0.1.2': {}
 
