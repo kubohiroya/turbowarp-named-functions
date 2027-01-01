@@ -48,6 +48,8 @@ export interface RuntimeThread {
     isCompiled?: boolean;
     /** Whether the VM already tried to compile the thread, successfully or not. */
     triedToCompile?: boolean;
+    /** The VM stopped the thread before its script ended, such as when its clone was deleted. */
+    isKilled?: boolean;
     /** Compiles the thread, whatever the project's compiler setting, or leaves it to the interpreter. */
     tryCompile?(): void;
 }
@@ -80,6 +82,7 @@ export interface RuntimeLike {
     getThreadExecutionPort?(): ThreadExecutionPort;
     /** Starts a thread at any block, as the VM itself does. The thread execution port only starts whole scripts. */
     _pushThread?(blockId: string, target: RuntimeTarget): RuntimeThread;
+    _stopThread?(thread: RuntimeThread): void;
     on(event: string, listener: (...args: unknown[]) => void): void;
     /** As `on`, but called before the listeners already there. */
     prependListener?(event: string, listener: (...args: unknown[]) => void): void;

@@ -1,6 +1,7 @@
 import type {RuntimeLike, RuntimeTarget, RuntimeThread, ThreadExecutionPort} from './runtime-types.js';
 import type {FunctionRunMode} from './function-registry.js';
 import type {Captured} from './function-reference.js';
+import {CallFailure} from './call-result.js';
 import {validateAgainstSchema} from './schema-validator.js';
 
 /**
@@ -70,6 +71,12 @@ export interface InvokeRequest {
   runMode?: FunctionRunMode | undefined;
   /** Told of the function's thread before any block of it runs. */
   onThread?: ((thread: RuntimeThread) => void) | undefined;
+  /** The script of `caller` goes on without the result. */
+  background?: boolean | undefined;
+  /** The sprite, clone or stage that the call is for. The call stops when it is gone. */
+  owner?: RuntimeTarget | undefined;
+  /** Stops the call. */
+  signal?: AbortSignal | undefined;
 }
 
 /** A call that settled while it was made, or the promise of one that settles later. */
@@ -86,6 +93,11 @@ interface Invocation {
   checkReturn?: (value: unknown) => string[];
   /** Thread of the calling block, once the call is left to settle later. */
   waitingCaller: RuntimeThread | undefined;
+  /** Thread of the calling block, when its script does not go on without the result. */
+  blockedCaller: RuntimeThread | undefined;
+  owner: RuntimeTarget | undefined;
+  signal: AbortSignal | undefined;
+  onAbort: (() => void) | undefined;
   runMode: FunctionRunMode;
   promise: Promise<unknown>;
   resolve: (value: unknown) => void;
@@ -183,6 +195,7 @@ export class FunctionDispatcher {
     // A call that settles now is reported through the returned outcome, not the promise.
     invocation.promise.catch(() => undefined);
     this.running.add(invocation);
+    this.watchSignal(invocation);
     const runsInsideCall = this.port !== null && request.runMode !== 'frames' && this.callsOnStack < MAX_SYNC_DEPTH;
     if (!runsInsideCall && depthInFrame > MAX_DEPTH_PER_FRAME) this.nextFrame.push({invocation, request});
     else this.run(invocation, request, runsInsideCall);
@@ -216,7 +229,53 @@ export class FunctionDispatcher {
 
   public cancelAll(reason: string): void {
     this.nextFrame = [];
-    for (const invocation of [...this.running]) this.settle(invocation, new Error(reason));
+    for (const invocation of [...this.running]) this.settle(invocation, new CallFailure('CANCELLED', reason));
+  }
+
+  private watchSignal(invocation: Invocation): void {
+    const {signal} = invocation;
+    if (!signal) return;
+    invocation.onAbort = () => this.interrupt(invocation);
+    signal.addEventListener('abort', invocation.onAbort);
+  }
+
+  /** Stops a call with the calls that its function waits for. Those it only started go on. */
+  private interrupt(invocation: Invocation, reason = stopped(invocation)): void {
+    this.settle(invocation, reason);
+    const stack = invocation.thread ? [invocation.thread] : [];
+    if (stack.length === 0) return;
+    // A deep recursion waits in many calls, so they are looked up by their caller.
+    const waiting = new Map<RuntimeThread, Invocation[]>();
+    for (const other of this.running) {
+      if (!other.blockedCaller) continue;
+      const calls = waiting.get(other.blockedCaller);
+      if (calls) calls.push(other);
+      else waiting.set(other.blockedCaller, [other]);
+    }
+    for (let thread = stack.pop(); thread; thread = stack.pop()) {
+      if (!thread.isKilled) this.runtime._stopThread?.(thread);
+      for (const other of waiting.get(thread) ?? []) {
+        this.settle(other, stopped(other));
+        if (other.thread) stack.push(other.thread);
+      }
+    }
+  }
+
+  /** A block threw. The sequencer would run it again in every frame, so the script is stopped. */
+  private fail(invocation: Invocation, error: unknown): void {
+    // The error can be that of another call, whose code says nothing about this one.
+    const message = error instanceof Error ? error.message : String(error);
+    this.interrupt(invocation, new CallFailure('CALL_FAILED', message, {cause: error}));
+  }
+
+  /** The script is over, and no `return` has settled the call. */
+  private endWithoutReturn(invocation: Invocation): void {
+    const {thread} = invocation;
+    // The interpreter also ends a script whose blocks were deleted.
+    const isDeleted = () => thread?.target && thread.topBlock !== undefined && !thread.target.blocks._blocks[thread.topBlock];
+    // `stop other scripts` in a function that this one waits for stops this one. That function goes on.
+    if (thread?.isKilled || isDeleted()) this.settle(invocation, stopped(invocation));
+    else this.settleWithValue(invocation, null);
   }
 
   public get pendingCount(): number {
@@ -236,11 +295,10 @@ export class FunctionDispatcher {
       this.byThread.set(thread, invocation);
       request.onThread?.(thread);
       if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === 'done') {
-        // The script ended without `return`.
-        this.settleWithValue(invocation, null);
+        this.endWithoutReturn(invocation);
       }
     } catch (error) {
-      this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
+      this.fail(invocation, error);
     }
   }
 
@@ -300,9 +358,9 @@ export class FunctionDispatcher {
       if (!invocation || thread.status !== RUNNING || !this.runtime.threads.includes(thread) ||
         this.runtime.blockExecutionObserver?.paused || this.now() - start >= RESUME_TIME_MS) continue;
       try {
-        if (this.runOnStack(port, thread, false) === 'done') this.settleWithValue(invocation, null);
+        if (this.runOnStack(port, thread, false) === 'done') this.endWithoutReturn(invocation);
       } catch (error) {
-        this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
+        this.fail(invocation, error);
       }
     }
     this.resuming = false;
@@ -322,6 +380,10 @@ export class FunctionDispatcher {
       ...(request.returnSchema === undefined ? {} : {returnSchema: request.returnSchema}),
       ...(request.checkReturn ? {checkReturn: request.checkReturn} : {}),
       waitingCaller: undefined,
+      blockedCaller: request.background ? undefined : request.caller,
+      owner: request.background ? undefined : request.owner,
+      signal: request.signal,
+      onAbort: undefined,
       runMode: request.runMode ?? 'instant',
       promise,
       resolve,
@@ -338,7 +400,7 @@ export class FunctionDispatcher {
   private armTimer(invocation: Invocation): void {
     if (this.timeoutMs === undefined) return;
     invocation.timer = this.setTimer(
-      () => this.settle(invocation, new Error(`Function ${invocation.name} timed out.`)),
+      () => this.interrupt(invocation, new CallFailure('TIMEOUT', `Function ${invocation.name} timed out.`)),
       this.timeoutMs
     );
   }
@@ -347,9 +409,13 @@ export class FunctionDispatcher {
     this.frame += 1;
     if (this.running.size === 0) return;
     const alive = new Set(this.runtime.threads);
+    let targets: Set<RuntimeTarget> | undefined;
     for (const invocation of [...this.running]) {
-      // The script ended without `return`.
-      if (invocation.thread && !alive.has(invocation.thread)) this.settleWithValue(invocation, null);
+      const {owner, settled, thread} = invocation;
+      // One before it can have taken it along.
+      if (settled) continue;
+      if (owner && !(targets ??= new Set(this.runtime.targets)).has(owner)) this.interrupt(invocation);
+      else if (thread && !alive.has(thread)) this.endWithoutReturn(invocation);
     }
     const waiting = this.nextFrame;
     this.nextFrame = [];
@@ -365,6 +431,7 @@ export class FunctionDispatcher {
     if (invocation.settled) return;
     invocation.settled = true;
     if (invocation.timer !== null) this.clearTimer(invocation.timer);
+    if (invocation.onAbort) invocation.signal?.removeEventListener('abort', invocation.onAbort);
     this.running.delete(invocation);
     if (invocation.thread) this.byThread.delete(invocation.thread);
     if (error) {
@@ -382,13 +449,15 @@ export class FunctionDispatcher {
       const errors = validateAgainstSchema(value, invocation.returnSchema);
       if (errors.length === 0) errors.push(...(invocation.checkReturn?.(value) ?? []));
       if (errors.length > 0) {
-        this.settle(invocation, new Error(`Invalid return value for ${invocation.name}: ${errors.join('; ')}`));
+        this.settle(invocation, new CallFailure('INVALID_RETURN', `Invalid return value for ${invocation.name}: ${errors.join('; ')}`));
         return;
       }
     }
     this.settle(invocation, null, value);
   }
 }
+
+const stopped = ({name}: Invocation) => new CallFailure('CANCELLED', `Function ${name} was stopped.`);
 
 /** Resolves a dotted path such as `items.0.name` inside parsed JSON arguments. */
 export function readArgumentPath(args: unknown, path: string): unknown {

@@ -65,6 +65,12 @@ export interface InvokeRequest {
     runMode?: FunctionRunMode | undefined;
     /** Told of the function's thread before any block of it runs. */
     onThread?: ((thread: RuntimeThread) => void) | undefined;
+    /** The script of `caller` goes on without the result. */
+    background?: boolean | undefined;
+    /** The sprite, clone or stage that the call is for. The call stops when it is gone. */
+    owner?: RuntimeTarget | undefined;
+    /** Stops the call. */
+    signal?: AbortSignal | undefined;
 }
 /** A call that settled while it was made, or the promise of one that settles later. */
 export type CallOutcome = {
@@ -129,6 +135,13 @@ export declare class FunctionDispatcher {
     capturedFor(thread: RuntimeThread | undefined): Captured | undefined;
     returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
     cancelAll(reason: string): void;
+    private watchSignal;
+    /** Stops a call with the calls that its function waits for. Those it only started go on. */
+    private interrupt;
+    /** A block threw. The sequencer would run it again in every frame, so the script is stopped. */
+    private fail;
+    /** The script is over, and no `return` has settled the call. */
+    private endWithoutReturn;
     get pendingCount(): number;
     release(): void;
     private run;

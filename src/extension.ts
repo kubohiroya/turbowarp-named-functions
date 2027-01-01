@@ -50,7 +50,8 @@ import {showBlockWarnings, type BlockWarnings} from './block-warnings.js';
 import {closureIssueMessage, closureIssues, closureIssueText, isClosureError, type ClosureIssue} from './closure-issues.js';
 import {captureScopes, offerClosures, readScopes} from './closures-port.js';
 import {capture, freeReads, parametersOf, readVisibleArgument, type ClosureOpcodes} from './closures.js';
-import {readFunctionRef} from './function-reference.js';
+import {CallFailure, resultOf} from './call-result.js';
+import {readFunctionRef, type FunctionRef} from './function-reference.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, RuntimeThread} from './runtime-types.js';
 
 type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP';
@@ -552,7 +553,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     args: Args,
     util?: Util
   ): string | number | boolean | Promise<string | number | boolean> {
-    return this.settleCall(() => {
+    return this.settleCall(util, () => {
       const shape = readCallShape(args, util);
       if (!shape) throw new Error('This call block does not say which function it calls.');
       return this.functions.callNow(
@@ -855,11 +856,13 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         const {name, blockId, parameters, returns} = definition;
         return {name, blockId, targetId: definition.target.id, parameters, ...(returns ? {returns} : {})};
       },
-      call: (callee, args, targetId, options) => {
+      callResult: (callee, args, targetId, options = {}) => {
         const target = targetOf(targetId);
-        return target
-          ? this.functions.call(callee, args, {target, ...(options?.onThread ? {onThread: options.onThread} : {})})
-          : Promise.reject(new Error('The sprite that asked for this call is gone.'));
+        // A call that was stopped is that, whatever else is wrong with it by now.
+        if (!target && !options.signal?.aborted) {
+          return resultOf(() => Promise.reject(new CallFailure('NO_TARGET', 'The sprite that asked for this call is gone.')));
+        }
+        return resultOf(() => this.functions.call(callee as string | FunctionRef, args, {...options, ...(target ? {target} : {})}));
       },
       adopt: (promise) => this.functions.adopt(promise)
     });
@@ -983,7 +986,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     argsArg: unknown,
     util?: Util
   ): string | number | boolean | Promise<string | number | boolean> {
-    return this.settleCall(() =>
+    return this.settleCall(util, () =>
       this.functions.callNow(
         this.scratch.Cast.toString(nameArg),
         parseArguments(this.scratch.Cast.toString(argsArg)),
@@ -1012,7 +1015,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     util: Util | undefined,
     start: (shared: Pick<ArrayFunctionRequest, 'definition' | 'call' | 'nextFrame' | 'isCallerRunning'>) => CallOutcome
   ): string | number | boolean | Promise<string | number | boolean> {
-    return this.settleCall(() => {
+    return this.settleCall(util, () => {
       // The text of a function value can be long, and is the same for every item.
       const text = this.scratch.Cast.toString(args.FUNCTION).trim();
       const name = readFunctionRef(text) ?? text;
@@ -1045,13 +1048,16 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     return this.guard(fallback, () => read(parseList(text('LIST'), this.error.last), text));
   }
 
-  private settleCall(call: () => CallOutcome): string | number | boolean | Promise<string | number | boolean> {
+  private settleCall(util: Util | undefined, call: () => CallOutcome): string | number | boolean | Promise<string | number | boolean> {
+    // The VM reuses `util` for the blocks of other threads.
+    const thread = util?.thread;
     const succeed = (result: unknown) => {
       this.error.last = '';
       return toScratchValue(result);
     };
     const fail = (error: unknown) => {
-      this.error.last = messageOf(error);
+      // Other scripts share the last error, and this one is over.
+      if (!thread?.isKilled) this.error.last = messageOf(error);
       return '';
     };
     try {

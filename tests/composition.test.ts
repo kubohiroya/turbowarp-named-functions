@@ -33,6 +33,17 @@ function setup(maxInFlight?: number) {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('createNamedFunctions', () => {
+  it('stops the script of a call when its time is over', async () => {
+    const {runtime} = setup();
+    const stopped: unknown[] = [];
+    Object.assign(runtime, {_stopThread: (thread: object) => stopped.push(thread)});
+    const functions = createNamedFunctions({runtime, functionHatOpcode: OPCODE, timeoutMs: 1});
+    const result = functions.call('slow', {});
+    const thread = runtime.startedThread(OPCODE, 'slow');
+    await expect(result).rejects.toMatchObject({code: 'TIMEOUT'});
+    expect(stopped).toEqual([thread]);
+  });
+
   it('lists exported functions as tools', () => {
     const {functions} = setup();
     expect(functions.tools()).toEqual([

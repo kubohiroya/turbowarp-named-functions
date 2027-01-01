@@ -3,7 +3,7 @@
 // Description: Named JSON functions that scripts can call by name, synchronously or asynchronously.
 // By: Hiroya Kubo
 // License: MPL-2.0
-// Version: 0.29.1
+// Version: 0.30.0
 // Package: @kubohiroya/turbowarp-named-functions
 // Repository: https://github.com/kubohiroya/turbowarp-named-functions
 
@@ -1174,6 +1174,30 @@ function argumentNames(operation, { name, parameters }) {
 	if (missing.length > 0) throw new Error(`${operation} gives a function ${given}, but ${name} also needs ${missing.join(", ")}.`);
 	return names.slice(0, 2);
 }
+//#endregion
+//#region src/call-result.ts
+/** What a call rejects with. */
+var CallFailure = class extends Error {
+	constructor(code, message, options) {
+		super(message, options);
+		this.code = code;
+		this.name = "CallFailure";
+	}
+};
+async function resultOf(call) {
+	try {
+		return {
+			ok: true,
+			value: await call()
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			code: error instanceof CallFailure ? error.code : "CALL_FAILED",
+			message: error instanceof Error ? error.message : String(error)
+		};
+	}
+}
 /** `Thread.STATUS_RUNNING` of the VM. */
 var RUNNING = 0;
 /** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
@@ -1226,6 +1250,7 @@ var FunctionDispatcher = class {
 		const invocation = this.createInvocation(request, depthInFrame);
 		invocation.promise.catch(() => void 0);
 		this.running.add(invocation);
+		this.watchSignal(invocation);
 		const runsInsideCall = this.port !== null && request.runMode !== "frames" && this.callsOnStack < 128;
 		if (!runsInsideCall && depthInFrame > 50) this.nextFrame.push({
 			invocation,
@@ -1260,7 +1285,45 @@ var FunctionDispatcher = class {
 	}
 	cancelAll(reason) {
 		this.nextFrame = [];
-		for (const invocation of [...this.running]) this.settle(invocation, new Error(reason));
+		for (const invocation of [...this.running]) this.settle(invocation, new CallFailure("CANCELLED", reason));
+	}
+	watchSignal(invocation) {
+		const { signal } = invocation;
+		if (!signal) return;
+		invocation.onAbort = () => this.interrupt(invocation);
+		signal.addEventListener("abort", invocation.onAbort);
+	}
+	/** Stops a call with the calls that its function waits for. Those it only started go on. */
+	interrupt(invocation, reason = stopped(invocation)) {
+		this.settle(invocation, reason);
+		const stack = invocation.thread ? [invocation.thread] : [];
+		if (stack.length === 0) return;
+		const waiting = /* @__PURE__ */ new Map();
+		for (const other of this.running) {
+			if (!other.blockedCaller) continue;
+			const calls = waiting.get(other.blockedCaller);
+			if (calls) calls.push(other);
+			else waiting.set(other.blockedCaller, [other]);
+		}
+		for (let thread = stack.pop(); thread; thread = stack.pop()) {
+			if (!thread.isKilled) this.runtime._stopThread?.(thread);
+			for (const other of waiting.get(thread) ?? []) {
+				this.settle(other, stopped(other));
+				if (other.thread) stack.push(other.thread);
+			}
+		}
+	}
+	/** A block threw. The sequencer would run it again in every frame, so the script is stopped. */
+	fail(invocation, error) {
+		const message = error instanceof Error ? error.message : String(error);
+		this.interrupt(invocation, new CallFailure("CALL_FAILED", message, { cause: error }));
+	}
+	/** The script is over, and no `return` has settled the call. */
+	endWithoutReturn(invocation) {
+		const { thread } = invocation;
+		const isDeleted = () => thread?.target && thread.topBlock !== void 0 && !thread.target.blocks._blocks[thread.topBlock];
+		if (thread?.isKilled || isDeleted()) this.settle(invocation, stopped(invocation));
+		else this.settleWithValue(invocation, null);
 	}
 	get pendingCount() {
 		return this.running.size;
@@ -1276,9 +1339,9 @@ var FunctionDispatcher = class {
 			invocation.thread = thread;
 			this.byThread.set(thread, invocation);
 			request.onThread?.(thread);
-			if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === "done") this.settleWithValue(invocation, null);
+			if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === "done") this.endWithoutReturn(invocation);
 		} catch (error) {
-			this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
+			this.fail(invocation, error);
 		}
 	}
 	startThread(port, { blockId, target }, anonymous) {
@@ -1323,9 +1386,9 @@ var FunctionDispatcher = class {
 			const invocation = this.byThread.get(thread);
 			if (!invocation || thread.status !== RUNNING || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
 			try {
-				if (this.runOnStack(port, thread, false) === "done") this.settleWithValue(invocation, null);
+				if (this.runOnStack(port, thread, false) === "done") this.endWithoutReturn(invocation);
 			} catch (error) {
-				this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
+				this.fail(invocation, error);
 			}
 		}
 		this.resuming = false;
@@ -1344,6 +1407,10 @@ var FunctionDispatcher = class {
 			...request.returnSchema === void 0 ? {} : { returnSchema: request.returnSchema },
 			...request.checkReturn ? { checkReturn: request.checkReturn } : {},
 			waitingCaller: void 0,
+			blockedCaller: request.background ? void 0 : request.caller,
+			owner: request.background ? void 0 : request.owner,
+			signal: request.signal,
+			onAbort: void 0,
 			runMode: request.runMode ?? "instant",
 			promise,
 			resolve,
@@ -1358,13 +1425,19 @@ var FunctionDispatcher = class {
 	}
 	armTimer(invocation) {
 		if (this.timeoutMs === void 0) return;
-		invocation.timer = this.setTimer(() => this.settle(invocation, /* @__PURE__ */ new Error(`Function ${invocation.name} timed out.`)), this.timeoutMs);
+		invocation.timer = this.setTimer(() => this.interrupt(invocation, new CallFailure("TIMEOUT", `Function ${invocation.name} timed out.`)), this.timeoutMs);
 	}
 	afterStep() {
 		this.frame += 1;
 		if (this.running.size === 0) return;
 		const alive = new Set(this.runtime.threads);
-		for (const invocation of [...this.running]) if (invocation.thread && !alive.has(invocation.thread)) this.settleWithValue(invocation, null);
+		let targets;
+		for (const invocation of [...this.running]) {
+			const { owner, settled, thread } = invocation;
+			if (settled) continue;
+			if (owner && !(targets ?? (targets = new Set(this.runtime.targets))).has(owner)) this.interrupt(invocation);
+			else if (thread && !alive.has(thread)) this.endWithoutReturn(invocation);
+		}
 		const waiting = this.nextFrame;
 		this.nextFrame = [];
 		for (const { invocation, request } of waiting) {
@@ -1378,6 +1451,7 @@ var FunctionDispatcher = class {
 		if (invocation.settled) return;
 		invocation.settled = true;
 		if (invocation.timer !== null) this.clearTimer(invocation.timer);
+		if (invocation.onAbort) invocation.signal?.removeEventListener("abort", invocation.onAbort);
 		this.running.delete(invocation);
 		if (invocation.thread) this.byThread.delete(invocation.thread);
 		if (error) {
@@ -1400,13 +1474,14 @@ var FunctionDispatcher = class {
 			const errors = validateAgainstSchema(value, invocation.returnSchema);
 			if (errors.length === 0) errors.push(...invocation.checkReturn?.(value) ?? []);
 			if (errors.length > 0) {
-				this.settle(invocation, /* @__PURE__ */ new Error(`Invalid return value for ${invocation.name}: ${errors.join("; ")}`));
+				this.settle(invocation, new CallFailure("INVALID_RETURN", `Invalid return value for ${invocation.name}: ${errors.join("; ")}`));
 				return;
 			}
 		}
 		this.settle(invocation, null, value);
 	}
 };
+var stopped = ({ name }) => new CallFailure("CANCELLED", `Function ${name} was stopped.`);
 /** Resolves a dotted path such as `items.0.name` inside parsed JSON arguments. */
 function readArgumentPath(args, path) {
 	const trimmed = path.trim();
@@ -5769,6 +5844,11 @@ var NamedFunctionsImpl = class {
 		return outcomeToPromise(this.callNow(callee, args, options));
 	}
 	callNow(given, givenArgs, options = {}) {
+		return this.invoke(given, givenArgs, options, false);
+	}
+	/** `background` is for a script that goes on without the result. */
+	invoke(given, givenArgs, options, background) {
+		if (options.signal?.aborted) return rejected("The call was stopped before it began.", "CANCELLED");
 		const ref = readFunctionRef(given);
 		const callee = ref ?? given;
 		const caller = options.caller ? options.caller.target : options.target;
@@ -5776,17 +5856,20 @@ var NamedFunctionsImpl = class {
 		try {
 			resolved = this.find(callee, caller);
 		} catch (error) {
-			return rejected(messageOf$1(error));
+			return rejected(messageOf$1(error), "NOT_FOUND");
 		}
-		if (!resolved) return rejected(unknownFunctionMessage(this.named(callee), callee, caller));
+		if (!resolved) {
+			const named = this.named(callee);
+			return rejected(unknownFunctionMessage(named, callee, caller), unknownFunctionProblem(named, callee, caller));
+		}
 		const { definition, runAs } = resolved;
 		const { name } = definition;
-		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${name} is not exported as a tool.`);
+		if (options.exportedOnly && definition.exportAs !== "tool") return rejected(`Function ${name} is not exported as a tool.`, "OUT_OF_SCOPE");
 		const args = namedArguments(givenArgs, definition);
 		const checkFunctions = (value, schema) => hasFunctionType(schema) ? checkFunctionValues(value, schema, (ref) => this.find(ref, runAs)?.definition ?? unknownFunctionMessage(this.named(ref), ref, runAs)) : [];
 		const errors = validateAgainstSchema(args, definition.parameters);
 		if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
-		if (errors.length > 0) return rejected(`Invalid arguments for ${name}: ${errors.join("; ")}`);
+		if (errors.length > 0) return rejected(`Invalid arguments for ${name}: ${errors.join("; ")}`, "INVALID_ARGUMENTS");
 		const { anonymous } = definition;
 		if (anonymous && anonymous.firstBlockId === null) return {
 			state: "fulfilled",
@@ -5805,12 +5888,15 @@ var NamedFunctionsImpl = class {
 				blockId: anonymous?.firstBlockId ?? definition.blockId
 			},
 			runMode: definition.runMode,
-			onThread: options.onThread
+			onThread: options.onThread,
+			owner: caller,
+			signal: options.signal,
+			background
 		});
 	}
 	start(callee, args, options = {}) {
-		if (this.dispatcher.runsFunction(options.caller)) return this.adopt(Promise.resolve().then(() => this.call(callee, args, options)));
-		return this.adopt(this.acquireSlot().then(() => this.call(callee, args, options).finally(() => this.releaseSlot())));
+		const call = () => outcomeToPromise(this.invoke(callee, args, options, true));
+		return this.adopt(this.dispatcher.runsFunction(options.caller) ? Promise.resolve().then(call) : this.acquireSlot().then(() => call().finally(() => this.releaseSlot())));
 	}
 	adopt(promise) {
 		const id = `p_${this.nextPromiseId++}`;
@@ -5925,10 +6011,17 @@ function unknownFunctionMessage(functions, callee, caller) {
 	if (!elsewhere) return `Unknown function: ${name}`;
 	return caller ? `Function ${name} belongs to ${elsewhere.targetName}; make it for all sprites to call it from here.` : `Function ${name} belongs to ${elsewhere.targetName}; only functions for all sprites can be called from outside.`;
 }
-function rejected(message) {
+/** What `unknownFunctionMessage` says, as a code. */
+function unknownFunctionProblem(functions, callee, caller) {
+	const ref = readFunctionRef(callee);
+	const meant = ref?.sprite === void 0 ? functions : functions.filter(({ targetName }) => targetName === ref.sprite);
+	if (meant.some(({ scope }) => scope === "global")) return "AMBIGUOUS_NAME";
+	return meant.some(({ target }) => !caller || !sameSprite(target, caller)) ? "OUT_OF_SCOPE" : "NOT_FOUND";
+}
+function rejected(message, code) {
 	return {
 		state: "rejected",
-		error: new Error(message)
+		error: new CallFailure(code, message)
 	};
 }
 function messageOf$1(error) {
@@ -6619,7 +6712,7 @@ var NamedFunctionsExtension = class {
 	}
 	/** One block per function, with an input for each argument. See `call-inputs.ts`. */
 	callFunctionWithInputs(args, util) {
-		return this.settleCall(() => {
+		return this.settleCall(util, () => {
 			const shape = readCallShape(args, util);
 			if (!shape) throw new Error("This call block does not say which function it calls.");
 			return this.functions.callNow(functionKey(shape), collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)), util?.thread ? { caller: util.thread } : {});
@@ -6884,12 +6977,13 @@ var NamedFunctionsExtension = class {
 					...returns ? { returns } : {}
 				};
 			},
-			call: (callee, args, targetId, options) => {
+			callResult: (callee, args, targetId, options = {}) => {
 				const target = targetOf(targetId);
-				return target ? this.functions.call(callee, args, {
-					target,
-					...options?.onThread ? { onThread: options.onThread } : {}
-				}) : Promise.reject(/* @__PURE__ */ new Error("The sprite that asked for this call is gone."));
+				if (!target && !options.signal?.aborted) return resultOf(() => Promise.reject(new CallFailure("NO_TARGET", "The sprite that asked for this call is gone.")));
+				return resultOf(() => this.functions.call(callee, args, {
+					...options,
+					...target ? { target } : {}
+				}));
 			},
 			adopt: (promise) => this.functions.adopt(promise)
 		});
@@ -6965,7 +7059,7 @@ var NamedFunctionsExtension = class {
 		return unregister;
 	}
 	callByName(nameArg, argsArg, util) {
-		return this.settleCall(() => this.functions.callNow(this.scratch.Cast.toString(nameArg), parseArguments(this.scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
+		return this.settleCall(util, () => this.functions.callNow(this.scratch.Cast.toString(nameArg), parseArguments(this.scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
 	}
 	applyFunction(operation, args, util) {
 		return this.withFunction(args, util, (shared) => applyToList({
@@ -6978,7 +7072,7 @@ var NamedFunctionsExtension = class {
 	}
 	/** Runs a block that calls the function in its input FUNCTION once or more. */
 	withFunction(args, util, start) {
-		return this.settleCall(() => {
+		return this.settleCall(util, () => {
 			const text = this.scratch.Cast.toString(args.FUNCTION).trim();
 			const name = readFunctionRef(text) ?? text;
 			const caller = util?.thread;
@@ -7006,13 +7100,14 @@ var NamedFunctionsExtension = class {
 		const text = (name) => this.scratch.Cast.toString(args[name] ?? "");
 		return this.guard(fallback, () => read(parseList(text("LIST"), this.error.last), text));
 	}
-	settleCall(call) {
+	settleCall(util, call) {
+		const thread = util?.thread;
 		const succeed = (result) => {
 			this.error.last = "";
 			return toScratchValue(result);
 		};
 		const fail = (error) => {
-			this.error.last = messageOf(error);
+			if (!thread?.isKilled) this.error.last = messageOf(error);
 			return "";
 		};
 		try {
