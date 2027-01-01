@@ -2,11 +2,12 @@
  * Functions without a name, written where they are used.
  *
  * The block holds the script of the function and reports a function value for it, like the `function`
- * block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
+ * block does for a named one: `{"$function": "#<id>", "sprite": "Cat"}`. A name never contains `#`,
  * so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
- * found again by its id on every call, and stops working when the block is deleted.
+ * found again by the id it keeps (see `anonymous-id.ts`) on every call, and stops working when the block is deleted.
  * What the script reads from the functions around it is in the value too; see `closures.ts`.
  */
+import {anonymousFunctionIdOf, findAnonymousFunction} from './anonymous-id.js';
 import {readLiteralInput} from './block-literals.js';
 import {sameSprite, type FunctionDefinition, type ResolvedFunction} from './function-registry.js';
 import type {BlockUtilityLike, RuntimeTarget, SerializedBlock} from './runtime-types.js';
@@ -20,8 +21,8 @@ const SHOWN_NAME = 'anonymous function';
 export const anonymousFunctionId = (name: string): string | null =>
   name.startsWith(PREFIX) ? name.slice(PREFIX.length) : null;
 
-/** What `$function` holds in the value of the function in this block. */
-export const anonymousReferenceName = (blockId: string): string => PREFIX + blockId;
+/** What `$function` holds in the value of the function with this id. */
+export const anonymousReferenceName = (id: string): string => PREFIX + id;
 
 /** The arguments of the block, typed as `x, y`. */
 export function anonymousParameters(block: SerializedBlock, blocks: Record<string, SerializedBlock>): string[] {
@@ -30,6 +31,8 @@ export function anonymousParameters(block: SerializedBlock, blocks: Record<strin
   if (repeated !== undefined) throw new Error(`An anonymous function has two arguments called ${repeated}.`);
   return names;
 }
+
+const nameOf = (target: RuntimeTarget): string => target.getName?.() ?? (target.isStage ? 'Stage' : 'sprite');
 
 /** Throws when the arguments cannot be read. */
 export function readAnonymousFunction(target: RuntimeTarget, block: SerializedBlock): FunctionDefinition {
@@ -45,10 +48,10 @@ export function readAnonymousFunction(target: RuntimeTarget, block: SerializedBl
     },
     exportAs: 'none',
     runMode: 'instant',
-    targetName: target.getName?.() ?? (target.isStage ? 'Stage' : 'sprite'),
+    targetName: nameOf(target),
     target,
     blockId: block.id,
-    anonymous: {firstBlockId: block.inputs?.[ANONYMOUS_BODY]?.block ?? null}
+    anonymous: {id: anonymousFunctionIdOf(block, target.blocks), firstBlockId: block.inputs?.[ANONYMOUS_BODY]?.block ?? null}
   };
 }
 
@@ -59,16 +62,16 @@ export function readAnonymousFunction(target: RuntimeTarget, block: SerializedBl
 export function resolveAnonymousFunction(
   targets: readonly RuntimeTarget[],
   opcode: string,
-  blockId: string,
+  id: string,
   sprite: string | undefined,
   caller: RuntimeTarget | undefined
 ): ResolvedFunction | undefined {
   for (const target of targets) {
     if (target.isOriginal === false) continue;
-    const block = Object.hasOwn(target.blocks._blocks, blockId) ? target.blocks._blocks[blockId] : undefined;
-    if (block?.opcode !== opcode) continue;
+    if (sprite !== undefined && nameOf(target) !== sprite) continue;
+    const block = findAnonymousFunction(id, target.blocks, opcode);
+    if (!block) continue;
     const definition = readAnonymousFunction(target, block);
-    if (sprite !== undefined && definition.targetName !== sprite) continue;
     return {definition, runAs: caller && sameSprite(target, caller) ? caller : target};
   }
   return undefined;

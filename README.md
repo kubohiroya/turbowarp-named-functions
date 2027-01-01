@@ -64,7 +64,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.30.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.31.0
 ```
 
 Standalone bundle:
@@ -774,7 +774,7 @@ call function (compare) with [[1,2]]
 ```
 
 - It fits wherever a function value does: the array blocks, `call function`, a variable, or an argument declared as a function.
-- The value is `{"$function":"#<block id>","sprite":"Cat"}`. It stands for the block, so editing the blocks inside changes what the value does, and deleting the block or renaming the sprite makes it unusable. Saving gives blocks new ids, so a value left in a variable stops working when the project is reopened; run the block again to make a new one.
+- The value is `{"$function":"#<id>","sprite":"Cat"}`. It stands for the block, so editing the blocks inside changes what the value does, and deleting the block or renaming the sprite makes it unusable. The block is saved with this id, so a value left in a variable still calls the same function when the project is reopened. A copy of the block is another function. Values made by versions before 0.31.0 do not work; run the block again to make a new one.
 - Arguments have no declared types, and a call may leave some out. Where a function type asks for a result type, an anonymous function is accepted without a check of its result.
 - The blocks inside run as their own script. What they can read from around them is described under [closures](#closures).
 - Except in a [compiled call](#compiled-calls), the VM cannot compile a script that holds this block, so that script runs in the interpreter, which is slower, and the editor shows a script error (`IR: Unknown input`) although the result is right. The blocks inside are compiled. For heavy loops around the block, make the function value once, keep it in a variable, and loop in another script.
@@ -794,7 +794,7 @@ set [add ten] to (call adder with [[10]])
 call function (add ten) with [[5]]   → 15
 ```
 
-- The value keeps a copy of what the blocks inside read, from the moment the block runs: `{"$function":"#<block id>","sprite":"Cat","with":{"args":{"n":10}}}`. No block changes an argument, so the copy is never out of date. A long list or text makes the value as long.
+- The value keeps a copy of what the blocks inside read, from the moment the block runs: `{"$function":"#<id>","sprite":"Cat","with":{"args":{"n":10}}}`. No block changes an argument, so the copy is never out of date. A long list or text makes the value as long.
 - `current item` and `current item number` are kept in the same way, as `with.item`.
 - An argument of the function itself hides one of the same name around it, also when the call leaves it out. `function arguments` and `function argument` without a name give only its own.
 - Variables of the `scope` block of [Named Values](https://github.com/kubohiroya/turbowarp-named-values) are kept in the same way, as `with.scope`. Unlike arguments, they can change later; the function goes on with the value from when its block ran, and cannot change it. A value passed on that way has to be something JSON can hold. This needs a version of Named Values that has the block; the two extensions can be loaded in any order.

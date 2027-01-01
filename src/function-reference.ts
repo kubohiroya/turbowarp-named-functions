@@ -41,10 +41,10 @@ export interface Captured {
 }
 
 export function toFunctionRef(
-  definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'blockId' | 'id'>>
+  definition: Pick<FunctionDefinition, 'name' | 'scope' | 'targetName'> & Partial<Pick<FunctionDefinition, 'anonymous' | 'id'>>
 ): FunctionRef {
-  if (definition.anonymous && definition.blockId !== undefined) {
-    return {$function: anonymousReferenceName(definition.blockId), sprite: definition.targetName};
+  if (definition.anonymous) {
+    return {$function: anonymousReferenceName(definition.anonymous.id), sprite: definition.targetName};
   }
   if (definition.id !== undefined) return {$function: functionKey(definition)};
   return definition.scope === 'global'

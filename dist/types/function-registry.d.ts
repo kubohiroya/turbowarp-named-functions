@@ -36,8 +36,9 @@ export interface FunctionDefinition {
     /** The sprite (never a clone) or the stage that defines the function. */
     target: RuntimeTarget;
     blockId: string;
-    /** Only for a function without a name: where its script starts, or null when it is empty. */
+    /** Only for a function without a name: the id its block keeps, and where its script starts, or null when it is empty. */
     anonymous?: {
+        id: string;
         firstBlockId: string | null;
     };
 }

@@ -22,6 +22,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 const text = (id: string, value: string): SerializedBlock => ({id, opcode: 'text', shadow: true, topLevel: false, fields: {TEXT: {value}}});
 
+/** The id that a block below keeps for its function. */
+const functionId = (id: string) => Array.from(id, (letter) => letter.charCodeAt(0).toString(16)).join('').padStart(16, '0');
+
 /** A sprite with anonymous functions, by block id and arguments. */
 function sprite(name: string, functions: Record<string, string>): RuntimeTarget {
   const blocks: Record<string, SerializedBlock> = {};
@@ -29,7 +32,7 @@ function sprite(name: string, functions: Record<string, string>): RuntimeTarget 
     blocks[`${id}-p`] = text(`${id}-p`, parameters);
     blocks[`${id}-body`] = {id: `${id}-body`, opcode: 'motion_ifonedgebounce', topLevel: false};
     blocks[id] = {
-      id, opcode: ANONYMOUS_FUNCTION_OPCODE, topLevel: false,
+      id, opcode: ANONYMOUS_FUNCTION_OPCODE, topLevel: false, mutation: {tagName: 'mutation', children: [], functionid: functionId(id)},
       inputs: {PARAMETERS: {block: `${id}-p`, shadow: `${id}-p`}, SUBSTACK: {block: `${id}-body`, shadow: null}}
     };
   }
@@ -51,7 +54,7 @@ describe('the anonymous function block', () => {
     return {runtime, pushed, extension: new NamedFunctionsExtension({runtime})};
   }
   const at = (target: RuntimeTarget, block: string): RuntimeThread => ({target, peekStack: () => block});
-  const valueOf = (id: string, name: string) => JSON.stringify({$function: `#${id}`, sprite: name});
+  const valueOf = (id: string, name: string) => JSON.stringify({$function: `#${functionId(id)}`, sprite: name});
 
   it('is a square value block that holds a script', () => {
     const {blocks} = make().extension.getInfo() as {blocks: Json[]};

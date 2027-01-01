@@ -23,7 +23,7 @@
 import {functionKey} from './function-id.js';
 import {hasFunctionType} from './function-reference.js';
 import {readCallShape, type CallShape} from './call-inputs.js';
-import {anonymousReferenceName, readAnonymousFunction} from './anonymous-functions.js';
+import {readAnonymousFunction} from './anonymous-functions.js';
 import {argumentNames, methodFor, parseList, type ArrayOperation} from './array-functions.js';
 import {readLiteralInput} from './block-literals.js';
 import {parseJsonOrText, readArgumentPath, toScratchValue} from './function-dispatcher.js';
@@ -422,7 +422,7 @@ class CompiledCalls {
     if (block.fields?.FUNCTION) return named(block, 'FUNCTION');
     const id = block.inputs?.FUNCTION?.block;
     const given = id ? blocks[id] : undefined;
-    if (given?.opcode === opcodes.anonymousFunction) return anonymousReferenceName(given.id);
+    if (given?.opcode === opcodes.anonymousFunction) return `#${given.id}`;
     if (given?.opcode === opcodes.functionReference) return named(given, 'FUNCTION');
     return given?.opcode === menu.opcode ? named(given, menu.field) : null;
   }

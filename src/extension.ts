@@ -47,6 +47,7 @@ import {
 } from './composition.js';
 import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import {runningAnonymousBlock} from './anonymous-functions.js';
+import {identifyAnonymousFunctions} from './anonymous-id.js';
 import {offerBlockNotes} from './block-notes-port.js';
 import {showBlockWarnings, type BlockWarnings} from './block-warnings.js';
 import {closureIssueMessage, closureIssues, closureIssueText, isClosureError, type ClosureIssue} from './closure-issues.js';
@@ -201,6 +202,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly upgradeHats = () => {
     upgradeLegacyScopes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
     upgradeLegacyRunModes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
+    identifyAnonymousFunctions(this.runtime.targets, this.inProject(ANONYMOUS_FUNCTION_OPCODE));
   };
   /** The call and argument blocks the palette was last built with, to rebuild it only on a change. */
   private paletteShapes = '';
