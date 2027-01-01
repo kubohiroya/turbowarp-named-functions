@@ -6,7 +6,8 @@
 import {createRequire} from 'node:module';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {compilerOf} from './helpers/compiled-calls.js';
-import type {RuntimeLike} from '../src/runtime-types.js';
+import {FUNCTION_CALLS_PORT, type FunctionCallsPort} from '../src/function-calls-port.js';
+import type {RuntimeLike, RuntimeTarget} from '../src/runtime-types.js';
 
 const vmPath = process.env.SCRATCH_VM_PATH;
 const ID = 'kubohiroyanamedfunctions';
@@ -76,6 +77,13 @@ function buildProject() {
   add('sumArgSelf', {opcode: `${ID}_functionArgument`, parent: 'sumAdd', inputs: {PATH: [1, [10, 'n']]}});
   add('sumAdd', {opcode: 'operator_add', parent: 'sumStep', inputs: {NUM1: [3, 'sumArgSelf', [4, '']], NUM2: [3, 'sumCall', [4, '']]}});
   add('sumStep', {opcode: `${ID}_returnValue`, parent: 'sumIf', inputs: {VALUE: [3, 'sumAdd', [10, '']]}});
+
+  // slow: wait, then return (function argument a)
+  define('slowFn', 'slow', '{"type":"object","properties":{"a":{"type":"number"}},"required":["a"]}', 'slowWait');
+  (blocks.slowFn!.fields as Record<string, unknown>).SCOPE = ['sprite', null];
+  add('slowWait', {opcode: 'control_wait', parent: 'slowFn', next: 'slowReturn', inputs: {DURATION: [1, [5, '0.1']]}});
+  add('slowArg', {opcode: `${ID}_functionArgument`, parent: 'slowReturn', inputs: {PATH: [1, [10, 'a']]}});
+  add('slowReturn', {opcode: `${ID}_returnValue`, parent: 'slowWait', inputs: {VALUE: [3, 'slowArg', [10, '']]}});
 
   // secret: for this sprite only; return 7. viaSprite: for all sprites; return (call function [secret])
   define('secretFn', 'secret', '{"type":"object"}', 'secretReturn');
@@ -260,6 +268,50 @@ describe.skipIf(!vmPath).each(modes)('named functions on a real TurboWarp VM (%s
 
     await expect(call({NAME: 'scored', ARGS: '{}'})).resolves.toBe('');
     expect(extension.lastError()).toContain('$.points is required');
+  });
+
+  describe('tryCall', () => {
+    const port = () => (vm.runtime as unknown as Record<symbol, FunctionCallsPort>)[FUNCTION_CALLS_PORT]!;
+    type Clonable = RuntimeTarget & {id: string; makeClone(): Clonable};
+    const host = () => vm.runtime as unknown as {
+      addTarget(target: Clonable): void; disposeTarget(target: Clonable): void; stopForTarget(target: Clonable): void;
+      stopAll(): void; threads: unknown[];
+    };
+    const original = () => vm.runtime.targets.find(({isStage}) => !isStage) as Clonable;
+    const clone = () => {
+      const made = original().makeClone();
+      host().addTarget(made);
+      return made;
+    };
+
+    it('cancels one of two calls of the same function, and leaves no script behind', async () => {
+      const controller = new AbortController();
+      const threads: {target?: RuntimeTarget}[] = [];
+      const made = clone();
+      const first = port().tryCall('slow', [1], original().id, {signal: controller.signal, onThread: (thread) => void threads.push(thread)});
+      const second = port().tryCall('slow', [2], made.id, {onThread: (thread) => void threads.push(thread)});
+      controller.abort();
+      await expect(first).resolves.toMatchObject({ok: false, code: 'CANCELLED'});
+      await expect(second).resolves.toEqual({ok: true, value: 2});
+      // A function of the sprite runs as the clone that calls it.
+      expect(threads.map(({target}) => target)).toEqual([original(), made]);
+      await vi.waitFor(() => expect(host().threads).toEqual([]));
+      host().disposeTarget(made);
+    });
+
+    it('is cancelled when its clone is deleted or the project is stopped', async () => {
+      const made = clone();
+      const other = port().tryCall('slow', [1], original().id);
+      const gone = port().tryCall('slow', [2], made.id);
+      host().disposeTarget(made);
+      host().stopForTarget(made);
+      await expect(gone).resolves.toMatchObject({ok: false, code: 'CANCELLED'});
+      await expect(other).resolves.toEqual({ok: true, value: 1});
+      await expect(port().tryCall('slow', [2], made.id)).resolves.toMatchObject({code: 'NO_TARGET'});
+      const stopped = port().tryCall('slow', [3], original().id);
+      host().stopAll();
+      await expect(stopped).resolves.toMatchObject({ok: false, code: 'CANCELLED'});
+    });
   });
 
   it('starts several calls and awaits them all', async () => {

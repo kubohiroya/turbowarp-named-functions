@@ -1,4 +1,5 @@
 import {readLiteralInput} from './block-literals.js';
+import type {CallResult} from './call-failure.js';
 import type {RuntimeLike, SerializedBlock} from './runtime-types.js';
 
 /**
@@ -35,6 +36,15 @@ export interface FunctionCallsPort {
    * told of the function's thread before any block of it runs, and not at all for a function without blocks.
    */
   call(callee: string, args: unknown, targetId: string, options?: {onThread?(thread: object): void}): Promise<unknown>;
+  /**
+   * As `call`, but tells why there is no value, and never rejects. Extensions that call functions use this and need no
+   * checks of their own. The function can also be a function value itself. `signal` ends this call alone and stops its
+   * script. Since 0.30.0: check `typeof port.tryCall === 'function'`.
+   */
+  tryCall(
+    callee: unknown, args: unknown, targetId: string,
+    options?: {signal?: AbortSignal | undefined; onThread?: ((thread: object) => void) | undefined}
+  ): Promise<CallResult>;
   /** A reference that `await`, `await all` and `settled?` take, for a promise made elsewhere. */
   adopt(promise: Promise<unknown>): {$promise: string};
 }

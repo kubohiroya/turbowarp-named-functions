@@ -1,4 +1,5 @@
 import type {RuntimeLike, RuntimeTarget, RuntimeThread, ThreadExecutionPort} from './runtime-types.js';
+import {CallFailure} from './call-failure.js';
 import type {FunctionRunMode} from './function-registry.js';
 import type {Captured} from './function-reference.js';
 import {validateAgainstSchema} from './schema-validator.js';
@@ -70,6 +71,10 @@ export interface InvokeRequest {
   runMode?: FunctionRunMode | undefined;
   /** Told of the function's thread before any block of it runs. */
   onThread?: ((thread: RuntimeThread) => void) | undefined;
+  /** Ends this call alone, and stops its thread. */
+  signal?: AbortSignal | undefined;
+  /** Fails the call when its thread is stopped from outside. Otherwise it then returns nothing, as at its end. */
+  failWhenStopped?: boolean | undefined;
 }
 
 /** A call that settled while it was made, or the promise of one that settles later. */
@@ -95,6 +100,9 @@ interface Invocation {
   frame: number;
   depthInFrame: number;
   timer: unknown;
+  failWhenStopped: boolean;
+  /** Stops listening to the signal of the caller. */
+  unlisten: (() => void) | null;
   settled: boolean;
   outcome: CallOutcome | null;
 }
@@ -183,6 +191,7 @@ export class FunctionDispatcher {
     // A call that settles now is reported through the returned outcome, not the promise.
     invocation.promise.catch(() => undefined);
     this.running.add(invocation);
+    this.listen(invocation, request.signal);
     const runsInsideCall = this.port !== null && request.runMode !== 'frames' && this.callsOnStack < MAX_SYNC_DEPTH;
     if (!runsInsideCall && depthInFrame > MAX_DEPTH_PER_FRAME) this.nextFrame.push({invocation, request});
     else this.run(invocation, request, runsInsideCall);
@@ -216,7 +225,7 @@ export class FunctionDispatcher {
 
   public cancelAll(reason: string): void {
     this.nextFrame = [];
-    for (const invocation of [...this.running]) this.settle(invocation, new Error(reason));
+    for (const invocation of [...this.running]) this.settle(invocation, new CallFailure('CANCELLED', reason));
   }
 
   public get pendingCount(): number {
@@ -229,15 +238,26 @@ export class FunctionDispatcher {
     this.runtime.off?.('PROJECT_STOP_ALL', this.onStopAll);
   }
 
+  private listen(invocation: Invocation, signal: AbortSignal | undefined): void {
+    if (!signal) return;
+    const abort = () => {
+      const {thread} = invocation;
+      this.settle(invocation, new CallFailure('CANCELLED', `The call of ${invocation.name} was cancelled.`));
+      if (thread) this.runtime._stopThread?.(thread);
+    };
+    signal.addEventListener('abort', abort, {once: true});
+    invocation.unlisten = () => signal.removeEventListener('abort', abort);
+  }
+
   private run(invocation: Invocation, request: InvokeRequest, insideCall: boolean): void {
     try {
       const thread = this.startThread(this.port, request.script, request.anonymous === true);
       invocation.thread = thread;
       this.byThread.set(thread, invocation);
       request.onThread?.(thread);
+      if (invocation.settled) return;
       if (this.port && insideCall && this.runInsideCall(this.port, thread, request.caller) === 'done') {
-        // The script ended without `return`.
-        this.settleWithValue(invocation, null);
+        this.settleAtEnd(invocation);
       }
     } catch (error) {
       this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
@@ -300,7 +320,7 @@ export class FunctionDispatcher {
       if (!invocation || thread.status !== RUNNING || !this.runtime.threads.includes(thread) ||
         this.runtime.blockExecutionObserver?.paused || this.now() - start >= RESUME_TIME_MS) continue;
       try {
-        if (this.runOnStack(port, thread, false) === 'done') this.settleWithValue(invocation, null);
+        if (this.runOnStack(port, thread, false) === 'done') this.settleAtEnd(invocation);
       } catch (error) {
         this.settle(invocation, error instanceof Error ? error : new Error(String(error)));
       }
@@ -330,6 +350,8 @@ export class FunctionDispatcher {
       frame: this.frame,
       depthInFrame,
       timer: null,
+      failWhenStopped: request.failWhenStopped === true,
+      unlisten: null,
       settled: false,
       outcome: null
     };
@@ -348,8 +370,7 @@ export class FunctionDispatcher {
     if (this.running.size === 0) return;
     const alive = new Set(this.runtime.threads);
     for (const invocation of [...this.running]) {
-      // The script ended without `return`.
-      if (invocation.thread && !alive.has(invocation.thread)) this.settleWithValue(invocation, null);
+      if (invocation.thread && !alive.has(invocation.thread)) this.settleAtEnd(invocation);
     }
     const waiting = this.nextFrame;
     this.nextFrame = [];
@@ -365,6 +386,7 @@ export class FunctionDispatcher {
     if (invocation.settled) return;
     invocation.settled = true;
     if (invocation.timer !== null) this.clearTimer(invocation.timer);
+    invocation.unlisten?.();
     this.running.delete(invocation);
     if (invocation.thread) this.byThread.delete(invocation.thread);
     if (error) {
@@ -377,12 +399,19 @@ export class FunctionDispatcher {
     this.wakeCaller(invocation);
   }
 
+  /** The script ended without `return`, or something stopped it. */
+  private settleAtEnd(invocation: Invocation): void {
+    if (invocation.failWhenStopped && invocation.thread?.isKilled) {
+      this.settle(invocation, new CallFailure('CANCELLED', `The script of ${invocation.name} was stopped.`));
+    } else this.settleWithValue(invocation, null);
+  }
+
   private settleWithValue(invocation: Invocation, value: unknown): void {
     if (invocation.returnSchema !== undefined) {
       const errors = validateAgainstSchema(value, invocation.returnSchema);
       if (errors.length === 0) errors.push(...(invocation.checkReturn?.(value) ?? []));
       if (errors.length > 0) {
-        this.settle(invocation, new Error(`Invalid return value for ${invocation.name}: ${errors.join('; ')}`));
+        this.settle(invocation, new CallFailure('INVALID_RETURN', `Invalid return value for ${invocation.name}: ${errors.join('; ')}`));
         return;
       }
     }

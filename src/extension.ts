@@ -18,6 +18,7 @@ import {
 } from './definition-block.js';
 import {deepEqual, readItem, shallowEqual} from './equality.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
+import {CallFailure, failedResult} from './call-failure.js';
 import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
 import {offerFunctionValues} from './function-value-port.js';
 import {offerSchemas} from './schema-port.js';
@@ -143,6 +144,8 @@ const PALETTE_REFRESH_DELAY_MS = 100;
 const FOLLOW_DELAY_MS = 150;
 /** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
 const SQUARE_BLOCK_SHAPE = 3;
+
+const GONE = 'The sprite that asked for this call is gone.';
 
 /** Opcodes of the blocks that make up a `define schema` stack. */
 export const SCHEMA_BLOCK_OPCODES: SchemaBlockOpcodes = {
@@ -859,7 +862,23 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         const target = targetOf(targetId);
         return target
           ? this.functions.call(callee, args, {target, ...(options?.onThread ? {onThread: options.onThread} : {})})
-          : Promise.reject(new Error('The sprite that asked for this call is gone.'));
+          : Promise.reject(new Error(GONE));
+      },
+      tryCall: async (callee, args, targetId, options) => {
+        const target = targetOf(targetId);
+        if (!target) return failedResult(new CallFailure('NO_TARGET', GONE));
+        const given = typeof callee === 'string' ? callee : readFunctionRef(callee);
+        if (given === null) return failedResult(new CallFailure('NOT_FOUND', 'This is not a function.'));
+        try {
+          const value = await this.functions.call(given, args, {
+            target, failWhenStopped: true,
+            ...(options?.signal ? {signal: options.signal} : {}),
+            ...(options?.onThread ? {onThread: options.onThread} : {})
+          });
+          return {ok: true, value};
+        } catch (error) {
+          return failedResult(error);
+        }
       },
       adopt: (promise) => this.functions.adopt(promise)
     });

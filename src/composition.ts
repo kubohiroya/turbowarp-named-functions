@@ -7,6 +7,7 @@
  */
 import {readFunctionKey} from './function-id.js';
 import {anonymousFunctionId, readAnonymousFunction, resolveAnonymousFunction} from './anonymous-functions.js';
+import {CallFailure, type CallFailureCode} from './call-failure.js';
 import {DefinitionCatalog} from './definition-catalog.js';
 import {FunctionDispatcher, outcomeToPromise, type CallOutcome} from './function-dispatcher.js';
 import {
@@ -64,6 +65,7 @@ export {
   scanSchemaDefinitions
 } from './schema-builder.js';
 export type {RuntimeLike, RuntimeThread, BlockUtilityLike, ThreadExecutionPort} from './runtime-types.js';
+export {CallFailure, type CallFailureCode} from './call-failure.js';
 export type {CallOutcome} from './function-dispatcher.js';
 export {MAX_SYNC_DEPTH} from './function-dispatcher.js';
 export {parseJsonOrText, readArgumentPath, toScratchValue} from './function-dispatcher.js';
@@ -86,6 +88,10 @@ export interface CallOptions {
   exportedOnly?: boolean;
   /** Told of the function's thread before any block of it runs. Not called for a function without blocks. */
   onThread?: (thread: RuntimeThread) => void;
+  /** Ends this call alone with the code `CANCELLED`, and stops its thread. Calls that the function made go on. */
+  signal?: AbortSignal;
+  /** Fail with `CANCELLED` when the thread is stopped from outside. By default the call then returns nothing. */
+  failWhenStopped?: boolean;
 }
 
 export interface NamedFunctionsOptions {
@@ -150,7 +156,7 @@ export interface NamedFunctions {
   /**
    * Calls a function and waits for its result. The function is given by its name, or as a function value
    * or its JSON text. Arguments are an object, or a list in the order of the definition, and are always
-   * validated against its schema.
+   * validated against its schema. It fails with a `CallFailure`.
    */
   call(callee: string | FunctionRef, args: unknown, options?: CallOptions): Promise<unknown>;
   /**
@@ -280,6 +286,7 @@ class NamedFunctionsImpl implements NamedFunctions {
   }
 
   public callNow(given: string | FunctionRef, givenArgs: unknown, options: CallOptions = {}): CallOutcome {
+    if (options.signal?.aborted) return rejected('CANCELLED', 'The call was cancelled.');
     // Its text can be long, and is read only once.
     const ref = readFunctionRef(given);
     const callee = ref ?? given;
@@ -288,13 +295,16 @@ class NamedFunctionsImpl implements NamedFunctions {
     try {
       resolved = this.find(callee, caller);
     } catch (error) {
-      return rejected(messageOf(error));
+      return rejected('NOT_FOUND', messageOf(error));
     }
-    if (!resolved) return rejected(unknownFunctionMessage(this.named(callee), callee, caller));
+    if (!resolved) {
+      const named = this.named(callee);
+      return rejected(isElsewhere(named, caller) ? 'OUT_OF_SCOPE' : 'NOT_FOUND', unknownFunctionMessage(named, callee, caller));
+    }
     const {definition, runAs} = resolved;
     const {name} = definition;
     if (options.exportedOnly && definition.exportAs !== 'tool') {
-      return rejected(`Function ${name} is not exported as a tool.`);
+      return rejected('OUT_OF_SCOPE', `Function ${name} is not exported as a tool.`);
     }
     const args = namedArguments(givenArgs, definition);
     // The function receives the values, so it is the one that has to be able to call them.
@@ -306,7 +316,7 @@ class NamedFunctionsImpl implements NamedFunctions {
     const errors = validateAgainstSchema(args, definition.parameters);
     if (errors.length === 0) errors.push(...checkFunctions(args, definition.parameters));
     if (errors.length > 0) {
-      return rejected(`Invalid arguments for ${name}: ${errors.join('; ')}`);
+      return rejected('INVALID_ARGUMENTS', `Invalid arguments for ${name}: ${errors.join('; ')}`);
     }
     const {anonymous} = definition;
     if (anonymous && anonymous.firstBlockId === null) return {state: 'fulfilled', value: null};
@@ -320,7 +330,9 @@ class NamedFunctionsImpl implements NamedFunctions {
       checkReturn: (value) => checkFunctions(value, definition.returns ?? {}),
       script: {target: runAs, blockId: anonymous?.firstBlockId ?? definition.blockId},
       runMode: definition.runMode,
-      onThread: options.onThread
+      onThread: options.onThread,
+      signal: options.signal,
+      failWhenStopped: options.failWhenStopped
     });
   }
 
@@ -488,8 +500,13 @@ function unknownFunctionMessage(
     : `Function ${name} belongs to ${elsewhere.targetName}; only functions for all sprites can be called from outside.`;
 }
 
-function rejected(message: string): CallOutcome {
-  return {state: 'rejected', error: new Error(message)};
+/** Whether only other sprites can call a function. Several for all sprites are not out of scope, but leave open which. */
+function isElsewhere(named: readonly FunctionDefinition[], caller: RuntimeTarget | undefined): boolean {
+  return named.length > 0 && named.every(({scope, target}) => scope === 'sprite' && !(caller && sameSprite(target, caller)));
+}
+
+function rejected(code: CallFailureCode, message: string): CallOutcome {
+  return {state: 'rejected', error: new CallFailure(code, message)};
 }
 
 function messageOf(error: unknown): string {

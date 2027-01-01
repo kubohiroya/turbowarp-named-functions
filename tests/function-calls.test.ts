@@ -66,6 +66,101 @@ describe('the function calls port', () => {
     expect(onThread).toHaveBeenCalledTimes(1);
   });
 
+  describe('tryCall', () => {
+    const start = (name = 'own', signal?: AbortSignal, onThread?: (thread: object) => void) => {
+      const result = port().tryCall(name, [1], name === 'own' ? 'Cat' : 'Dog', {signal, onThread});
+      return {result, thread: runtime.startedThread(DEFINE_FUNCTION_OPCODE, name)};
+    };
+    const stopped: object[] = [];
+    beforeEach(() => {
+      stopped.length = 0;
+      Object.assign(runtime, {_stopThread: (thread: {isKilled?: boolean}) => {
+        thread.isKilled = true;
+        stopped.push(thread);
+      }});
+    });
+
+    it('gives the value, for a name, a function value or its text', async () => {
+      for (const callee of ['own', {$function: 'own', sprite: 'Cat'}, '{"$function":"own","sprite":"Cat"}']) {
+        const result = port().tryCall(callee, {a: 1}, 'Cat');
+        extension.returnValue({VALUE: '7'}, {thread: runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own')});
+        await expect(result).resolves.toEqual({ok: true, value: 7});
+      }
+    });
+
+    it('tells why there is no value', async () => {
+      const code = async (callee: unknown, args: unknown, target: string) => {
+        const result = await port().tryCall(callee, args, target);
+        return result.ok ? 'ok' : result.code;
+      };
+      expect(await code('own', {a: 1}, 'gone')).toBe('NO_TARGET');
+      expect(await code('nothing', {}, 'Cat')).toBe('NOT_FOUND');
+      expect(await code(7, {}, 'Cat')).toBe('NOT_FOUND');
+      expect(await code('own', {a: 1}, 'Dog')).toBe('OUT_OF_SCOPE');
+      expect(await code('own', {}, 'Cat')).toBe('INVALID_ARGUMENTS');
+      expect(runtime.startedScripts).toEqual([]);
+
+      const {result, thread} = start();
+      extension.returnValue({VALUE: 'text'}, {thread});
+      await expect(result).resolves.toMatchObject({ok: false, code: 'INVALID_RETURN', message: expect.stringContaining('own')});
+      runtime._pushThread = () => {
+        throw new Error('broken');
+      };
+      await expect(port().tryCall('own', [1], 'Cat')).resolves.toEqual({ok: false, code: 'EXECUTION_FAILED', message: 'broken'});
+    });
+
+    it('cancels one call alone', async () => {
+      const controller = new AbortController();
+      const first = start('own', controller.signal);
+      const second = start();
+      controller.abort();
+      await expect(first.result).resolves.toMatchObject({ok: false, code: 'CANCELLED'});
+      expect(stopped).toEqual([first.thread]);
+      runtime.endThread(first.thread);
+      runtime.step();
+      extension.returnValue({VALUE: '7'}, {thread: second.thread});
+      await expect(second.result).resolves.toEqual({ok: true, value: 7});
+      // A signal that was used once, or one that comes after the end.
+      await expect(port().tryCall('own', [1], 'Cat', {signal: controller.signal})).resolves.toMatchObject({code: 'CANCELLED'});
+      const late = new AbortController();
+      const third = start('own', late.signal);
+      extension.returnValue({VALUE: '8'}, {thread: third.thread});
+      late.abort();
+      await expect(third.result).resolves.toEqual({ok: true, value: 8});
+      expect(stopped).toEqual([first.thread]);
+      expect(runtime.startedScripts).toHaveLength(3);
+    });
+
+    it('can be cancelled as soon as the thread is known', async () => {
+      const controller = new AbortController();
+      const {result, thread} = start('own', controller.signal, () => controller.abort());
+      await expect(result).resolves.toMatchObject({code: 'CANCELLED'});
+      expect(stopped).toEqual([thread]);
+    });
+
+    it('is cancelled when its script is stopped, and ends without a value at the end of the script', async () => {
+      const kill = (thread: object) => {
+        Object.assign(thread, {isKilled: true});
+        runtime.endThread(thread);
+        runtime.step();
+      };
+      const killed = start('all');
+      kill(killed.thread);
+      await expect(killed.result).resolves.toMatchObject({code: 'CANCELLED'});
+      const ended = start('all');
+      runtime.endThread(ended.thread);
+      runtime.step();
+      await expect(ended.result).resolves.toEqual({ok: true, value: null});
+      const project = start('all');
+      runtime.emit('PROJECT_STOP_ALL');
+      await expect(project.result).resolves.toMatchObject({code: 'CANCELLED'});
+      // `call` keeps what it did.
+      const old = port().call('all', [1], 'Dog');
+      kill(runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'all'));
+      await expect(old).resolves.toBeNull();
+    });
+  });
+
   it('lets the await blocks take a promise made elsewhere', async () => {
     let finish!: (value: unknown) => void;
     const PROMISE = JSON.stringify(port().adopt(new Promise((resolve) => { finish = resolve; })));

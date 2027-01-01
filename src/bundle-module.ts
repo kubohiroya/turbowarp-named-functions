@@ -5,6 +5,9 @@ import type {RuntimeLike} from './runtime-types.js';
 
 export type {TurboWarpExtension, ScratchTranslate, ScratchApi, ExtensionModuleMetadata} from './runtime-api.js';
 
+export type {CallFailureCode, CallResult} from './call-failure.js';
+export type {FunctionCallsPort, FunctionSource} from './function-calls-port.js';
+
 /** Static contract: importing this entry never creates or registers an extension. */
 export const bundleModuleMetadata: ExtensionModuleMetadata = Object.freeze({
   formatVersion: 1,

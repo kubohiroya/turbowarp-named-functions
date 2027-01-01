@@ -65,6 +65,10 @@ export interface InvokeRequest {
     runMode?: FunctionRunMode | undefined;
     /** Told of the function's thread before any block of it runs. */
     onThread?: ((thread: RuntimeThread) => void) | undefined;
+    /** Ends this call alone, and stops its thread. */
+    signal?: AbortSignal | undefined;
+    /** Fails the call when its thread is stopped from outside. Otherwise it then returns nothing, as at its end. */
+    failWhenStopped?: boolean | undefined;
 }
 /** A call that settled while it was made, or the promise of one that settles later. */
 export type CallOutcome = {
@@ -131,6 +135,7 @@ export declare class FunctionDispatcher {
     cancelAll(reason: string): void;
     get pendingCount(): number;
     release(): void;
+    private listen;
     private run;
     private startThread;
     /** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
@@ -147,6 +152,8 @@ export declare class FunctionDispatcher {
     private armTimer;
     private afterStep;
     private settle;
+    /** The script ended without `return`, or something stopped it. */
+    private settleAtEnd;
     private settleWithValue;
 }
 /** Resolves a dotted path such as `items.0.name` inside parsed JSON arguments. */

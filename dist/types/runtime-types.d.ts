@@ -42,6 +42,8 @@ export interface RuntimeThread {
         _blocks: Record<string, SerializedBlock>;
     };
     peekStack?(): string | null | undefined;
+    /** Whether the VM stopped the thread before its end. */
+    isKilled?: boolean;
     /** One of the `STATUS_*` constants of the VM's `Thread`. */
     status?: number;
     /** Whether the compiler runs the thread. The VM sets it on every thread; false means the interpreter. */
@@ -80,6 +82,7 @@ export interface RuntimeLike {
     getThreadExecutionPort?(): ThreadExecutionPort;
     /** Starts a thread at any block, as the VM itself does. The thread execution port only starts whole scripts. */
     _pushThread?(blockId: string, target: RuntimeTarget): RuntimeThread;
+    _stopThread?(thread: RuntimeThread): void;
     on(event: string, listener: (...args: unknown[]) => void): void;
     /** As `on`, but called before the listeners already there. */
     prependListener?(event: string, listener: (...args: unknown[]) => void): void;
