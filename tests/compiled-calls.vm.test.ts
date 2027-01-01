@@ -123,7 +123,7 @@ function scripts(functions: Record<string, Fn>, main: Node[]) {
     }, body);
   }
   if (main.length > 0) {
-    hat({opcode: 'event_whenflagclicked'}, [...main, set('error', {opcode: `${ID}_lastError`}), set('done', '1')]);
+    hat({opcode: 'event_whenflagclicked'}, [...main, set('error', {opcode: `${ID}_lastError`}), set('done', 'finished')]);
   }
   return blocks;
 }
@@ -175,14 +175,15 @@ async function open(compiled: boolean, ...content: Parameters<typeof project>) {
   };
   const step = async () => {
     vm.runtime._step();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => setImmediate(resolve));
   };
   /** The green flag deletes the clones, so a test that needs them starts the scripts without it. */
   const run = async (start = () => vm.runtime.greenFlag()) => {
     sprite.lookupVariableByNameAndType('done', '').value = '0';
     start();
     let frames = 0;
-    for (; String(value('done')) !== '1' && frames < 3000; frames++) await step();
+    // The reference implementation yields when entering and unwinding each of 3000 recursive calls.
+    for (; value('done') !== 'finished' && frames < 10000; frames++) await step();
     return {r: value('r'), s: value('s'), own: value('own'), error: value('error'), done: value('done'), frames, problems};
   };
   return {vm, sprite, value, run, step, started, extension};
@@ -304,11 +305,24 @@ describe.runIf(available)('compiled calls on a real VM', () => {
     const plain = await (await open(false, functions, main, stage)).run();
     const fast = await open(true, functions, main, stage);
     const result = await fast.run();
-    expect(same(result)).toEqual(same(plain));
-    expect(Number(result.done)).toBe(1);
+    // Without the compiler hook the VM tries to use the first body command as a reporter, then
+    // falls back to the interpreter. Only the unextended compiler may report this specific error.
+    for (const problem of plain.problems) {
+      expect(problem).toMatchObject({message: 'IR: Unknown input: ' + ID + '_returnValue'});
+    }
+    expect(same(result)).toEqual({...same(plain), problems: []});
+    expect(result.done).toBe('finished');
     // Only the script of the green flag, and none for the calls.
     if (compiled) expect(fast.started).toHaveBeenCalledTimes(1);
     else if (functions.f) expect(result.problems).toEqual([]);
+  });
+
+  it('stores an anonymous function without compiling its body as a reporter input', async () => {
+    const {run} = await open(true, {}, [set('r', anonymous('x', [set('s', 'called'), give(arg('x'))]))]);
+    const {r, s, problems} = await run();
+    expect(problems).toEqual([]);
+    expect(s).not.toBe('called');
+    expect(JSON.parse(String(r))).toMatchObject({$function: expect.stringMatching(/^#/), sprite: 'S'});
   });
 
   it('nests deeper than the JavaScript stack', async () => {

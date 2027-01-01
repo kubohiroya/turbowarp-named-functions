@@ -663,6 +663,13 @@ function extendTree({ScriptTreeGenerator, IntermediateInput, IntermediateStackBl
   override(ScriptTreeGenerator, {
     descendInput(self, original, block, preserveStrings) {
       const {script, blocks, runtime} = self;
+      // The compatibility layer evaluates every input of a reporter. The body belongs to a later call:
+      // leave it on the original block for capture and invocation, not in the inputs of the reference.
+      if (block.inputs?.SUBSTACK && linksOf(runtime).some(({options}) => options.opcodes.anonymousFunction === block.opcode)) {
+        const inputs = {...block.inputs};
+        delete inputs.SUBSTACK;
+        return original({...block, inputs}, preserveStrings);
+      }
       if (isOwn(script.procedureVariant)) {
         for (const calls of linksOf(runtime)) {
           const argument = calls.argumentOf(block, blocks._blocks);
