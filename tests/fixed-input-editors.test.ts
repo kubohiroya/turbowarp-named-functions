@@ -7,7 +7,7 @@ import {createFixedInputEditor, EditorRegistry} from '@kubohiroya/turbowarp-exte
 import type {BlockEditorHost, FixedBlockSnapshot, FixedInputDraft, JsonObject, JsonValue, LiteralArgumentChange} from '@kubohiroya/turbowarp-extension-data-editor';
 import {compileSchemaBundle} from '@kubohiroya/turbowarp-extension-data-editor/schema';
 import {ArgumentRenames} from '../src/definition-block.js';
-import {createFixedInputEditorDefinitions, registerFixedInputEditors} from '../src/fixed-input-editors.js';
+import {createFixedInputEditorDefinitions} from '../src/fixed-input-editors.js';
 import {fixedInputSchemaBundle} from '../src/fixed-input-schema.js';
 import type {FunctionScope} from '../src/function-registry.js';
 import type {DefinitionValues} from '../src/definition-block.js';
@@ -41,8 +41,8 @@ afterEach(() => {
 
 function fixture(raw = opening, reporter = false, name = 'sample', scope = 'sprite') {
   const registry = new EditorRegistry();
-  const remove = registerFixedInputEditors({gui: {blockEditors: {apiVersion: 1,
-    registerFixedInputEditor: (value: typeof options) => registry.registerFixed(createFixedInputEditor(value))}}}, fixedInputEditorDefinitions);
+  const removers = fixedInputEditorDefinitions.map((value) => registry.registerFixed(createFixedInputEditor(value)));
+  const remove = () => {for (const each of removers) each();};
   const snapshot: FixedBlockSnapshot = {
     targetId: 'sprite', blockId: 'owner-block', opcode: options.opcodes[0]!, revision: '1',
     arguments: {[argument]: reporter ? {kind: 'reporter'} : {kind: 'literal', value: raw},
@@ -178,38 +178,14 @@ describe('fixed input owner contract', () => {
     const f = fixture(opening, true);f.edit(replacement);
     expect((await f.session.save()).status).toBe('invalid');expect(f.commits).toEqual([]);f.remove();
   });
-  it('keeps optional capability absent or version mismatch inactive', () => {
-    expect(() => registerFixedInputEditors({}, fixedInputEditorDefinitions)()).not.toThrow();
+  it('works without the editors for inputs, and with a version of them it does not know', () => {
     const register = vi.fn();
-    registerFixedInputEditors({gui: {blockEditors: {apiVersion: 2, registerFixedInputEditor: register}}}, fixedInputEditorDefinitions)();
+    for (const gui of [undefined, {}, {blockEditors: {apiVersion: 2, registerFixedInputEditor: register, registerSchemaBundle: register}}]) {
+      vi.stubGlobal('Scratch', {gui, BlockType: {}, ArgumentType: {}, translate: (text: string) => text});
+      const extension = new NamedFunctionsExtension({runtime: new FakeRuntime()});
+      expect(() => {extension.getInfo();extension.dispose();}).not.toThrow();
+    }
     expect(register).not.toHaveBeenCalled();
-  });
-  it('unregisters once on runtime disposal and permits later re-registration', () => {
-    const listeners = new Map<string, () => void>();const unregister = vi.fn();
-    const scratch = {gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: vi.fn(() => unregister)}},
-      vm: {runtime: {on: (event: string, fn: () => void) => listeners.set(event, fn),
-        off: (event: string) => listeners.delete(event)}}};
-    const dispose = registerFixedInputEditors(scratch, fixedInputEditorDefinitions);
-    listeners.get('RUNTIME_DISPOSED')!();dispose();expect(unregister).toHaveBeenCalledTimes(fixedInputEditorDefinitions.length);expect(listeners.size).toBe(0);
-    registerFixedInputEditors(scratch, fixedInputEditorDefinitions)();expect(unregister).toHaveBeenCalledTimes(2 * fixedInputEditorDefinitions.length);
-  });
-  it('releases prior registrations if a later registration fails', () => {
-    const unregister = vi.fn();let calls = 0;
-    expect(() => registerFixedInputEditors({gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: () => {
-      if (++calls === 2) throw new Error('registration failed');return unregister;
-    }}}}, [options, options])).toThrow('registration failed');
-    expect(unregister).toHaveBeenCalledTimes(1);
-  });
-  it('does not register inactive owner definitions or attach lifecycle listeners', () => {
-    const register = vi.fn();const on = vi.fn();
-    registerFixedInputEditors({gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: register}}, vm: {runtime: {on}}}, [])();
-    expect(register).not.toHaveBeenCalled();expect(on).not.toHaveBeenCalled();
-  });
-  it('does not execute owner codecs while registering static metadata', () => {
-    const binding = options.bindings[0]!;const read = vi.fn(binding.read);const encode = vi.fn(binding.encode);const validate = vi.fn(binding.validateCandidate);
-    registerFixedInputEditors({gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: () => () => {}}}},
-      [{...options, bindings: [{...binding, read, encode, validateCandidate: validate}]}])();
-    expect(read).not.toHaveBeenCalled();expect(encode).not.toHaveBeenCalled();expect(validate).not.toHaveBeenCalled();
   });
 });
 
@@ -286,12 +262,12 @@ describe('real Named Functions HAT metadata and registry parity', () => {
 
 it('rejects duplicate registrations without removing the first owner registration', () => {
   const registry = new EditorRegistry();
-  const scratch = {gui: {blockEditors: {apiVersion: 1,
-    registerFixedInputEditor: (value: typeof options) => registry.registerFixed(createFixedInputEditor(value))}}};
-  const dispose = registerFixedInputEditors(scratch, fixedInputEditorDefinitions);
-  expect(() => registerFixedInputEditors(scratch, fixedInputEditorDefinitions)).toThrow();
+  vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1,
+    registerFixedInputEditor: (value: typeof options) => registry.registerFixed(createFixedInputEditor(value))}}});
+  const extension = new NamedFunctionsExtension({runtime: new FakeRuntime()});
+  expect(() => new NamedFunctionsExtension({runtime: new FakeRuntime()})).toThrow();
   expect(registry.resolveFixed(options.opcodes[0]!)).toMatchObject({contractId: options.contractId});
-  dispose();expect(registry.resolveFixed(options.opcodes[0]!)).toBeUndefined();
+  extension.dispose();expect(registry.resolveFixed(options.opcodes[0]!)).toBeUndefined();
 });
 
 it('registers the editor again for each project the extension stays loaded for', () => {

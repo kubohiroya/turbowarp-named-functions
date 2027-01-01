@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-named-functions",
-  "version": "0.31.0",
+  "version": "0.31.1",
   "description": "Named, JSON-in/JSON-out functions for TurboWarp that can be called by name, synchronously or asynchronously, and exported as tools.",
   "author": {
     "name": "Hiroya Kubo",
@@ -72,7 +72,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@kubohiroya/turbowarp-extension-data-editor": "^0.13.4",
+    "@kubohiroya/turbowarp-extension-data-editor": "^0.13.9",
     "@kubohiroya/turbowarp-extension-manifest": "^0.10.0",
     "@kubohiroya/turbowarp-plus-editor-test-runtime": "^0.3.6",
     "@kubohiroya/vite-plugin-turbowarp-extension": "^1.0.0",

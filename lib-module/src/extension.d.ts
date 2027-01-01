@@ -58,8 +58,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawClosures;
     private readonly withdrawBlockNotes;
     private readonly withdrawCompiledCalls;
-    private readonly forms;
-    private readonly argumentEditors;
+    /** Absent where the editor has no editors for block inputs. */
+    private readonly inputEditors;
     /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
     private readonly argumentRenames;
     private formsInJapanese;
@@ -176,8 +176,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private issuesOf;
     /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
     private followLanguage;
-    private registerForms;
-    private registerArgumentEditors;
+    private registerInputEditors;
     private callByName;
     private applyFunction;
     /** Runs a block that calls the function in its input FUNCTION once or more. */

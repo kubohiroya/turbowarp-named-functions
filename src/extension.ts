@@ -1,5 +1,5 @@
 import {isJapanese} from '@kubohiroya/turbowarp-runtime-adapter/extension';
-import type {InputEditors} from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
+import {registerBlockEditors, type BlockEditorRegistration} from '@kubohiroya/turbowarp-extension-data-editor';
 import {offerCompiledCalls, type CompilerParts} from './compiled-calls.js';
 import {applyToList, compareWith, parseList, type ArrayFunctionRequest, type ArrayOperation} from './array-functions.js';
 import {
@@ -26,11 +26,11 @@ import {offerSchemas} from './schema-port.js';
 import {functionTexts} from './function-dialog.js';
 import {functionLabel, installFunctionEditor, type FunctionEditor, type FunctionEditorHost} from './function-editor.js';
 import {functionKey, newFunctionId, readFunctionKey} from './function-id.js';
-import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
+import {createFixedInputEditorDefinitions} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {projectOpcode} from './project-opcode.js';
 import {japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
-import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
+import {jsonInputEditorDefinitions} from './json-input-editors.js';
 import {extensionConfig} from './config';
 import definitions from './block-definitions.json';
 import {
@@ -225,8 +225,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawClosures: () => void;
   private readonly withdrawBlockNotes: () => void;
   private readonly withdrawCompiledCalls: (() => void) | undefined;
-  private readonly forms: InputEditors;
-  private readonly argumentEditors: InputEditors;
+  /** Absent where the editor has no editors for block inputs. */
+  private readonly inputEditors: BlockEditorRegistration | undefined;
   /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
   private readonly argumentRenames = new ArgumentRenames();
   private formsInJapanese = false;
@@ -269,12 +269,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime = deps.runtime;
     this.editorHost = this.makeEditorHost();
     this.formsInJapanese = isJapanese(this.scratch);
-    this.forms = this.registerForms();
-    let argumentEditors: InputEditors | undefined;
+    // What these definitions read of the functions, they read only while a dialog is open, after the functions have been created.
+    this.inputEditors = this.registerInputEditors();
     try {
-      // Its functions are called only while a dialog is open, after they have been created.
-      argumentEditors = this.registerArgumentEditors();
-      this.argumentEditors = argumentEditors;
       this.functions = createNamedFunctions({
         ...deps,
         functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
@@ -285,8 +282,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         ) as unknown as SchemaBlockOpcodes
       });
     } catch (error) {
-      argumentEditors?.();
-      this.forms();
+      this.inputEditors?.dispose();
       throw error;
     }
     this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
@@ -390,8 +386,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime.off?.('PROJECT_CHANGED', this.settleFunctions);
     this.warnings?.dispose();
     this.functionEditor?.dispose();
-    this.argumentEditors();
-    this.forms();
+    this.inputEditors?.dispose();
     this.functions.release();
   }
 
@@ -938,13 +933,12 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private followLanguage(): void {
     if (this.disposed || isJapanese(this.scratch) === this.formsInJapanese) return;
     this.formsInJapanese = isJapanese(this.scratch);
-    this.forms.again();
+    this.inputEditors?.refresh();
   }
 
-  private registerForms(): InputEditors {
-    return registerFixedInputEditors(
-      this.scratch,
-      () => createFixedInputEditorDefinitions((where, name, scope) => {
+  private registerInputEditors(): BlockEditorRegistration | undefined {
+    return registerBlockEditors(this.scratch, this.runtime, {
+      fixedInputs: () => createFixedInputEditorDefinitions((where, name, scope) => {
         const target = this.runtime.getTargetById?.(where.targetId);
         return target !== undefined &&
           hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {target, blockId: where.blockId, name, scope});
@@ -953,16 +947,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
       }, (values) => this.definitionBlock(values), isJapanese(this.scratch), this.inProject, this.argumentRenames, ({targetId, blockId}) =>
         readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== undefined),
-      this.runtime
-    );
-  }
-
-  private registerArgumentEditors(): InputEditors {
-    return registerJsonInputEditors(
-      this.scratch,
-      jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))),
-      this.runtime
-    );
+      schemaBundles: () => jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId)))
+    });
   }
 
   private callByName(

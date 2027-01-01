@@ -21,6 +21,102 @@ var extensionConfig = {
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
 //#endregion
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-extension-data-editor@0.13.9_react-dom@18.3.1_react@18.3.1__react@18.3.1/node_modules/@kubohiroya/turbowarp-extension-data-editor/dist/block-editor-registration.js
+var methods = {
+	fixedInputs: "registerFixedInputEditor",
+	schemaBundles: "registerSchemaBundle",
+	sourceEditors: "registerSourceEditor"
+};
+/** Registers at once, and again for each project until disposed. Kinds that the GUI lacks are left out. */
+function startRegistration(scratch, runtime, definitions) {
+	const { gui = {} } = scratch || {};
+	const api = gui.blockEditors;
+	if (!api || api.apiVersion !== 1) return void 0;
+	const kinds = Object.keys(methods).filter((kind) => definitions[kind] && typeof api[methods[kind]] === "function");
+	if (!kinds.length) return void 0;
+	const events = runtime || {};
+	const removers = [];
+	let registered = false;
+	let disposed = false;
+	let between = false;
+	const release = () => {
+		registered = false;
+		for (const remove of removers.splice(0).reverse()) remove();
+	};
+	const read = () => kinds.map((kind) => [methods[kind], definitions[kind]()]);
+	const add = (groups) => {
+		registered = true;
+		try {
+			for (const [method, group] of groups) for (const definition of group) {
+				const remove = api[method](definition);
+				if (typeof remove !== "function") throw new TypeError("Invalid block editor registration disposer.");
+				removers.push(remove);
+			}
+		} catch (error) {
+			release();
+			throw error;
+		}
+	};
+	const register = () => {
+		if (!disposed && !registered) add(read());
+	};
+	const refresh = () => {
+		if (disposed || between) return;
+		const groups = read();
+		release();
+		add(groups);
+	};
+	const restore = () => {
+		between = false;
+		try {
+			register();
+		} catch (error) {
+			console.error("Block editors were not registered again:", error);
+		}
+	};
+	const suspend = () => {
+		between = true;
+		release();
+	};
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true;
+		if (events.off) {
+			events.off("RUNTIME_DISPOSED", suspend);
+			events.off("PROJECT_LOADED", restore);
+		}
+		release();
+	};
+	try {
+		register();
+		if (events.on) {
+			events.on("RUNTIME_DISPOSED", suspend);
+			events.on("PROJECT_LOADED", restore);
+		}
+	} catch (error) {
+		dispose();
+		throw error;
+	}
+	return {
+		register,
+		refresh,
+		betweenProjects: () => between,
+		dispose
+	};
+}
+/**
+* Registers fixed-input, JSON argument and source editors together, and again for each project,
+* until disposed. An extension that does this itself must stop, or its editors are registered
+* twice. Returns `undefined` when the GUI has none of the given kinds.
+*/
+function registerBlockEditors(scratch, runtime, definitions) {
+	const registration = startRegistration(scratch, runtime, definitions);
+	return registration && {
+		refresh: registration.refresh,
+		dispose: registration.dispose
+	};
+}
+//#endregion
 //#region src/function-id.ts
 var KEY = /^([0-9a-f]{32}):(.*)$/su;
 var isFunctionId = (value) => typeof value === "string" && /^[0-9a-f]{32}$/u.test(value);
@@ -2813,63 +2909,6 @@ function extendBlock(blocks, type, owner, wrap) {
 		set
 	});
 }
-/**
-* Registers editors of inputs with the GUI, when it has `method`. Loading a project disposes the runtime, and the GUI
-* then drops the editors, but the extension stays for the next project. So they are registered again once it has loaded.
-* A function for `definitions` is asked each time.
-*/
-function registerInputEditors(scratch, method, definitions, lifetime) {
-	const host = scratch;
-	const api = host.gui?.blockEditors;
-	const register = api?.[method];
-	if (!definitions.length && typeof definitions !== "function" || api?.apiVersion !== 1 || typeof register !== "function") return Object.assign(() => void 0, { again: () => void 0 });
-	const runtime = lifetime ?? host.vm?.runtime;
-	const removers = [];
-	let between = false;
-	let ended = false;
-	const remove = () => {
-		for (const each of removers.splice(0).reverse()) each();
-	};
-	const add = () => {
-		try {
-			for (const definition of typeof definitions === "function" ? definitions() : definitions) {
-				const undo = register.call(api, definition);
-				if (typeof undo !== "function") throw new TypeError("Invalid input editor registration disposer.");
-				removers.push(undo);
-			}
-		} catch (error) {
-			remove();
-			throw error;
-		}
-	};
-	const again = () => {
-		if (between || ended) return;
-		remove();
-		add();
-	};
-	const release = () => {
-		between = true;
-		remove();
-	};
-	const restore = () => {
-		if (!between) return;
-		try {
-			add();
-			between = false;
-		} catch (error) {
-			console.error("The input editors were not registered again:", error);
-		}
-	};
-	add();
-	runtime?.on?.("RUNTIME_DISPOSED", release);
-	runtime?.on?.("PROJECT_LOADED", restore);
-	return Object.assign(() => {
-		ended = true;
-		runtime?.off?.("RUNTIME_DISPOSED", release);
-		runtime?.off?.("PROJECT_LOADED", restore);
-		remove();
-	}, { again });
-}
 //#endregion
 //#region src/function-dialog.ts
 var functionTexts = (japanese) => japanese ? {
@@ -4248,8 +4287,6 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 		}
 	}];
 }
-/** Register metadata only; the GUI startup capability owns editor activation. */
-var registerFixedInputEditors = (scratch, definitions, runtime) => registerInputEditors(scratch, "registerFixedInputEditor", definitions, runtime);
 //#endregion
 //#region src/project-opcode.ts
 /**
@@ -4412,8 +4449,6 @@ function jsonInputEditorDefinitions(functions) {
 		}
 	];
 }
-/** Registers the editors when the GUI offers schema bundle editors; otherwise does nothing. */
-var registerJsonInputEditors = (scratch, definitions, runtime) => registerInputEditors(scratch, "registerSchemaBundle", definitions, runtime);
 var block_definitions_default = {
 	extensionName: "Named Functions",
 	blocks: [
@@ -6600,11 +6635,8 @@ var NamedFunctionsExtension = class {
 		this.runtime = deps.runtime;
 		this.editorHost = this.makeEditorHost();
 		this.formsInJapanese = isJapanese(this.scratch);
-		this.forms = this.registerForms();
-		let argumentEditors;
+		this.inputEditors = this.registerInputEditors();
 		try {
-			argumentEditors = this.registerArgumentEditors();
-			this.argumentEditors = argumentEditors;
 			this.functions = createNamedFunctions({
 				...deps,
 				functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
@@ -6613,8 +6645,7 @@ var NamedFunctionsExtension = class {
 				schemaBlockOpcodes: Object.fromEntries(Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, this.inProject(opcode)]))
 			});
 		} catch (error) {
-			argumentEditors?.();
-			this.forms();
+			this.inputEditors?.dispose();
 			throw error;
 		}
 		this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
@@ -6725,8 +6756,7 @@ var NamedFunctionsExtension = class {
 		this.runtime.off?.("PROJECT_CHANGED", this.settleFunctions);
 		this.warnings?.dispose();
 		this.functionEditor?.dispose();
-		this.argumentEditors();
-		this.forms();
+		this.inputEditors?.dispose();
 		this.functions.release();
 	}
 	getInfo() {
@@ -7147,24 +7177,24 @@ var NamedFunctionsExtension = class {
 	followLanguage() {
 		if (this.disposed || isJapanese(this.scratch) === this.formsInJapanese) return;
 		this.formsInJapanese = isJapanese(this.scratch);
-		this.forms.again();
+		this.inputEditors?.refresh();
 	}
-	registerForms() {
-		return registerFixedInputEditors(this.scratch, () => createFixedInputEditorDefinitions((where, name, scope) => {
-			const target = this.runtime.getTargetById?.(where.targetId);
-			return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {
-				target,
-				blockId: where.blockId,
-				name,
-				scope
-			});
-		}, {
-			list: () => schemaNames(this.functions.schemas().schemas),
-			resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-		}, (values) => this.definitionBlock(values), isJapanese(this.scratch), this.inProject, this.argumentRenames, ({ targetId, blockId }) => readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== void 0), this.runtime);
-	}
-	registerArgumentEditors() {
-		return registerJsonInputEditors(this.scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime);
+	registerInputEditors() {
+		return registerBlockEditors(this.scratch, this.runtime, {
+			fixedInputs: () => createFixedInputEditorDefinitions((where, name, scope) => {
+				const target = this.runtime.getTargetById?.(where.targetId);
+				return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {
+					target,
+					blockId: where.blockId,
+					name,
+					scope
+				});
+			}, {
+				list: () => schemaNames(this.functions.schemas().schemas),
+				resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
+			}, (values) => this.definitionBlock(values), isJapanese(this.scratch), this.inProject, this.argumentRenames, ({ targetId, blockId }) => readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== void 0),
+			schemaBundles: () => jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId)))
+		});
 	}
 	callByName(nameArg, argsArg, util) {
 		return this.settleCall(util, () => this.functions.callNow(this.scratch.Cast.toString(nameArg), parseArguments(this.scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
