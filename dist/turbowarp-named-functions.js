@@ -6449,8 +6449,12 @@ var NamedFunctionsExtension = class {
 		};
 		this.restoreFixedInputEditors = () => {
 			if (!this.fixedInputEditorsReleased) return;
-			this.fixedInputEditorsReleased = false;
-			this.unregisterFixedInputEditors = this.registerEditors();
+			try {
+				this.unregisterFixedInputEditors = this.registerEditors();
+				this.fixedInputEditorsReleased = false;
+			} catch (error) {
+				console.error("The editors were not registered again:", error);
+			}
 		};
 		this.makeEditorHost = () => ({
 			opcodes: {

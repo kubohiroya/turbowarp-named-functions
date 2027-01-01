@@ -423,3 +423,17 @@ describe('description, schema, and returns', () => {
     f.remove();
   });
 });
+it('does not fail the project load when the editors cannot be registered again', () => {
+  const runtime = new FakeRuntime();let refuse = false;
+  const register = vi.fn(() => {if (refuse) throw new Error('refused');return () => {};});
+  vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: register}}});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const extension = new NamedFunctionsExtension({runtime});const count = register.mock.calls.length;
+    runtime.emit('RUNTIME_DISPOSED');refuse = true;
+    expect(() => runtime.emit('PROJECT_LOADED')).not.toThrow();expect(error).toHaveBeenCalledTimes(1);
+    refuse = false;register.mockClear();runtime.emit('RUNTIME_DISPOSED');runtime.emit('PROJECT_LOADED');
+    expect(register).toHaveBeenCalledTimes(count);
+    extension.dispose();
+  } finally {error.mockRestore();}
+});
