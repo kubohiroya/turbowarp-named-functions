@@ -1,3 +1,5 @@
+import {NamedFunctionsExtension} from '../src/extension.js';
+import {FakeRuntime} from './helpers/fake-runtime.js';
 import {describe, expect, it, vi} from 'vitest';
 import {EditorRegistry, createFixedInputEditor} from '@kubohiroya/turbowarp-extension-data-editor';
 import {createSchemaBundleEditor} from '@kubohiroya/turbowarp-extension-data-editor/rjsf';
@@ -9,7 +11,6 @@ import {resolveSchemaReference, scanFunctionDefinitions} from '../src/compositio
 import {
   formSchema,
   jsonInputEditorDefinitions,
-  registerJsonInputEditors,
   validateCallArguments,
   type FunctionLookup
 } from '../src/json-input-editors.js';
@@ -164,19 +165,22 @@ describe('JSON input editors', () => {
     expect(await check({a: 'x', list: [1]})).toBe('saved');
   });
 
-  it('registers through the GUI API and unregisters on dispose', () => {
-    const removers = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
-    let index = 0;
-    const registerSchemaBundle = vi.fn(() => removers[index++]!);
-    const dispose = registerJsonInputEditors(
-      {gui: {blockEditors: {apiVersion: 1, registerSchemaBundle}}}, jsonInputEditorDefinitions(functions), {}
-    );
-    expect(registerSchemaBundle).toHaveBeenCalledTimes(4);
-    dispose();
-    for (const remove of removers) expect(remove).toHaveBeenCalledOnce();
-  });
-
-  it('does nothing without a GUI that offers schema bundle editors', () => {
-    expect(() => registerJsonInputEditors({}, jsonInputEditorDefinitions(functions))()).not.toThrow();
+  it('registers beside the forms through the GUI API, and unregisters on dispose', () => {
+    const live = new Set<string>();
+    const register = (kind: string) => vi.fn(({editorId}: {editorId: string}) => {
+      live.add(`${kind} ${editorId}`);
+      return () => {live.delete(`${kind} ${editorId}`);};
+    });
+    const registerSchemaBundle = register('json');
+    vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1, registerSchemaBundle, registerFixedInputEditor: register('form')}}});
+    try {
+      const extension = new NamedFunctionsExtension({runtime: new FakeRuntime()});
+      expect(registerSchemaBundle).toHaveBeenCalledTimes(4);
+      expect(live.size).toBe(6);
+      extension.dispose();
+      expect([...live]).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

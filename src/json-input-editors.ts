@@ -1,4 +1,3 @@
-import {registerInputEditors, type EditorLifetime, type InputEditors} from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 import type {SchemaBundleEditorOptions} from '@kubohiroya/turbowarp-extension-data-editor/rjsf';
 import type {SchemaBundle, SchemaJsonObject} from '@kubohiroya/turbowarp-extension-data-editor/schema';
 import type {BlockSnapshot, JsonValue, ValidationIssue} from '@kubohiroya/turbowarp-extension-data-editor';
@@ -131,8 +130,3 @@ export function jsonInputEditorDefinitions(functions: FunctionLookup): SchemaBun
     {...common, editorId: 'promise-references', opcodes: [id('awaitAll')], argument: 'PROMISES', schemaBundle: bundle('promises')}
   ];
 }
-
-/** Registers the editors when the GUI offers schema bundle editors; otherwise does nothing. */
-export const registerJsonInputEditors = (
-  scratch: unknown, definitions: readonly SchemaBundleEditorOptions[] | (() => readonly SchemaBundleEditorOptions[]), runtime?: EditorLifetime
-): InputEditors => registerInputEditors(scratch, 'registerSchemaBundle', definitions, runtime);
