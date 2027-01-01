@@ -1,3 +1,4 @@
+import {moduleMetadata} from '@kubohiroya/turbowarp-runtime-adapter/extension';
 import {extensionConfig} from './config.js';
 import {NamedFunctionsExtension} from './extension.js';
 import type {ExtensionModuleMetadata, ScratchApi} from './runtime-api.js';
@@ -9,11 +10,7 @@ export type {CallFailureCode, CallResult} from './call-failure.js';
 export type {FunctionCallsPort, FunctionSource} from './function-calls-port.js';
 
 /** Static contract: importing this entry never creates or registers an extension. */
-export const bundleModuleMetadata: ExtensionModuleMetadata = Object.freeze({
-  formatVersion: 1,
-  id: extensionConfig.id,
-  unsandboxed: extensionConfig.unsandboxed ? 'required' : 'not-needed'
-});
+export const bundleModuleMetadata: ExtensionModuleMetadata = moduleMetadata(extensionConfig);
 
 /** The caller supplies the member host and owns registration and lifetime. */
 export function createExtension(scratch: ScratchApi): NamedFunctionsExtension {

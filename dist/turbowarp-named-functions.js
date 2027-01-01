@@ -10,6 +10,20 @@
 (function (Scratch) {
   'use strict';
 
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.0/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/extension.js
+/** What every extension of the family needs to describe itself to TurboWarp. No DOM and no VM. */
+/** What an entry for bundles says about the extension before there is a host. */
+var moduleMetadata = ({ id, unsandboxed }) => Object.freeze({
+	formatVersion: 1,
+	id,
+	unsandboxed: unsandboxed ? "required" : "not-needed"
+});
+/** For a standalone script, before it registers an extension that cannot work in the sandbox. */
+function requireUnsandboxed({ extensions }, { name, unsandboxed }) {
+	if (unsandboxed && !extensions.unsandboxed) throw new Error(`${name} must run unsandboxed. When TurboWarp asks to load it, choose to run it without the sandbox.`);
+}
+var isJapanese = ({ translate }) => /^ja(?:-|$)/i.test(translate?.language ?? "");
+//#endregion
 //#region src/config.ts
 var extensionConfig = {
 	id: "kubohiroyanamedfunctions",
@@ -2369,13 +2383,10 @@ function offerDefinitionBlocks(runtime, port) {
 	};
 }
 //#endregion
-//#region src/function-calls-port.ts
-/**
-* Where another extension finds, on the VM's runtime, the functions of the project: to read the script of
-* one and to call one when no script of the caller is running any more, such as when work that a script
-* started has finished.
-*/
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.0/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/ports.js
 var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
+//#endregion
+//#region src/function-calls-port.ts
 /** Reads `function argument [a]` with typed text, or a block that stands for one argument. */
 function readArgumentBlock(block, blocks, opcodes) {
 	if (block.opcode === opcodes.named) {
@@ -2429,7 +2440,7 @@ function offerSchemas(runtime, port) {
 	};
 }
 //#endregion
-//#region src/icons.ts
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.0/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/definition-icons.js
 /** Drawn in a box of 16 by 16, in the colour of the text beside it. */
 var PATHS = {
 	general: { d: "M2.5 2.5h5l6 6-5 5-6-6zM5.4 5.4h.01" },
@@ -2467,6 +2478,280 @@ function drawIcon(document, name) {
 	});
 	svg.append(path);
 	return svg;
+}
+//#endregion
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.0/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/cascading-menu.js
+var STYLE$1 = `
+.kubohiroya-cascade{display:flex;max-height:300px;color:#fff;font:bold 13px "Helvetica Neue",Helvetica,sans-serif}
+.kubohiroya-cascade ul{list-style:none;margin:0;padding:4px 0;overflow-y:auto;min-width:96px;max-width:240px}
+.kubohiroya-cascade ul+ul{border-inline-start:1px solid rgba(255,255,255,.4)}
+.kubohiroya-cascade li{padding:7px 12px;cursor:pointer;white-space:nowrap;border-radius:4px;outline:none}
+.kubohiroya-cascade li{display:flex;align-items:center;gap:7px}
+.kubohiroya-cascade li span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.kubohiroya-cascade svg{flex:none}
+.kubohiroya-cascade li[aria-expanded]::after{content:"\\25B8";padding-inline-start:10px;opacity:.8}
+.kubohiroya-cascade li[aria-expanded=true],.kubohiroya-cascade li[aria-checked]:hover,.kubohiroya-cascade li[aria-checked]:focus{background:rgba(0,0,0,.22)}
+.kubohiroya-cascade li[aria-checked]::before{content:"";width:12px}
+.kubohiroya-cascade li[aria-checked=true]::before{content:"\\2713"}`;
+/**
+* Opens the menus that hold definitions by owner: the owners on one side, and beside them what the chosen one
+* defines. The menu itself, what it saves and what it shows stay those of ScratchBlocks, so a project is the same in an
+* editor without this. Returns how to undo it, or undefined where ScratchBlocks does not have what this needs.
+*/
+function installCascadingMenus(blockly, read) {
+	const { FieldDropdown, DropDownDiv } = blockly ?? {};
+	const prototype = FieldDropdown?.prototype;
+	if (typeof prototype?.showEditor_ !== "function" || typeof DropDownDiv?.show !== "function") return void 0;
+	const original = prototype.showEditor_;
+	let installed = true;
+	const showEditor = function(...args) {
+		const { sourceBlock_: block, name, fieldGroup_ } = this;
+		const groups = installed && block && name && fieldGroup_ ? read(block.type, name) : void 0;
+		if (!groups || groups.length < 2) return original.apply(this, args);
+		open(this, block, fieldGroup_, groups, blockly);
+	};
+	prototype.showEditor_ = showEditor;
+	return () => {
+		installed = false;
+		if (prototype.showEditor_ === showEditor) prototype.showEditor_ = original;
+	};
+}
+function open(field, block, anchor, groups, { DropDownDiv, Events }) {
+	DropDownDiv.hideWithoutAnimation();
+	DropDownDiv.clearContent();
+	const content = DropDownDiv.getContentDiv();
+	const { ownerDocument: document } = content;
+	const current = field.getValue();
+	const style = document.createElement("style");
+	style.textContent = STYLE$1;
+	const menu = document.createElement("div");
+	menu.className = "kubohiroya-cascade";
+	menu.dir = block.RTL ? "rtl" : "ltr";
+	const owners = list(document, menu);
+	const items = list(document, menu);
+	const choose = (value) => {
+		const valid = field.callValidator ? field.callValidator(value) : value;
+		if (valid !== null) field.setValue(valid);
+		DropDownDiv.hide();
+		Events?.setGroup(false);
+	};
+	const ownerRows = groups.map((group) => {
+		const row = add(owners, group.text, "aria-expanded", group.icon);
+		const show = () => {
+			if (row.getAttribute("aria-expanded") === "true") return;
+			for (const other of ownerRows) other.setAttribute("aria-expanded", String(other === row));
+			items.replaceChildren();
+			items.setAttribute("aria-label", group.text);
+			for (const { text, value, icon } of group.items) {
+				const item = add(items, text, "aria-checked", icon);
+				item.setAttribute("role", "menuitemradio");
+				item.setAttribute("aria-checked", String(value === current));
+				item.addEventListener("click", () => choose(value));
+			}
+		};
+		row.addEventListener("pointerenter", (event) => {
+			if (event.pointerType === "mouse") row.focus();
+		});
+		row.addEventListener("click", show);
+		row.addEventListener("focus", show);
+		return row;
+	});
+	menu.addEventListener("keydown", (event) => {
+		const row = document.activeElement;
+		const inItems = row?.parentElement === items;
+		const step = (to) => to?.focus();
+		const [forward, back] = block.RTL ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+		if (event.key === "ArrowDown") step(row?.nextElementSibling);
+		else if (event.key === "ArrowUp") step(row?.previousElementSibling);
+		else if (event.key === back && inItems) step(owners.querySelector("[aria-expanded=true]"));
+		else if ([
+			forward,
+			"Enter",
+			" "
+		].includes(event.key) && !inItems) step(items.querySelector("[aria-checked=true]") ?? items.firstElementChild);
+		else if (event.key === "Enter" || event.key === " ") row?.click();
+		else if (event.key === "Escape") DropDownDiv.hide();
+		else return;
+		event.preventDefault();
+		event.stopPropagation();
+	});
+	content.append(style, menu);
+	const chosen = Math.max(0, groups.findIndex((group) => group.items.some(({ value }) => value === current)));
+	let width = 0;
+	let height = 0;
+	for (const row of [...ownerRows, ownerRows[chosen]]) {
+		row.click();
+		width = Math.max(width, items.offsetWidth);
+		height = Math.max(height, items.offsetHeight);
+	}
+	items.style.minWidth = `${width}px`;
+	menu.style.minHeight = `${Math.max(height, owners.offsetHeight)}px`;
+	field.dropDownOpen_ = true;
+	DropDownDiv.setColour(block.getColour(), block.getColourTertiary());
+	DropDownDiv.setCategory?.(block.getCategory?.() ?? null);
+	DropDownDiv.setBoundsElement(block.workspace.getParentSvg().parentNode);
+	const { left, top, width: across, bottom } = anchor.getBoundingClientRect();
+	DropDownDiv.show(field, left + across / 2, bottom, left + across / 2, top, () => field.onHide?.());
+	ownerRows[chosen].focus();
+	if (block.getColourQuaternary) field.box_?.setAttribute("fill", block.getColourQuaternary());
+}
+function list(document, menu) {
+	const element = document.createElement("ul");
+	element.setAttribute("role", "menu");
+	menu.append(element);
+	return element;
+}
+function add(parent, text, state, icon) {
+	const row = parent.ownerDocument.createElement("li");
+	const label = parent.ownerDocument.createElement("span");
+	label.textContent = text;
+	if (icon) row.append(drawIcon(parent.ownerDocument, icon));
+	row.append(label);
+	row.title = text;
+	row.tabIndex = -1;
+	row.setAttribute("role", "menuitem");
+	row.setAttribute(state, "false");
+	parent.append(row);
+	return row;
+}
+//#endregion
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.0/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/block-editor.js
+/** Changes of blocks that the VM and undo have to follow. */
+function blockEdits({ Events, Xml }) {
+	return {
+		/** Without telling anyone. */
+		quietly(run) {
+			Events.disable();
+			try {
+				run();
+			} finally {
+				Events.enable();
+			}
+		},
+		/** One step for undo. */
+		together(run, group = true) {
+			const outer = Events.getGroup();
+			if (!outer) Events.setGroup(group);
+			try {
+				run();
+			} finally {
+				if (!outer) Events.setGroup(false);
+			}
+		},
+		/** Changes what a block saves, and tells the VM and undo. */
+		change(block, run) {
+			const before = Xml.domToText(block.mutationToDom());
+			run();
+			const after = Xml.domToText(block.mutationToDom());
+			if (before !== after && Events.isEnabled()) Events.fire(new Events.BlockChange(block, "mutation", null, before, after));
+		},
+		/** Takes what is in inputs out of them. What someone put there stays beside the block. */
+		empty(block, inputs) {
+			for (const input of inputs) {
+				const connection = block.getInput(input)?.connection;
+				const child = connection?.targetBlock();
+				connection?.setShadowDom(null);
+				if (child?.isShadow()) child.dispose();
+				else if (child) {
+					child.unplug();
+					child.bumpNeighbours_?.();
+				}
+			}
+			Events.fireNow_?.();
+		}
+	};
+}
+/** The definition that the editor gave, kept on the extended one. */
+var GIVEN = Symbol.for("@kubohiroya/turbowarp-runtime-adapter/given-definition");
+/** What extends each block, kept on the blocks for other extensions that have a copy of this. */
+var EXTENSIONS = Symbol.for("@kubohiroya/turbowarp-runtime-adapter/block-extensions");
+/**
+* The editor defines its blocks again after a change of language or colours, so every definition is extended. `owner` is
+* the extension: loaded again, it takes the place of what it did before, while other extensions of the block stay.
+*/
+function extendBlock(blocks, type, owner, wrap) {
+	const holder = blocks;
+	if (!holder[EXTENSIONS]) Object.defineProperty(blocks, EXTENSIONS, {
+		value: /* @__PURE__ */ new Map(),
+		configurable: true
+	});
+	const all = holder[EXTENSIONS];
+	const known = all.get(type);
+	if (known && Object.getOwnPropertyDescriptor(blocks, type)?.set === known.set) {
+		known.wraps.set(owner, wrap);
+		blocks[type] = blocks[type];
+		return;
+	}
+	const wraps = /* @__PURE__ */ new Map([[owner, wrap]]);
+	let current;
+	const set = (definition) => {
+		const given = definition && (Reflect.get(definition, GIVEN) ?? definition);
+		current = given && Object.assign([...wraps.values()].reduce((before, next) => next(before), given), { [GIVEN]: given });
+	};
+	set(blocks[type]);
+	all.set(type, {
+		wraps,
+		set
+	});
+	Object.defineProperty(blocks, type, {
+		configurable: true,
+		enumerable: true,
+		get: () => current,
+		set
+	});
+}
+/**
+* Registers editors of inputs with the GUI, when it has `method`. Loading a project disposes the runtime, and the GUI
+* then drops the editors, but the extension stays for the next project. So they are registered again once it has loaded.
+* A function for `definitions` is asked each time.
+*/
+function registerInputEditors(scratch, method, definitions, lifetime) {
+	const host = scratch;
+	const api = host.gui?.blockEditors;
+	const register = api?.[method];
+	if (!definitions.length && typeof definitions !== "function" || api?.apiVersion !== 1 || typeof register !== "function") return Object.assign(() => void 0, { again: () => void 0 });
+	const runtime = lifetime ?? host.vm?.runtime;
+	const removers = [];
+	let between = false;
+	let ended = false;
+	const remove = () => {
+		for (const each of removers.splice(0).reverse()) each();
+	};
+	const add = () => {
+		try {
+			for (const definition of typeof definitions === "function" ? definitions() : definitions) {
+				const undo = register.call(api, definition);
+				if (typeof undo !== "function") throw new TypeError("Invalid input editor registration disposer.");
+				removers.push(undo);
+			}
+		} catch (error) {
+			remove();
+			throw error;
+		}
+	};
+	const again = () => {
+		if (between || ended) return;
+		remove();
+		add();
+	};
+	const release = () => {
+		between = true;
+		remove();
+	};
+	const restore = () => {
+		if (!between) return;
+		between = false;
+		again();
+	};
+	add();
+	runtime?.on?.("RUNTIME_DISPOSED", release);
+	runtime?.on?.("PROJECT_LOADED", restore);
+	return Object.assign(() => {
+		ended = true;
+		runtime?.off?.("RUNTIME_DISPOSED", release);
+		runtime?.off?.("PROJECT_LOADED", restore);
+		remove();
+	}, { again });
 }
 //#endregion
 //#region src/function-dialog.ts
@@ -2549,7 +2834,7 @@ var functionTexts = (japanese) => japanese ? {
 	missingGroup: "Not defined",
 	argument: "argument "
 };
-var STYLE$1 = `
+var STYLE = `
 .kubohiroya-function{box-sizing:border-box;width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;padding:20px;border:0;border-radius:8px;background:#fff;color:#2e3440;color-scheme:light;font:14px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;box-shadow:0 8px 32px rgba(0,0,0,.35)}
 .kubohiroya-function::backdrop{background:rgba(0,0,0,.45)}
 .kubohiroya-function h2{margin:0 0 12px;font-size:18px}
@@ -2735,146 +3020,11 @@ function openFunctionDialog({ document, texts, title, initial, isStage, isTaken 
 			scope: isStage ? "global" : scopes.find(({ input }) => input.checked)?.scope ?? "global"
 		});
 	});
-	dialog.append(make("style", { textContent: STYLE$1 }), form);
+	dialog.append(make("style", { textContent: STYLE }), form);
 	dialog.setAttribute("aria-label", title);
 	document.body.append(dialog);
 	dialog.showModal();
 	name.select();
-}
-//#endregion
-//#region src/cascading-menu.ts
-var STYLE = `
-.kubohiroya-cascade{display:flex;max-height:300px;color:#fff;font:bold 13px "Helvetica Neue",Helvetica,sans-serif}
-.kubohiroya-cascade ul{list-style:none;margin:0;padding:4px 0;overflow-y:auto;min-width:96px;max-width:240px}
-.kubohiroya-cascade ul+ul{border-inline-start:1px solid rgba(255,255,255,.4)}
-.kubohiroya-cascade li{padding:7px 12px;cursor:pointer;white-space:nowrap;border-radius:4px;outline:none}
-.kubohiroya-cascade li{display:flex;align-items:center;gap:7px}
-.kubohiroya-cascade li span{flex:1;overflow:hidden;text-overflow:ellipsis}
-.kubohiroya-cascade svg{flex:none}
-.kubohiroya-cascade li[aria-expanded]::after{content:"\\25B8";padding-inline-start:10px;opacity:.8}
-.kubohiroya-cascade li[aria-expanded=true],.kubohiroya-cascade li[aria-checked]:hover,.kubohiroya-cascade li[aria-checked]:focus{background:rgba(0,0,0,.22)}
-.kubohiroya-cascade li[aria-checked]::before{content:"";width:12px}
-.kubohiroya-cascade li[aria-checked=true]::before{content:"\\2713"}`;
-/**
-* Opens the menus that hold definitions by owner: the owners on one side, and beside them what the chosen one
-* defines. The menu itself, what it saves and what it shows stay those of ScratchBlocks, so a project is the same in an
-* editor without this. Returns how to undo it, or undefined where ScratchBlocks does not have what this needs.
-*/
-function installCascadingMenus(blockly, read) {
-	const { FieldDropdown, DropDownDiv } = blockly ?? {};
-	const prototype = FieldDropdown?.prototype;
-	if (typeof prototype?.showEditor_ !== "function" || typeof DropDownDiv?.show !== "function") return void 0;
-	const original = prototype.showEditor_;
-	let installed = true;
-	const showEditor = function(...args) {
-		const { sourceBlock_: block, name, fieldGroup_ } = this;
-		const groups = installed && block && name && fieldGroup_ ? read(block.type, name) : void 0;
-		if (!groups || groups.length < 2) return original.apply(this, args);
-		open(this, block, fieldGroup_, groups, blockly);
-	};
-	prototype.showEditor_ = showEditor;
-	return () => {
-		installed = false;
-		if (prototype.showEditor_ === showEditor) prototype.showEditor_ = original;
-	};
-}
-function open(field, block, anchor, groups, { DropDownDiv, Events }) {
-	DropDownDiv.hideWithoutAnimation();
-	DropDownDiv.clearContent();
-	const content = DropDownDiv.getContentDiv();
-	const { ownerDocument: document } = content;
-	const current = field.getValue();
-	const style = document.createElement("style");
-	style.textContent = STYLE;
-	const menu = document.createElement("div");
-	menu.className = "kubohiroya-cascade";
-	menu.dir = block.RTL ? "rtl" : "ltr";
-	const owners = list(document, menu);
-	const items = list(document, menu);
-	const choose = (value) => {
-		const valid = field.callValidator ? field.callValidator(value) : value;
-		if (valid !== null) field.setValue(valid);
-		DropDownDiv.hide();
-		Events?.setGroup(false);
-	};
-	const ownerRows = groups.map((group) => {
-		const row = add(owners, group.text, "aria-expanded", group.icon);
-		const show = () => {
-			if (row.getAttribute("aria-expanded") === "true") return;
-			for (const other of ownerRows) other.setAttribute("aria-expanded", String(other === row));
-			items.replaceChildren();
-			items.setAttribute("aria-label", group.text);
-			for (const { text, value, icon } of group.items) {
-				const item = add(items, text, "aria-checked", icon);
-				item.setAttribute("role", "menuitemradio");
-				item.setAttribute("aria-checked", String(value === current));
-				item.addEventListener("click", () => choose(value));
-			}
-		};
-		row.addEventListener("pointerenter", (event) => {
-			if (event.pointerType === "mouse") row.focus();
-		});
-		row.addEventListener("click", show);
-		row.addEventListener("focus", show);
-		return row;
-	});
-	menu.addEventListener("keydown", (event) => {
-		const row = document.activeElement;
-		const inItems = row?.parentElement === items;
-		const step = (to) => to?.focus();
-		const [forward, back] = block.RTL ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
-		if (event.key === "ArrowDown") step(row?.nextElementSibling);
-		else if (event.key === "ArrowUp") step(row?.previousElementSibling);
-		else if (event.key === back && inItems) step(owners.querySelector("[aria-expanded=true]"));
-		else if ([
-			forward,
-			"Enter",
-			" "
-		].includes(event.key) && !inItems) step(items.querySelector("[aria-checked=true]") ?? items.firstElementChild);
-		else if (event.key === "Enter" || event.key === " ") row?.click();
-		else if (event.key === "Escape") DropDownDiv.hide();
-		else return;
-		event.preventDefault();
-		event.stopPropagation();
-	});
-	content.append(style, menu);
-	const chosen = Math.max(0, groups.findIndex((group) => group.items.some(({ value }) => value === current)));
-	let width = 0;
-	let height = 0;
-	for (const row of [...ownerRows, ownerRows[chosen]]) {
-		row.click();
-		width = Math.max(width, items.offsetWidth);
-		height = Math.max(height, items.offsetHeight);
-	}
-	items.style.minWidth = `${width}px`;
-	menu.style.minHeight = `${Math.max(height, owners.offsetHeight)}px`;
-	field.dropDownOpen_ = true;
-	DropDownDiv.setColour(block.getColour(), block.getColourTertiary());
-	DropDownDiv.setCategory?.(block.getCategory?.() ?? null);
-	DropDownDiv.setBoundsElement(block.workspace.getParentSvg().parentNode);
-	const { left, top, width: across, bottom } = anchor.getBoundingClientRect();
-	DropDownDiv.show(field, left + across / 2, bottom, left + across / 2, top, () => field.onHide?.());
-	ownerRows[chosen].focus();
-	if (block.getColourQuaternary) field.box_?.setAttribute("fill", block.getColourQuaternary());
-}
-function list(document, menu) {
-	const element = document.createElement("ul");
-	element.setAttribute("role", "menu");
-	menu.append(element);
-	return element;
-}
-function add(parent, text, state, icon) {
-	const row = parent.ownerDocument.createElement("li");
-	const label = parent.ownerDocument.createElement("span");
-	label.textContent = text;
-	if (icon) row.append(drawIcon(parent.ownerDocument, icon));
-	row.append(label);
-	row.title = text;
-	row.tabIndex = -1;
-	row.setAttribute("role", "menuitem");
-	row.setAttribute(state, "false");
-	parent.append(row);
-	return row;
 }
 //#endregion
 //#region src/function-editor.ts
@@ -2885,7 +3035,6 @@ function add(parent, text, state, icon) {
 */
 var HEAD = "HEAD";
 var FIELD = "FUNCTION";
-var GIVEN = Symbol.for("@kubohiroya/turbowarp-named-functions/given-definition");
 var LINE = 16;
 /** What a menu offers in a sprite, by owner. Every function that is not only for this sprite is under the one that defines it. */
 function functionGroups(host, target) {
@@ -2949,24 +3098,7 @@ function installFunctionEditor(blockly, host, document) {
 			Events.setGroup(outer || false);
 		}
 	};
-	const quietly = (run) => {
-		Events.disable();
-		try {
-			run();
-		} finally {
-			Events.enable();
-		}
-	};
-	/** One step for undo. */
-	const together = (run, group = true) => {
-		const outer = Events.getGroup();
-		if (!outer) Events.setGroup(group);
-		try {
-			run();
-		} finally {
-			if (!outer) Events.setGroup(false);
-		}
-	};
+	const { quietly, together, change: changeSaved, empty } = blockEdits(editor);
 	const infoOf = (block) => JSON.parse(block.blockInfoText || "{}");
 	const shapeOf = (block) => readCallShape({ mutation: { blockInfo: infoOf(block) } }, void 0);
 	const valuesOf = (block) => readDefinitionValues({ blockInfo: infoOf(block) });
@@ -3083,25 +3215,10 @@ function installFunctionEditor(blockly, host, document) {
 	};
 	/** Changes what a block saves, and tells the VM and undo. */
 	const change = (block, info, show) => {
-		const before = Xml.domToText(block.mutationToDom());
-		block.blockInfoText = JSON.stringify(info);
-		show?.(block);
-		const after = Xml.domToText(block.mutationToDom());
-		if (before !== after && Events.isEnabled()) Events.fire(new Events.BlockChange(block, "mutation", null, before, after));
-	};
-	/** Takes what is in inputs out of them. What someone put there stays beside the block. */
-	const empty = (block, inputs) => {
-		for (const input of inputs) {
-			const connection = block.getInput(input)?.connection;
-			const child = connection?.targetBlock();
-			connection?.setShadowDom(null);
-			if (child?.isShadow()) child.dispose();
-			else if (child) {
-				child.unplug();
-				child.bumpNeighbours_?.();
-			}
-		}
-		Events.fireNow_();
+		changeSaved(block, () => {
+			block.blockInfoText = JSON.stringify(info);
+			show?.(block);
+		});
 	};
 	const fill = (block, input, shadow) => {
 		const connection = block.getInput(input)?.connection;
@@ -3386,25 +3503,10 @@ function installFunctionEditor(blockly, host, document) {
 	const hasId = (mutation, key) => {
 		return JSON.parse(savedText(mutation))[key]?.id !== void 0;
 	};
-	const extend = (type, wrap) => {
-		const extended = (definition) => {
-			if (!definition) return void 0;
-			const given = definition[GIVEN] ?? definition;
-			return Object.assign({
-				...given,
-				...wrap(given)
-			}, { [GIVEN]: given });
-		};
-		let current = extended(Blocks[type]);
-		Object.defineProperty(Blocks, type, {
-			configurable: true,
-			enumerable: true,
-			get: () => current,
-			set: (definition) => {
-				current = extended(definition);
-			}
-		});
-	};
+	const extend = (type, wrap) => extendBlock(Blocks, type, extensionConfig.id, (given) => ({
+		...given,
+		...wrap(given)
+	}));
 	extend(opcodes.call, (given) => ({ domToMutation(mutation) {
 		if (!this.functionShown && !hasId(mutation, "namedFunction")) return given.domToMutation.call(this, mutation);
 		layOut(given, this, mutation, () => {
@@ -3761,10 +3863,6 @@ var japaneseExportLabels = {
 	none: "なし（none）",
 	tool: "ツール（tool）"
 };
-/** Whether the editor shows Japanese. Read on every call, because the language can change. */
-function isJapanese(translate) {
-	return /^ja(?:-|$)/iu.test(translate?.language ?? "");
-}
 //#endregion
 //#region src/fixed-input-editors.ts
 var exportChoices = ["none", "tool"];
@@ -4034,32 +4132,7 @@ function createFixedInputEditorDefinitions(conflicts, schemas, definitionBlock, 
 	}];
 }
 /** Register metadata only; the GUI startup capability owns editor activation. */
-function registerFixedInputEditors(scratch, definitions, runtimeOverride) {
-	const host = scratch;
-	const api = host.gui?.blockEditors;
-	if (!definitions.length || api?.apiVersion !== 1 || typeof api.registerFixedInputEditor !== "function") return () => {};
-	const runtime = runtimeOverride ?? host.vm?.runtime;
-	const removers = [];
-	let active = true;
-	const dispose = () => {
-		if (!active) return;
-		active = false;
-		runtime?.off?.("RUNTIME_DISPOSED", dispose);
-		for (const remove of removers.splice(0).reverse()) remove();
-	};
-	try {
-		for (const definition of definitions) {
-			const remove = api.registerFixedInputEditor.call(api, definition);
-			if (typeof remove !== "function") throw new TypeError("Invalid fixed input registration disposer.");
-			removers.push(remove);
-		}
-		runtime?.on?.("RUNTIME_DISPOSED", dispose);
-	} catch (error) {
-		dispose();
-		throw error;
-	}
-	return dispose;
-}
+var registerFixedInputEditors = (scratch, definitions, runtime) => registerInputEditors(scratch, "registerFixedInputEditor", definitions, runtime);
 //#endregion
 //#region src/project-opcode.ts
 /**
@@ -4223,32 +4296,7 @@ function jsonInputEditorDefinitions(functions) {
 	];
 }
 /** Registers the editors when the GUI offers schema bundle editors; otherwise does nothing. */
-function registerJsonInputEditors(scratch, definitions, runtimeOverride) {
-	const host = scratch;
-	const api = host.gui?.blockEditors;
-	if (!definitions.length || api?.apiVersion !== 1 || typeof api.registerSchemaBundle !== "function") return () => {};
-	const runtime = runtimeOverride ?? host.vm?.runtime;
-	const removers = [];
-	let active = true;
-	const dispose = () => {
-		if (!active) return;
-		active = false;
-		runtime?.off?.("RUNTIME_DISPOSED", dispose);
-		for (const remove of removers.splice(0).reverse()) remove();
-	};
-	try {
-		for (const definition of definitions) {
-			const remove = api.registerSchemaBundle.call(api, definition);
-			if (typeof remove !== "function") throw new TypeError("Invalid JSON input editor registration disposer.");
-			removers.push(remove);
-		}
-		runtime?.on?.("RUNTIME_DISPOSED", dispose);
-	} catch (error) {
-		dispose();
-		throw error;
-	}
-	return dispose;
-}
+var registerJsonInputEditors = (scratch, definitions, runtime) => registerInputEditors(scratch, "registerSchemaBundle", definitions, runtime);
 var block_definitions_default = {
 	extensionName: "Named Functions",
 	blocks: [
@@ -6368,7 +6416,6 @@ var NamedFunctionsExtension = class {
 			}, PALETTE_REFRESH_DELAY_MS);
 		};
 		this.disposed = false;
-		this.fixedInputEditorsReleased = false;
 		this.argumentRenames = new ArgumentRenames();
 		this.formsInJapanese = false;
 		this.settling = false;
@@ -6398,14 +6445,6 @@ var NamedFunctionsExtension = class {
 			this.followFunctions();
 		};
 		this.refreshWarnings = () => this.warnings?.schedule();
-		this.releaseFixedInputEditors = () => {
-			this.fixedInputEditorsReleased = true;
-		};
-		this.restoreFixedInputEditors = () => {
-			if (!this.fixedInputEditorsReleased) return;
-			this.fixedInputEditorsReleased = false;
-			this.unregisterFixedInputEditors = this.registerEditors();
-		};
 		this.makeEditorHost = () => ({
 			opcodes: {
 				hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
@@ -6420,7 +6459,7 @@ var NamedFunctionsExtension = class {
 				field: menu
 			}] : [])],
 			icon: extensionConfig.blockIconURI,
-			texts: () => functionTexts(isJapanese(this.scratch.translate)),
+			texts: () => functionTexts(isJapanese(this.scratch)),
 			targets: () => this.runtime.targets,
 			editedTarget: () => this.runtime.getEditingTarget?.() ?? void 0,
 			functions: (target) => {
@@ -6436,8 +6475,12 @@ var NamedFunctionsExtension = class {
 		this.givenScratch = scratch;
 		this.runtime = deps.runtime;
 		this.editorHost = this.makeEditorHost();
-		this.unregisterFixedInputEditors = this.registerEditors();
+		this.formsInJapanese = isJapanese(this.scratch);
+		this.forms = this.registerForms();
+		let argumentEditors;
 		try {
+			argumentEditors = this.registerArgumentEditors();
+			this.argumentEditors = argumentEditors;
 			this.functions = createNamedFunctions({
 				...deps,
 				functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
@@ -6446,7 +6489,8 @@ var NamedFunctionsExtension = class {
 				schemaBlockOpcodes: Object.fromEntries(Object.entries(SCHEMA_BLOCK_OPCODES).map(([role, opcode]) => [role, this.inProject(opcode)]))
 			});
 		} catch (error) {
-			this.unregisterFixedInputEditors();
+			argumentEditors?.();
+			this.forms();
 			throw error;
 		}
 		this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
@@ -6498,7 +6542,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawClosures = offerClosures(this.runtime, { scopeVariables: (thread) => readScopes(this.functions.capturedFor(thread)?.scope) });
 		this.withdrawBlockNotes = offerBlockNotes(this.runtime, { notes: (targetId, locale) => {
 			const target = this.runtime.getTargetById?.(targetId);
-			const japanese = isJapanese({ language: locale });
+			const japanese = isJapanese({ translate: { language: locale } });
 			return target ? this.issuesOf(target).map((issue) => ({
 				blockId: issue.blockId,
 				message: closureIssueMessage(issue, japanese),
@@ -6530,8 +6574,6 @@ var NamedFunctionsExtension = class {
 		this.runtime.on("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.on("PROJECT_LOADED", this.schedulePaletteRefresh);
 		this.runtime.on("PROJECT_CHANGED", this.schedulePaletteRefresh);
-		this.runtime.on("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
-		this.runtime.on("PROJECT_LOADED", this.restoreFixedInputEditors);
 		this.showWarnings();
 		this.extendEditor();
 	}
@@ -6552,8 +6594,6 @@ var NamedFunctionsExtension = class {
 		if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
 		if (this.followTimer !== null) clearTimeout(this.followTimer);
 		this.givenVm?.off?.("targetsUpdate", this.settleNow);
-		this.runtime.off?.("RUNTIME_DISPOSED", this.releaseFixedInputEditors);
-		this.runtime.off?.("PROJECT_LOADED", this.restoreFixedInputEditors);
 		this.runtime.off?.("PROJECT_LOADED", this.refreshWarnings);
 		this.runtime.off?.("PROJECT_CHANGED", this.refreshWarnings);
 		this.givenVm?.off?.("workspaceUpdate", this.refreshWarnings);
@@ -6561,8 +6601,8 @@ var NamedFunctionsExtension = class {
 		this.runtime.off?.("PROJECT_CHANGED", this.settleFunctions);
 		this.warnings?.dispose();
 		this.functionEditor?.dispose();
-		this.fixedInputEditorsReleased = false;
-		this.unregisterFixedInputEditors();
+		this.argumentEditors();
+		this.forms();
 		this.functions.release();
 	}
 	getInfo() {
@@ -6990,7 +7030,7 @@ var NamedFunctionsExtension = class {
 	warningTexts() {
 		const target = this.runtime.getEditingTarget?.();
 		if (!target) return /* @__PURE__ */ new Map();
-		const japanese = isJapanese(this.scratch.translate);
+		const japanese = isJapanese(this.scratch);
 		return new Map(this.issuesOf(target).map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
 	}
 	issuesOf(target) {
@@ -6999,36 +7039,26 @@ var NamedFunctionsExtension = class {
 	}
 	/** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
 	followLanguage() {
-		if (this.disposed || this.fixedInputEditorsReleased || isJapanese(this.scratch.translate) === this.formsInJapanese) return;
-		this.unregisterFixedInputEditors();
-		this.unregisterFixedInputEditors = this.registerEditors();
+		if (this.disposed || isJapanese(this.scratch) === this.formsInJapanese) return;
+		this.formsInJapanese = isJapanese(this.scratch);
+		this.forms.again();
 	}
-	/** Registers every data editor; the returned function removes them all. */
-	registerEditors() {
-		this.formsInJapanese = isJapanese(this.scratch.translate);
-		const removers = [];
-		const unregister = () => {
-			for (const remove of removers.splice(0).reverse()) remove();
-		};
-		try {
-			removers.push(registerFixedInputEditors(this.scratch, createFixedInputEditorDefinitions((where, name, scope) => {
-				const target = this.runtime.getTargetById?.(where.targetId);
-				return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {
-					target,
-					blockId: where.blockId,
-					name,
-					scope
-				});
-			}, {
-				list: () => schemaNames(this.functions.schemas().schemas),
-				resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-			}, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames, ({ targetId, blockId }) => readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== void 0), this.runtime));
-			removers.push(registerJsonInputEditors(this.scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime));
-		} catch (error) {
-			unregister();
-			throw error;
-		}
-		return unregister;
+	registerForms() {
+		return registerFixedInputEditors(this.scratch, () => createFixedInputEditorDefinitions((where, name, scope) => {
+			const target = this.runtime.getTargetById?.(where.targetId);
+			return target !== void 0 && hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {
+				target,
+				blockId: where.blockId,
+				name,
+				scope
+			});
+		}, {
+			list: () => schemaNames(this.functions.schemas().schemas),
+			resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
+		}, (values) => this.definitionBlock(values), isJapanese(this.scratch), this.inProject, this.argumentRenames, ({ targetId, blockId }) => readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== void 0), this.runtime);
+	}
+	registerArgumentEditors() {
+		return registerJsonInputEditors(this.scratch, jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))), this.runtime);
 	}
 	callByName(nameArg, argsArg, util) {
 		return this.settleCall(() => this.functions.callNow(this.scratch.Cast.toString(nameArg), parseArguments(this.scratch.Cast.toString(argsArg)), util?.thread ? { caller: util.thread } : {}));
@@ -7127,7 +7157,7 @@ var NamedFunctionsExtension = class {
 			blockType: this.scratch.BlockType[block.blockType],
 			isDynamic: true,
 			disableMonitor: true,
-			text: isJapanese(this.scratch.translate) ? callBlockText(shape, "関数", "を呼び出す") : callBlockText(shape, this.scratch.translate("call")),
+			text: isJapanese(this.scratch) ? callBlockText(shape, "関数", "を呼び出す") : callBlockText(shape, this.scratch.translate("call")),
 			arguments: Object.fromEntries(shape.parameters.map(({ input, type }) => [input, type === "boolean" ? { type: this.scratch.ArgumentType.BOOLEAN } : type === "string" || type === "function" ? {
 				type: this.scratch.ArgumentType.STRING,
 				defaultValue: ""
@@ -7144,7 +7174,7 @@ var NamedFunctionsExtension = class {
 		try {
 			parameters = definitionArguments(parseSchema(values.schema, "args schema", true, { resolveSchema: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label) }));
 		} catch {}
-		const japanese = isJapanese(this.scratch.translate);
+		const japanese = isJapanese(this.scratch);
 		return {
 			info: {
 				opcode: "defineFunctionWithArguments",
@@ -7229,7 +7259,7 @@ var NamedFunctionsExtension = class {
 			hideFromPalette: true
 		}, {
 			blockType: BUTTON,
-			text: functionTexts(isJapanese(this.scratch.translate)).make,
+			text: functionTexts(isJapanese(this.scratch)).make,
 			func: "makeFunction"
 		}];
 		return [{
@@ -7251,7 +7281,7 @@ var NamedFunctionsExtension = class {
 		const scratchBlock = {
 			opcode: block.opcode,
 			blockType: this.scratch.BlockType[block.blockType],
-			text: (isJapanese(this.scratch.translate) ? japaneseLabels[block.opcode] : void 0) ?? this.scratch.translate(block.text),
+			text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : void 0) ?? this.scratch.translate(block.text),
 			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
 				type: this.scratch.ArgumentType[argument.type],
 				...argument.defaultValue === void 0 ? {} : { defaultValue: argument.defaultValue },
@@ -7265,7 +7295,7 @@ var NamedFunctionsExtension = class {
 		return scratchBlock;
 	}
 	menuText(text) {
-		return (isJapanese(this.scratch.translate) ? japaneseMenuTexts[text] : void 0) ?? this.scratch.translate(text);
+		return (isJapanese(this.scratch) ? japaneseMenuTexts[text] : void 0) ?? this.scratch.translate(text);
 	}
 };
 /** `Name`, or `Name@version` for every version of a name defined more than once. */
@@ -7287,11 +7317,7 @@ function parseArguments(text) {
 function messageOf(error) {
 	return error instanceof Error ? error.message : String(error);
 }
-Object.freeze({
-	formatVersion: 1,
-	id: extensionConfig.id,
-	unsandboxed: extensionConfig.unsandboxed ? "required" : "not-needed"
-});
+moduleMetadata(extensionConfig);
 /** The caller supplies the member host and owns registration and lifetime. */
 function createExtension(scratch) {
 	const runtime = scratch.vm?.runtime;
@@ -7307,7 +7333,7 @@ function createExtension(scratch) {
 }
 //#endregion
 //#region src/index.ts
-if (extensionConfig.unsandboxed && !Scratch.extensions.unsandboxed) throw new Error(`${extensionConfig.name} must run unsandboxed. When TurboWarp asks to load it, choose to run it without the sandbox.`);
+requireUnsandboxed(Scratch, extensionConfig);
 Scratch.extensions.register(createExtension(Scratch));
 //#endregion
 

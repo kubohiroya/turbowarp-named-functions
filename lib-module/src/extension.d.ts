@@ -58,12 +58,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawClosures;
     private readonly withdrawBlockNotes;
     private readonly withdrawCompiledCalls;
-    private unregisterFixedInputEditors;
-    /**
-     * Loading a project disposes the runtime, which releases the editor registration, but the
-     * extension stays loaded for the next project. Register again once that project has loaded.
-     */
-    private fixedInputEditorsReleased;
+    private readonly forms;
+    private readonly argumentEditors;
     /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
     private readonly argumentRenames;
     private formsInJapanese;
@@ -79,8 +75,6 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private spriteCount;
     private readonly settleNow;
     private readonly refreshWarnings;
-    private readonly releaseFixedInputEditors;
-    private readonly restoreFixedInputEditors;
     constructor({ scratch, ...deps }: NamedFunctionsExtensionDependencies);
     dispose(): void;
     getInfo(): Record<string, unknown>;
@@ -182,8 +176,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private issuesOf;
     /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
     private followLanguage;
-    /** Registers every data editor; the returned function removes them all. */
-    private registerEditors;
+    private registerForms;
+    private registerArgumentEditors;
     private callByName;
     private applyFunction;
     /** Runs a block that calls the function in its input FUNCTION once or more. */

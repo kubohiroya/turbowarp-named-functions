@@ -81,8 +81,3 @@ export const japaneseExportLabels: Readonly<Record<string, string>> = {
   none: 'なし（none）',
   tool: 'ツール（tool）'
 };
-
-/** Whether the editor shows Japanese. Read on every call, because the language can change. */
-export function isJapanese(translate: {readonly language?: string} | undefined): boolean {
-  return /^ja(?:-|$)/iu.test(translate?.language ?? '');
-}

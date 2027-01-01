@@ -1,3 +1,5 @@
+import {isJapanese} from '@kubohiroya/turbowarp-runtime-adapter/extension';
+import type {InputEditors} from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 import {offerCompiledCalls, type CompilerParts} from './compiled-calls.js';
 import {applyToList, compareWith, parseList, type ArrayFunctionRequest, type ArrayOperation} from './array-functions.js';
 import {
@@ -28,7 +30,7 @@ import {functionKey, newFunctionId, readFunctionKey} from './function-id.js';
 import {createFixedInputEditorDefinitions, registerFixedInputEditors} from './fixed-input-editors.js';
 import {hasNameConflict, parseSchema, sameSprite} from './function-registry.js';
 import {projectOpcode} from './project-opcode.js';
-import {isJapanese, japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
+import {japaneseLabels, japaneseMenuTexts} from './japanese-labels.js';
 import {jsonInputEditorDefinitions, registerJsonInputEditors} from './json-input-editors.js';
 import {extensionConfig} from './config';
 import definitions from './block-definitions.json';
@@ -223,12 +225,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawClosures: () => void;
   private readonly withdrawBlockNotes: () => void;
   private readonly withdrawCompiledCalls: (() => void) | undefined;
-  private unregisterFixedInputEditors: () => void;
-  /**
-   * Loading a project disposes the runtime, which releases the editor registration, but the
-   * extension stays loaded for the next project. Register again once that project has loaded.
-   */
-  private fixedInputEditorsReleased = false;
+  private readonly forms: InputEditors;
+  private readonly argumentEditors: InputEditors;
   /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
   private readonly argumentRenames = new ArgumentRenames();
   private formsInJapanese = false;
@@ -265,21 +263,18 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.followFunctions();
   };
   private readonly refreshWarnings = () => this.warnings?.schedule();
-  private readonly releaseFixedInputEditors = () => {
-    this.fixedInputEditorsReleased = true;
-  };
-  private readonly restoreFixedInputEditors = () => {
-    if (!this.fixedInputEditorsReleased) return;
-    this.fixedInputEditorsReleased = false;
-    this.unregisterFixedInputEditors = this.registerEditors();
-  };
 
   public constructor({scratch, ...deps}: NamedFunctionsExtensionDependencies) {
     this.givenScratch = scratch;
     this.runtime = deps.runtime;
     this.editorHost = this.makeEditorHost();
-    this.unregisterFixedInputEditors = this.registerEditors();
+    this.formsInJapanese = isJapanese(this.scratch);
+    this.forms = this.registerForms();
+    let argumentEditors: InputEditors | undefined;
     try {
+      // Its functions are called only while a dialog is open, after they have been created.
+      argumentEditors = this.registerArgumentEditors();
+      this.argumentEditors = argumentEditors;
       this.functions = createNamedFunctions({
         ...deps,
         functionHatOpcode: this.inProject(DEFINE_FUNCTION_OPCODE),
@@ -290,7 +285,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         ) as unknown as SchemaBlockOpcodes
       });
     } catch (error) {
-      this.unregisterFixedInputEditors();
+      argumentEditors?.();
+      this.forms();
       throw error;
     }
     this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
@@ -336,7 +332,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawBlockNotes = offerBlockNotes(this.runtime, {
       notes: (targetId, locale) => {
         const target = this.runtime.getTargetById?.(targetId);
-        const japanese = isJapanese({language: locale});
+        const japanese = isJapanese({translate: {language: locale}});
         return target ? this.issuesOf(target).map((issue) => ({
           blockId: issue.blockId,
           message: closureIssueMessage(issue, japanese),
@@ -366,8 +362,6 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime.on('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.on('PROJECT_LOADED', this.schedulePaletteRefresh);
     this.runtime.on('PROJECT_CHANGED', this.schedulePaletteRefresh);
-    this.runtime.on('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
-    this.runtime.on('PROJECT_LOADED', this.restoreFixedInputEditors);
     this.showWarnings();
     this.extendEditor();
   }
@@ -389,8 +383,6 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (this.paletteTimer !== null) clearTimeout(this.paletteTimer);
     if (this.followTimer !== null) clearTimeout(this.followTimer);
     this.givenVm?.off?.('targetsUpdate', this.settleNow);
-    this.runtime.off?.('RUNTIME_DISPOSED', this.releaseFixedInputEditors);
-    this.runtime.off?.('PROJECT_LOADED', this.restoreFixedInputEditors);
     this.runtime.off?.('PROJECT_LOADED', this.refreshWarnings);
     this.runtime.off?.('PROJECT_CHANGED', this.refreshWarnings);
     this.givenVm?.off?.('workspaceUpdate', this.refreshWarnings);
@@ -398,8 +390,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.runtime.off?.('PROJECT_CHANGED', this.settleFunctions);
     this.warnings?.dispose();
     this.functionEditor?.dispose();
-    this.fixedInputEditorsReleased = false;
-    this.unregisterFixedInputEditors();
+    this.argumentEditors();
+    this.forms();
     this.functions.release();
   }
 
@@ -900,7 +892,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         items === 'functionMenu' && acceptReporters ? [{opcode: this.inProject(`${extensionConfig.id}_menu_${menu}`), field: menu}] : [])
     ],
     icon: extensionConfig.blockIconURI,
-    texts: () => functionTexts(isJapanese(this.scratch.translate)),
+    texts: () => functionTexts(isJapanese(this.scratch)),
     targets: () => this.runtime.targets,
     editedTarget: () => this.runtime.getEditingTarget?.() ?? undefined,
     functions: (target) => {
@@ -945,7 +937,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private warningTexts(): Map<string, string> {
     const target = this.runtime.getEditingTarget?.();
     if (!target) return new Map();
-    const japanese = isJapanese(this.scratch.translate);
+    const japanese = isJapanese(this.scratch);
     return new Map(this.issuesOf(target).map((issue) => [issue.blockId, closureIssueText(issue, japanese)]));
   }
 
@@ -958,43 +950,33 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   /** The editor reads the blocks again when its language changes, which is when the forms have to follow. */
   private followLanguage(): void {
-    if (this.disposed || this.fixedInputEditorsReleased || isJapanese(this.scratch.translate) === this.formsInJapanese) return;
-    this.unregisterFixedInputEditors();
-    this.unregisterFixedInputEditors = this.registerEditors();
+    if (this.disposed || isJapanese(this.scratch) === this.formsInJapanese) return;
+    this.formsInJapanese = isJapanese(this.scratch);
+    this.forms.again();
   }
 
-  /** Registers every data editor; the returned function removes them all. */
-  private registerEditors(): () => void {
-    this.formsInJapanese = isJapanese(this.scratch.translate);
-    const removers: (() => void)[] = [];
-    const unregister = () => {
-      for (const remove of removers.splice(0).reverse()) remove();
-    };
-    try {
-      removers.push(registerFixedInputEditors(
-        this.scratch,
-        createFixedInputEditorDefinitions((where, name, scope) => {
-          const target = this.runtime.getTargetById?.(where.targetId);
-          return target !== undefined &&
-            hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {target, blockId: where.blockId, name, scope});
-        }, {
-          list: () => schemaNames(this.functions.schemas().schemas),
-          resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
-        }, (values) => this.definitionBlock(values), this.formsInJapanese, this.inProject, this.argumentRenames, ({targetId, blockId}) =>
-          readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== undefined),
-        this.runtime
-      ));
-      // Called only while a dialog is open, after the constructor has created the functions.
-      removers.push(registerJsonInputEditors(
-        this.scratch,
-        jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))),
-        this.runtime
-      ));
-    } catch (error) {
-      unregister();
-      throw error;
-    }
-    return unregister;
+  private registerForms(): InputEditors {
+    return registerFixedInputEditors(
+      this.scratch,
+      () => createFixedInputEditorDefinitions((where, name, scope) => {
+        const target = this.runtime.getTargetById?.(where.targetId);
+        return target !== undefined &&
+          hasNameConflict(this.runtime.targets, FUNCTION_HAT_OPCODES.map(this.inProject), {target, blockId: where.blockId, name, scope});
+      }, {
+        list: () => schemaNames(this.functions.schemas().schemas),
+        resolve: (reference, label) => resolveSchemaReference(this.functions.schemas().schemas, reference, label)
+      }, (values) => this.definitionBlock(values), isJapanese(this.scratch), this.inProject, this.argumentRenames, ({targetId, blockId}) =>
+        readDefinitionValues(this.runtime.getTargetById?.(targetId)?.blocks._blocks[blockId]?.mutation)?.id !== undefined),
+      this.runtime
+    );
+  }
+
+  private registerArgumentEditors(): InputEditors {
+    return registerJsonInputEditors(
+      this.scratch,
+      jsonInputEditorDefinitions((targetId) => this.functions.visible(this.runtime.getTargetById?.(targetId))),
+      this.runtime
+    );
   }
 
   private callByName(
@@ -1123,7 +1105,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       blockType: this.scratch.BlockType[block.blockType],
       isDynamic: true,
       disableMonitor: true,
-      text: isJapanese(this.scratch.translate)
+      text: isJapanese(this.scratch)
         ? callBlockText(shape, '関数', 'を呼び出す')
         : callBlockText(shape, this.scratch.translate('call')),
       arguments: Object.fromEntries(
@@ -1153,7 +1135,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     } catch {
       // The function is reported as broken where it is used; its hat must still be shown.
     }
-    const japanese = isJapanese(this.scratch.translate);
+    const japanese = isJapanese(this.scratch);
     return {
       info: {
         opcode: 'defineFunctionWithArguments',
@@ -1245,7 +1227,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     }
     const {BUTTON} = this.scratch.BlockType;
     if (BUTTON) {
-      return [{...info, hideFromPalette: true}, {blockType: BUTTON, text: functionTexts(isJapanese(this.scratch.translate)).make, func: 'makeFunction'}];
+      return [{...info, hideFromPalette: true}, {blockType: BUTTON, text: functionTexts(isJapanese(this.scratch)).make, func: 'makeFunction'}];
     }
     return [
       {...info, hideFromPalette: true},
@@ -1263,7 +1245,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const scratchBlock: Record<string, unknown> = {
       opcode: block.opcode,
       blockType: this.scratch.BlockType[block.blockType],
-      text: (isJapanese(this.scratch.translate) ? japaneseLabels[block.opcode] : undefined) ?? this.scratch.translate(block.text),
+      text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : undefined) ?? this.scratch.translate(block.text),
       arguments: Object.fromEntries(
         Object.entries(block.arguments).map(([name, argument]) => [
           name,
@@ -1283,7 +1265,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   private menuText(text: string): string {
-    return (isJapanese(this.scratch.translate) ? japaneseMenuTexts[text] : undefined) ?? this.scratch.translate(text);
+    return (isJapanese(this.scratch) ? japaneseMenuTexts[text] : undefined) ?? this.scratch.translate(text);
   }
 }
 

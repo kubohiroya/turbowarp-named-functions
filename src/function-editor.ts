@@ -3,7 +3,10 @@
  * menu by owner, and everything that names a function follows a change of it. The block definitions of the editor are
  * extended here, so neither TurboWarp nor TurboWarp Plus Editor has to know about them.
  */
-import {installCascadingMenus, type MenuGroup} from './cascading-menu.js';
+import {extensionConfig} from './config.js';
+import {
+  blockEdits, extendBlock, installCascadingMenus, type EditingBlockly, type MenuGroup
+} from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 import {label, readCallShape, callShapeOf, type CallParameter, type CallShape} from './call-inputs.js';
 import {definitionBlockXml, readDefinitionValues, type DefinitionValues} from './definition-block.js';
 import type {DefinitionBlock} from './definition-block-port.js';
@@ -87,21 +90,12 @@ interface Workspace {
   removeChangeListener(listener: (event: BlockEvent) => void): void;
 }
 type Definition = Record<string, unknown> & {init(this: BlockSvg): void; domToMutation(this: BlockSvg, mutation: Element): void};
-interface BlocklyLike {
+interface BlocklyLike extends EditingBlockly<BlockSvg> {
   Blocks: Record<string, Definition | undefined>;
   FieldDropdown: new (menu: () => string[][], validator?: (value: string) => string | null) => Field;
   FieldImage: new (source: string, width: number, height: number, alt: string) => Field;
-  Events: {
-    BlockChange: new (block: BlockSvg, element: string, name: null, before: string, after: string) => unknown;
-    fire(event: unknown): void;
-    fireNow_(): void;
-    isEnabled(): boolean;
-    enable(): void;
-    disable(): void;
-    getGroup(): string;
-    setGroup(group: string | boolean): void;
-  };
-  Xml: {domToText(dom: Element): string; textToDom(text: string): Element; domToBlock(dom: Element, workspace: Workspace): BlockSvg; blockToDomWithXY(block: BlockSvg): Element};
+  Events: EditingBlockly<BlockSvg>['Events'] & {fireNow_(): void};
+  Xml: EditingBlockly<BlockSvg>['Xml'] & {textToDom(text: string): Element; domToBlock(dom: Element, workspace: Workspace): BlockSvg; blockToDomWithXY(block: BlockSvg): Element};
   getMainWorkspace(): Workspace;
 }
 
@@ -129,7 +123,6 @@ export interface FunctionEditor {
 
 const HEAD = 'HEAD';
 const FIELD = 'FUNCTION';
-const GIVEN = Symbol.for('@kubohiroya/turbowarp-named-functions/given-definition');
 const LINE = 16;
 
 /** What a menu offers in a sprite, by owner. Every function that is not only for this sprite is under the one that defines it. */
@@ -184,24 +177,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     }
   };
 
-  const quietly = (run: () => void) => {
-    Events.disable();
-    try {
-      run();
-    } finally {
-      Events.enable();
-    }
-  };
-  /** One step for undo. */
-  const together = (run: () => void, group: string | boolean = true) => {
-    const outer = Events.getGroup();
-    if (!outer) Events.setGroup(group);
-    try {
-      run();
-    } finally {
-      if (!outer) Events.setGroup(false);
-    }
-  };
+  const {quietly, together, change: changeSaved, empty} = blockEdits(editor);
   const infoOf = (block: BlockSvg): Info => JSON.parse(block.blockInfoText || '{}') as Info;
   const shapeOf = (block: BlockSvg) => readCallShape({mutation: {blockInfo: infoOf(block)}}, undefined);
   const valuesOf = (block: BlockSvg) => readDefinitionValues({blockInfo: infoOf(block)});
@@ -319,26 +295,10 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
 
   /** Changes what a block saves, and tells the VM and undo. */
   const change = (block: BlockSvg, info: Info, show?: (block: BlockSvg) => void) => {
-    const before = Xml.domToText(block.mutationToDom());
-    block.blockInfoText = JSON.stringify(info);
-    show?.(block);
-    const after = Xml.domToText(block.mutationToDom());
-    if (before !== after && Events.isEnabled()) Events.fire(new Events.BlockChange(block, 'mutation', null, before, after));
-  };
-  /** Takes what is in inputs out of them. What someone put there stays beside the block. */
-  const empty = (block: BlockSvg, inputs: readonly string[]) => {
-    for (const input of inputs) {
-      const connection = block.getInput(input)?.connection;
-      const child = connection?.targetBlock();
-      connection?.setShadowDom(null);
-      if (child?.isShadow()) child.dispose();
-      else if (child) {
-        child.unplug();
-        child.bumpNeighbours_?.();
-      }
-    }
-    // Undo goes backwards. The inputs must come back before what was in them, so that has to be reported first.
-    Events.fireNow_();
+    changeSaved(block, () => {
+      block.blockInfoText = JSON.stringify(info);
+      show?.(block);
+    });
   };
   const fill = (block: BlockSvg, input: string, shadow: Element | null) => {
     const connection = block.getInput(input)?.connection;
@@ -580,22 +540,8 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     const info = JSON.parse(savedText(mutation)) as Info;
     return (info[key] as {id?: unknown} | undefined)?.id !== undefined;
   };
-  const extend = (type: string, wrap: (given: Definition) => Partial<Definition>) => {
-    // The editor defines its blocks again after a change of language or colours, so every definition is extended.
-    const extended = (definition: Definition | undefined) => {
-      if (!definition) return undefined;
-      const given = (definition as {[GIVEN]?: Definition})[GIVEN] ?? definition;
-      return Object.assign({...given, ...wrap(given)}, {[GIVEN]: given}) as Definition;
-    };
-    let current = extended(Blocks[type]);
-    Object.defineProperty(Blocks, type, {
-      configurable: true, enumerable: true,
-      get: () => current,
-      set: (definition: Definition | undefined) => {
-        current = extended(definition);
-      }
-    });
-  };
+  const extend = (type: string, wrap: (given: Definition) => Partial<Definition>) =>
+    extendBlock(Blocks, type, extensionConfig.id, (given) => ({...given, ...wrap(given)}) as Definition);
   extend(opcodes.call, (given) => ({
     domToMutation(this: BlockSvg, mutation: Element) {
       if (!this.functionShown && !hasId(mutation, 'namedFunction')) return given.domToMutation.call(this, mutation);

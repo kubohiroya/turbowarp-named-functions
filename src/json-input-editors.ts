@@ -1,3 +1,4 @@
+import {registerInputEditors, type EditorLifetime, type InputEditors} from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 import type {SchemaBundleEditorOptions} from '@kubohiroya/turbowarp-extension-data-editor/rjsf';
 import type {SchemaBundle, SchemaJsonObject} from '@kubohiroya/turbowarp-extension-data-editor/schema';
 import type {BlockSnapshot, JsonValue, ValidationIssue} from '@kubohiroya/turbowarp-extension-data-editor';
@@ -131,36 +132,7 @@ export function jsonInputEditorDefinitions(functions: FunctionLookup): SchemaBun
   ];
 }
 
-interface RuntimeLifetime {
-  on?: (event: string, listener: () => void) => void;
-  off?: (event: string, listener: () => void) => void;
-}
-
 /** Registers the editors when the GUI offers schema bundle editors; otherwise does nothing. */
-export function registerJsonInputEditors(
-  scratch: unknown, definitions: readonly SchemaBundleEditorOptions[], runtimeOverride?: RuntimeLifetime
-): () => void {
-  const host = scratch as {gui?: {blockEditors?: {apiVersion?: number;
-    registerSchemaBundle?: (options: SchemaBundleEditorOptions) => () => void}};
-    vm?: {runtime?: RuntimeLifetime}};
-  const api = host.gui?.blockEditors;
-  if (!definitions.length || api?.apiVersion !== 1 || typeof api.registerSchemaBundle !== 'function') return () => {};
-  const runtime = runtimeOverride ?? host.vm?.runtime;
-  const removers: (() => void)[] = [];
-  let active = true;
-  const dispose = () => {
-    if (!active) return;
-    active = false;
-    runtime?.off?.('RUNTIME_DISPOSED', dispose);
-    for (const remove of removers.splice(0).reverse()) remove();
-  };
-  try {
-    for (const definition of definitions) {
-      const remove = api.registerSchemaBundle.call(api, definition);
-      if (typeof remove !== 'function') throw new TypeError('Invalid JSON input editor registration disposer.');
-      removers.push(remove);
-    }
-    runtime?.on?.('RUNTIME_DISPOSED', dispose);
-  } catch (error) {dispose(); throw error;}
-  return dispose;
-}
+export const registerJsonInputEditors = (
+  scratch: unknown, definitions: readonly SchemaBundleEditorOptions[] | (() => readonly SchemaBundleEditorOptions[]), runtime?: EditorLifetime
+): InputEditors => registerInputEditors(scratch, 'registerSchemaBundle', definitions, runtime);

@@ -67,6 +67,9 @@
     "build:module": "tsc --project tsconfig.module.json && vite build --config vite.module.config.ts",
     "check:module": "node scripts/check-bundle-module.ts"
   },
+  "dependencies": {
+    "@kubohiroya/turbowarp-runtime-adapter": "^0.7.0"
+  },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@kubohiroya/turbowarp-extension-data-editor": "^0.13.4",
