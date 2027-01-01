@@ -1,3 +1,4 @@
+import { type EditorLifetime, type InputEditors } from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 import type { FixedInputEditorOptions } from '@kubohiroya/turbowarp-extension-data-editor';
 import { type FunctionScope } from './function-registry.js';
 import { ArgumentRenames, type DefinitionValues } from './definition-block.js';
@@ -26,10 +27,5 @@ anyName?: (where: {
     targetId: string;
     blockId: string;
 }) => boolean): readonly FixedInputEditorOptions[];
-interface RuntimeLifetime {
-    on?: (event: string, listener: () => void) => void;
-    off?: (event: string, listener: () => void) => void;
-}
 /** Register metadata only; the GUI startup capability owns editor activation. */
-export declare function registerFixedInputEditors(scratch: unknown, definitions: readonly FixedInputEditorOptions[], runtimeOverride?: RuntimeLifetime): () => void;
-export {};
+export declare const registerFixedInputEditors: (scratch: unknown, definitions: readonly FixedInputEditorOptions[] | (() => readonly FixedInputEditorOptions[]), runtime?: EditorLifetime) => InputEditors;

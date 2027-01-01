@@ -1,9 +1,4 @@
-/**
- * Functions with an id in the editor: the dialog puts a hat into the code, the call blocks choose a function from a
- * menu by owner, and everything that names a function follows a change of it. The block definitions of the editor are
- * extended here, so neither TurboWarp nor TurboWarp Plus Editor has to know about them.
- */
-import { type MenuGroup } from './cascading-menu.js';
+import { type MenuGroup } from '@kubohiroya/turbowarp-runtime-adapter/block-editor';
 import { type CallShape } from './call-inputs.js';
 import { type DefinitionValues } from './definition-block.js';
 import type { DefinitionBlock } from './definition-block-port.js';

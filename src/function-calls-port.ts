@@ -1,3 +1,4 @@
+import {FUNCTION_CALLS_PORT} from '@kubohiroya/turbowarp-runtime-adapter/ports';
 import {readLiteralInput} from './block-literals.js';
 import type {CallResult} from './call-result.js';
 import type {RuntimeLike, SerializedBlock} from './runtime-types.js';
@@ -7,7 +8,7 @@ import type {RuntimeLike, SerializedBlock} from './runtime-types.js';
  * one and to call one when no script of the caller is running any more, such as when work that a script
  * started has finished.
  */
-export const FUNCTION_CALLS_PORT = Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1');
+export {FUNCTION_CALLS_PORT};
 
 type Blocks = Record<string, SerializedBlock>;
 
