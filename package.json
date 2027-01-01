@@ -68,7 +68,7 @@
     "check:module": "node scripts/check-bundle-module.ts"
   },
   "dependencies": {
-    "@kubohiroya/turbowarp-runtime-adapter": "^0.7.1"
+    "@kubohiroya/turbowarp-runtime-adapter": "^0.7.2"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

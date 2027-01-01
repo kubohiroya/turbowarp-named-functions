@@ -10,7 +10,7 @@
 (function (Scratch) {
   'use strict';
 
-//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.1/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/extension.js
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/extension.js
 /** What every extension of the family needs to describe itself to TurboWarp. No DOM and no VM. */
 /** What an entry for bundles says about the extension before there is a host. */
 var moduleMetadata = ({ id, unsandboxed }) => Object.freeze({
@@ -2423,7 +2423,7 @@ function offerDefinitionBlocks(runtime, port) {
 	};
 }
 //#endregion
-//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.1/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/ports.js
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/ports.js
 var FUNCTION_CALLS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/function-calls/v1");
 //#endregion
 //#region src/function-calls-port.ts
@@ -2480,7 +2480,7 @@ function offerSchemas(runtime, port) {
 	};
 }
 //#endregion
-//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.1/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/definition-icons.js
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/definition-icons.js
 /** Drawn in a box of 16 by 16, in the colour of the text beside it. */
 var PATHS = {
 	general: { d: "M2.5 2.5h5l6 6-5 5-6-6zM5.4 5.4h.01" },
@@ -2520,7 +2520,7 @@ function drawIcon(document, name) {
 	return svg;
 }
 //#endregion
-//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.1/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/cascading-menu.js
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/cascading-menu.js
 var STYLE$1 = `
 .kubohiroya-cascade{display:flex;max-height:300px;color:#fff;font:bold 13px "Helvetica Neue",Helvetica,sans-serif}
 .kubohiroya-cascade ul{list-style:none;margin:0;padding:4px 0;overflow-y:auto;min-width:96px;max-width:240px}
@@ -2655,7 +2655,7 @@ function add(parent, text, state, icon) {
 	return row;
 }
 //#endregion
-//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.1/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/block-editor.js
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-runtime-adapter@0.7.2/node_modules/@kubohiroya/turbowarp-runtime-adapter/dist/block-editor.js
 /** Changes of blocks that the VM and undo have to follow. */
 function blockEdits({ Events, Xml }) {
 	return {
@@ -2780,8 +2780,12 @@ function registerInputEditors(scratch, method, definitions, lifetime) {
 	};
 	const restore = () => {
 		if (!between) return;
-		between = false;
-		again();
+		try {
+			add();
+			between = false;
+		} catch (error) {
+			console.error("The input editors were not registered again:", error);
+		}
 	};
 	add();
 	runtime?.on?.("RUNTIME_DISPOSED", release);
