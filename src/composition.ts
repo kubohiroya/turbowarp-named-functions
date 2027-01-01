@@ -409,10 +409,10 @@ class NamedFunctionsImpl implements NamedFunctions {
   /** The function with or without a name that `caller` can call. Throws for a broken one without a name. */
   private find(callee: string | FunctionRef, caller: RuntimeTarget | undefined): ResolvedFunction | undefined {
     const ref = readFunctionRef(callee);
-    const blockId = ref && anonymousFunctionId(ref.$function);
-    if (!ref || blockId === null) return resolveCallee(this.named(callee), callee, caller);
+    const id = ref && anonymousFunctionId(ref.$function);
+    if (!ref || id === null) return resolveCallee(this.named(callee), callee, caller);
     const {anonymousFunctionOpcode: opcode, runtime} = this.options;
-    return opcode === undefined ? undefined : resolveAnonymousFunction(runtime.targets, opcode, blockId, ref.sprite, caller);
+    return opcode === undefined ? undefined : resolveAnonymousFunction(runtime.targets, opcode, id, ref.sprite, caller);
   }
 
   /** Every function of the name that is called, whichever sprites can call it. */
@@ -487,7 +487,7 @@ function unknownFunctionMessage(
 ): string {
   const ref = readFunctionRef(callee);
   if (ref && anonymousFunctionId(ref.$function) !== null) {
-    return 'The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.';
+    return 'The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the value is from an older version of this extension.';
   }
   const key = readFunctionKey(calleeName(callee));
   const name = key?.name ?? calleeName(callee);

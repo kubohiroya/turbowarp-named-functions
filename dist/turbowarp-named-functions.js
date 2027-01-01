@@ -40,6 +40,92 @@ function readFunctionKey(text) {
 	};
 }
 //#endregion
+//#region src/anonymous-id.ts
+/** Attributes of mutations are kept in lower case. */
+var ATTRIBUTE = "functionid";
+var ID = /^[0-9a-f]{16}$/u;
+/** Clones share the blocks of their sprite, and so this. */
+var known = /* @__PURE__ */ new WeakMap();
+function knownOf(container) {
+	let found = known.get(container);
+	if (!found) known.set(container, found = {
+		blocks: /* @__PURE__ */ new Map(),
+		ids: /* @__PURE__ */ new Map()
+	});
+	return found;
+}
+var readId = ({ mutation }) => {
+	const id = mutation?.[ATTRIBUTE];
+	return typeof id === "string" && ID.test(id) ? id : void 0;
+};
+var blockOf = ({ _blocks }, id) => id !== void 0 && Object.hasOwn(_blocks, id) ? _blocks[id] : void 0;
+/** The id of the function in this block. A block without one, or with that of another block, is given one. */
+function anonymousFunctionIdOf(block, container) {
+	const { blocks, ids } = knownOf(container);
+	const saved = readId(block);
+	let id = saved ?? ids.get(block.id) ?? digest(block, container, 0);
+	for (let attempt = 1; isTaken(id); attempt++) id = digest(block, container, attempt);
+	blocks.set(id, block.id);
+	ids.set(block.id, id);
+	if (id !== saved) block.mutation = {
+		...typeof block.mutation === "object" && block.mutation !== null ? block.mutation : {
+			tagName: "mutation",
+			children: []
+		},
+		[ATTRIBUTE]: id
+	};
+	return id;
+	function isTaken(wanted) {
+		const holder = blocks.get(wanted);
+		if (holder === void 0 || holder === block.id) return false;
+		const other = blockOf(container, holder);
+		return other !== void 0 && readId(other) === wanted;
+	}
+}
+/** Gives every function without a name its id, so that the project is saved with them. */
+function identifyAnonymousFunctions(targets, opcode) {
+	for (const { isOriginal, blocks } of targets) {
+		if (isOriginal === false) continue;
+		for (const block of Object.values(blocks._blocks)) if (block.opcode === opcode) anonymousFunctionIdOf(block, blocks);
+	}
+}
+function findAnonymousFunction(id, container, opcode) {
+	const isIt = (block) => block?.opcode === opcode && anonymousFunctionIdOf(block, container) === id;
+	const last = blockOf(container, knownOf(container).blocks.get(id));
+	return isIt(last) ? last : Object.values(container._blocks).find(isIt);
+}
+/** Two hashes of 32 bits. This tells functions apart, it does not protect anything. */
+function digest(block, container, attempt) {
+	const text = JSON.stringify([
+		attempt,
+		block.id,
+		content(block, container)
+	]);
+	let a = 3735928559;
+	let b = 1103547991;
+	for (let index = 0; index < text.length; index++) {
+		const code = text.charCodeAt(index);
+		a = Math.imul(a ^ code, 2654435761);
+		b = Math.imul(b ^ code, 1597334677);
+	}
+	a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
+	b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+	return [a, b].map((part) => (part >>> 0).toString(16).padStart(8, "0")).join("");
+}
+/** What the block and those in it say, without their ids. */
+function content(block, container) {
+	const inside = (id) => {
+		const stack = [];
+		for (let at = blockOf(container, id ?? void 0); at; at = blockOf(container, at.next ?? void 0)) stack.push(content(at, container));
+		return stack;
+	};
+	return [
+		block.opcode,
+		Object.entries(block.fields ?? {}).map(([name, { value }]) => [name, value]),
+		Object.entries(block.inputs ?? {}).map(([name, input]) => [name, inside(input.block)])
+	];
+}
+//#endregion
 //#region src/block-literals.ts
 function readLiteralInput(block, blocks, inputName) {
 	const input = block.inputs?.[inputName];
@@ -687,9 +773,9 @@ function resolveNamed(text, label, requireObjectType, resolveSchema) {
 * Functions without a name, written where they are used.
 *
 * The block holds the script of the function and reports a function value for it, like the `function`
-* block does for a named one: `{"$function": "#<block id>", "sprite": "Cat"}`. A name never contains `#`,
+* block does for a named one: `{"$function": "#<id>", "sprite": "Cat"}`. A name never contains `#`,
 * so the two cannot be confused. The value stands for the block, not for a copy of its script: it is
-* found again by its id on every call, and stops working when the block is deleted.
+* found again by the id it keeps (see `anonymous-id.ts`) on every call, and stops working when the block is deleted.
 * What the script reads from the functions around it is in the value too; see `closures.ts`.
 */
 var PREFIX$1 = "#";
@@ -698,8 +784,8 @@ var ANONYMOUS_BODY = "SUBSTACK";
 /** Stands in messages where another function has its name. */
 var SHOWN_NAME = "anonymous function";
 var anonymousFunctionId = (name) => name.startsWith(PREFIX$1) ? name.slice(1) : null;
-/** What `$function` holds in the value of the function in this block. */
-var anonymousReferenceName = (blockId) => PREFIX$1 + blockId;
+/** What `$function` holds in the value of the function with this id. */
+var anonymousReferenceName = (id) => PREFIX$1 + id;
 /** The arguments of the block, typed as `x, y`. */
 function anonymousParameters(block, blocks) {
 	const names = readLiteralInput(block, blocks, "PARAMETERS").split(/[,、，]/u).map((name) => name.trim()).filter((name) => name !== "");
@@ -707,6 +793,7 @@ function anonymousParameters(block, blocks) {
 	if (repeated !== void 0) throw new Error(`An anonymous function has two arguments called ${repeated}.`);
 	return names;
 }
+var nameOf = (target) => target.getName?.() ?? (target.isStage ? "Stage" : "sprite");
 /** Throws when the arguments cannot be read. */
 function readAnonymousFunction(target, block) {
 	const blocks = target.blocks._blocks;
@@ -720,25 +807,27 @@ function readAnonymousFunction(target, block) {
 		},
 		exportAs: "none",
 		runMode: "instant",
-		targetName: target.getName?.() ?? (target.isStage ? "Stage" : "sprite"),
+		targetName: nameOf(target),
 		target,
 		blockId: block.id,
-		anonymous: { firstBlockId: block.inputs?.["SUBSTACK"]?.block ?? null }
+		anonymous: {
+			id: anonymousFunctionIdOf(block, target.blocks),
+			firstBlockId: block.inputs?.["SUBSTACK"]?.block ?? null
+		}
 	};
 }
 /**
 * Finds the function by its value. Any sprite that was given the value can call it. It runs as the sprite
 * that holds the block, or as the caller when that is a clone of the same sprite.
 */
-function resolveAnonymousFunction(targets, opcode, blockId, sprite, caller) {
+function resolveAnonymousFunction(targets, opcode, id, sprite, caller) {
 	for (const target of targets) {
 		if (target.isOriginal === false) continue;
-		const block = Object.hasOwn(target.blocks._blocks, blockId) ? target.blocks._blocks[blockId] : void 0;
-		if (block?.opcode !== opcode) continue;
-		const definition = readAnonymousFunction(target, block);
-		if (sprite !== void 0 && definition.targetName !== sprite) continue;
+		if (sprite !== void 0 && nameOf(target) !== sprite) continue;
+		const block = findAnonymousFunction(id, target.blocks, opcode);
+		if (!block) continue;
 		return {
-			definition,
+			definition: readAnonymousFunction(target, block),
 			runAs: caller && sameSprite(target, caller) ? caller : target
 		};
 	}
@@ -785,8 +874,8 @@ function runningAnonymousBlock(args, util, opcode) {
 * the same signature.
 */
 function toFunctionRef(definition) {
-	if (definition.anonymous && definition.blockId !== void 0) return {
-		$function: anonymousReferenceName(definition.blockId),
+	if (definition.anonymous) return {
+		$function: anonymousReferenceName(definition.anonymous.id),
 		sprite: definition.targetName
 	};
 	if (definition.id !== void 0) return { $function: functionKey(definition) };
@@ -1815,7 +1904,7 @@ var CompiledCalls = class {
 		if (block.fields?.FUNCTION) return named(block, "FUNCTION");
 		const id = block.inputs?.FUNCTION?.block;
 		const given = id ? blocks[id] : void 0;
-		if (given?.opcode === opcodes.anonymousFunction) return anonymousReferenceName(given.id);
+		if (given?.opcode === opcodes.anonymousFunction) return `#${given.id}`;
 		if (given?.opcode === opcodes.functionReference) return named(given, "FUNCTION");
 		return given?.opcode === menu.opcode ? named(given, menu.field) : null;
 	}
@@ -5944,10 +6033,10 @@ var NamedFunctionsImpl = class {
 	/** The function with or without a name that `caller` can call. Throws for a broken one without a name. */
 	find(callee, caller) {
 		const ref = readFunctionRef(callee);
-		const blockId = ref && anonymousFunctionId(ref.$function);
-		if (!ref || blockId === null) return resolveCallee(this.named(callee), callee, caller);
+		const id = ref && anonymousFunctionId(ref.$function);
+		if (!ref || id === null) return resolveCallee(this.named(callee), callee, caller);
 		const { anonymousFunctionOpcode: opcode, runtime } = this.options;
-		return opcode === void 0 ? void 0 : resolveAnonymousFunction(runtime.targets, opcode, blockId, ref.sprite, caller);
+		return opcode === void 0 ? void 0 : resolveAnonymousFunction(runtime.targets, opcode, id, ref.sprite, caller);
 	}
 	/** Every function of the name that is called, whichever sprites can call it. */
 	named(callee) {
@@ -6001,7 +6090,7 @@ function resolveCallee(functions, callee, caller) {
 /** Names the sprite that owns a function the caller cannot see, so the fix is obvious. */
 function unknownFunctionMessage(functions, callee, caller) {
 	const ref = readFunctionRef(callee);
-	if (ref && anonymousFunctionId(ref.$function) !== null) return "The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the project was reopened.";
+	if (ref && anonymousFunctionId(ref.$function) !== null) return "The anonymous function is gone. Run the block that makes it again: it was deleted, or its sprite was renamed, or the value is from an older version of this extension.";
 	const key = readFunctionKey(calleeName(callee));
 	const name = key?.name ?? calleeName(callee);
 	const named = functions.filter((definition) => key ? definition.id === key.id : definition.name === name);
@@ -6402,6 +6491,7 @@ var NamedFunctionsExtension = class {
 		this.upgradeHats = () => {
 			upgradeLegacyScopes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.scopeChecked);
 			upgradeLegacyRunModes(this.runtime.targets, this.inProject(DEFINE_FUNCTION_OPCODE), this.runModeChecked);
+			identifyAnonymousFunctions(this.runtime.targets, this.inProject(ANONYMOUS_FUNCTION_OPCODE));
 		};
 		this.paletteShapes = "";
 		this.paletteTimer = null;

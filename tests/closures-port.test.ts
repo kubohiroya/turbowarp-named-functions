@@ -45,7 +45,7 @@ describe('the variables of scopes in an anonymous function', () => {
     const asked = offer(runtime, {total: 3});
     const value = extension.anonymousFunction({PARAMETERS: 'x'}, {thread});
     expect(asked).toEqual([['f', thread]]);
-    expect(readFunctionRef(value)).toEqual({$function: '#f', sprite: 'Cat', with: {scope: {total: 3}}});
+    expect(readFunctionRef(value)).toEqual({$function: expect.stringMatching(/^#[0-9a-f]{16}$/u) as string, sprite: 'Cat', with: {scope: {total: 3}}});
 
     const {scopeVariables} = (runtime as unknown as Record<symbol, {scopeVariables(thread: object): unknown}>)[CLOSURES_PORT]!;
     extension.startFunction({NAME: value, FUNCTION: value, ARGS: '[]'}, {thread});
