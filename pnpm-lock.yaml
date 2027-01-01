@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@kubohiroya/turbowarp-runtime-adapter':
+        specifier: ^0.7.1
+        version: 0.7.1
     devDependencies:
       '@eslint/js':
         specifier: ^9.39.5
@@ -307,6 +311,10 @@ packages:
 
   '@kubohiroya/turbowarp-plus-editor-test-runtime@0.3.6':
     resolution: {integrity: sha512-YdRqSOllatXnnci+uYtmFyjNTO6OpCQVoEvQEjBRz4lFjJ/E8lNu65WN7Ux7v9tEC/cFt03NQevtbP8Lrasajw==}
+
+  '@kubohiroya/turbowarp-runtime-adapter@0.7.1':
+    resolution: {integrity: sha512-ubGjXzVRFIMYoaPV8Bta2XUMlG0GwdtcOdT1CQdayBwFxmJ0dA7wiGAmGX3euTz7ttIwjzluAO15Y8PndundYQ==}
+    engines: {node: ^22.18.0 || >=24}
 
   '@kubohiroya/vite-plugin-turbowarp-extension@1.0.0':
     resolution: {integrity: sha512-pNRv9mSfW6jn85vqxlYYpQqqDUrarv9Rf4xY51zHANppe8E+W/FP6ev0TQqLC6wF256OfQyUEyfev0x8OzjEFA==}
@@ -1419,6 +1427,8 @@ snapshots:
       '@kubohiroya/turbowarp-plus-editor-host': 0.1.2
       '@kubohiroya/turbowarp-plus-editor-test-runtime-blocks': 0.1.2
       esbuild: 0.28.2
+
+  '@kubohiroya/turbowarp-runtime-adapter@0.7.1': {}
 
   '@kubohiroya/vite-plugin-turbowarp-extension@1.0.0(vite@8.2.2(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))':
     dependencies:
