@@ -60,7 +60,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.29.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.30.0
 ```
 
 ## クイックスタート
@@ -735,6 +735,8 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | 関数が直接または別の関数を経由して自分自身を呼んだ（再帰） | どの環境でも動く。TurboWarp Plusのランタイムでは、呼び出したブロックの中で実行する。素のTurboWarpと、コンパイルできない関数では、1回の呼び出しに1フレーム以上かかるので、呼び出しが多いと時間がかかる |
 | 引数がスキーマに合わない | スクリプトを起動する前に失敗する。どの項目が合わないかは`last function error`でわかる |
 | スクリプトが`return`なしで終わった | 結果は空（`null`）になる |
+| 関数のスクリプトが、終わる前に止められた（「スプライトの他のスクリプトを止める」など） | 呼び出しは失敗する。結果は空になり、`last function error`に`Function f was stopped.`と出る。その関数が待っていた関数は続く |
+| 関数を待っているクローンが削除された | その関数も、それが待っている関数も止まる。すべてのスプライト用の関数も同じ。開始しただけの関数は続く |
 | 戻り値がreturns schemaに合わない | 呼び出しが失敗し、`last function error`に期待型とJSON pathが表示される。`return`なしの終了も`null`として検証される |
 | 終わらない関数（終わりのない再帰など） | 時間の制限はなく、プロジェクトを止めるまで動き続ける。その間も画面は更新され、停止ボタンも効く |
 | `start function`で同時に9個以上開始した | 空きが出るまで待つ（同時に実行するのは8個まで）。関数の中で開始した呼び出しは数えないので、関数がほかの関数を開始して結果を待てる |
@@ -1133,7 +1135,7 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 - 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。
 - 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。[固有IDを持つ関数](#関数を作る)では、名前と引数の変更に、この拡張がどちらのエディターでも合わせます。固有IDのない関数の引数を変えると、TurboWarp Plus Editor（code-viewsの`./named-call-alignment`）が、全スプライトの置いたブロックを作り直します。同じ名前の引数の中身は引き継ぎ、消えた引数に差し込んでいたブロックは呼び出しの横に残します。固有IDのない関数を本家のTurboWarpで変えたときと、その関数名を変えたときは、置いたブロックは変わりません。合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
 - エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。`renamedArguments(functionName, before, after)` は、引数の名前の一覧が`before`から`after`に変わったときに、改名された引数の古い名前と新しい名前の組を返します。
-- ほかの拡張は、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]` から関数を読み、呼び出します。`resolve(callee, targetId)` は関数のスクリプトの場所と引数を返し、`argumentName(block, blocks)` と `returnOpcode` は引数とreturnのブロックを見分けます。`call(callee, args, targetId)` は、スクリプトが動いていなくても、そのスプライトのスクリプトと同じように関数を呼びます。4つ目の引数に `{onThread}` を渡すと、関数の最初のブロックが動く前に、関数を実行するスレッドを知らせます。`adopt(promise)` は、`await` で待てる参照を作ります。
+- ほかの拡張は、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]` から関数を読み、呼び出します。`resolve(callee, targetId)` は関数のスクリプトの場所と引数を返し、`argumentName(block, blocks)` と `returnOpcode` は引数とreturnのブロックを見分けます。`callResult(callee, args, targetId, {signal, onThread})` は、スクリプトが動いていなくても、そのスプライトのスクリプトと同じように関数を呼び、`{ok: true, value}` か `{ok: false, code, message}` を返します。失敗の `code` は `NO_TARGET`、`NOT_FOUND`、`AMBIGUOUS_NAME`、`OUT_OF_SCOPE`、`INVALID_ARGUMENTS`、`INVALID_RETURN`、`CALL_FAILED`（関数の中のブロックが例外を投げた）、`CANCELLED`（途中で止められた）、`TIMEOUT` のどれかです。`signal` で中断すると、その関数が終わりを待っている関数も止まります。`onThread` には、関数の最初のブロックが動く前に、関数を実行するスレッドを知らせます。0.29.1までの `call` は廃止しました。`adopt(promise)` は、`await` で待てる参照を作ります。
 - VMの動的ブロックを使うため、本家のTurboWarpでも動きます。どちらのエディターでも、このブロックには拡張のアイコンが付きません。
 
 ## 固定引数の編集フォーム（S3-4）

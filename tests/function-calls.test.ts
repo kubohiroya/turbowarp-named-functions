@@ -42,14 +42,18 @@ describe('the function calls port', () => {
   });
 
   it('calls a function of the sprite although no script of it runs', async () => {
-    const result = port().call('own', {a: 1}, 'Cat');
+    const result = port().callResult('own', {a: 1}, 'Cat');
     const thread = runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own');
     expect(extension.defineFunction({NAME: 'own'}, {thread})).toBe(true);
     extension.returnValue({VALUE: '7'}, {thread});
-    await expect(result).resolves.toBe(7);
-    await expect(port().call('own', {a: 1}, 'Dog')).rejects.toThrow('belongs to Cat');
-    await expect(port().call('own', {}, 'Cat')).rejects.toThrow('$.a is required');
-    await expect(port().call('own', {a: 1}, 'gone')).rejects.toThrow('gone');
+    await expect(result).resolves.toEqual({ok: true, value: 7});
+    const message = async (args: object, targetId: string) => {
+      const failed = await port().callResult('own', args, targetId);
+      return failed.ok ? '' : failed.message;
+    };
+    await expect(message({a: 1}, 'Dog')).resolves.toContain('belongs to Cat');
+    await expect(message({}, 'Cat')).resolves.toContain('$.a is required');
+    await expect(message({a: 1}, 'gone')).resolves.toContain('gone');
   });
 
   it('tells which thread runs the function, before its first block', async () => {
@@ -57,13 +61,62 @@ describe('the function calls port', () => {
       // The arguments are there already, and nothing has run.
       expect(extension.functionArgument({PATH: 'a'}, {thread: thread as never})).toBe(1);
     });
-    const result = port().call('own', {a: 1}, 'Cat', {onThread});
+    const result = port().callResult('own', {a: 1}, 'Cat', {onThread});
     const thread = runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own');
     expect(onThread.mock.calls).toEqual([[thread]]);
     extension.returnValue({VALUE: '7'}, {thread});
-    await expect(result).resolves.toBe(7);
-    await expect(port().call('own', {}, 'Cat', {onThread})).rejects.toThrow('$.a is required');
+    await expect(result).resolves.toEqual({ok: true, value: 7});
+    await expect(port().callResult('own', {}, 'Cat', {onThread})).resolves.toMatchObject({code: 'INVALID_ARGUMENTS'});
     expect(onThread).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells by a code why a call has no result', async () => {
+    const ask = (callee: unknown, args: unknown, targetId: string) => port().callResult(callee as string, args, targetId);
+    const failed = (code: string) => ({ok: false, code, message: expect.any(String) as unknown});
+    runtime.targets.push(
+      sprite('Bird', [{name: 'own', scope: 'sprite', schema: SCHEMA}])
+    );
+    runtime.emit('PROJECT_CHANGED');
+    await expect(ask('own', {a: 1}, 'gone')).resolves.toEqual(failed('NO_TARGET'));
+    await expect(ask('own', {a: 1}, 'Dog')).resolves.toEqual(failed('OUT_OF_SCOPE'));
+    await expect(ask({$function: 'own', sprite: 'Cat'}, {a: 1}, 'Dog')).resolves.toEqual(failed('OUT_OF_SCOPE'));
+    // Another sprite's function of the same name is not the one that is meant.
+    await expect(ask({$function: 'own', sprite: 'Cow'}, {a: 1}, 'Cat')).resolves.toEqual(failed('NOT_FOUND'));
+    for (const callee of ['none', '', null, 5, {}, '{"$function":', {$function: 'id:none'}]) {
+      await expect(ask(callee, {a: 1}, 'Cat')).resolves.toEqual(failed('NOT_FOUND'));
+    }
+    for (const args of [{}, {a: 'x'}, null, []]) await expect(ask('own', args, 'Cat')).resolves.toEqual(failed('INVALID_ARGUMENTS'));
+
+    const settled = async (value: string) => {
+      const result = ask({$function: 'own', sprite: 'Cat'}, [1], 'Cat');
+      extension.returnValue({VALUE: value}, {thread: runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own')});
+      return result;
+    };
+    await expect(settled('7')).resolves.toEqual({ok: true, value: 7});
+    await expect(settled('seven')).resolves.toEqual(failed('INVALID_RETURN'));
+  });
+
+  it('stops only the call whose signal is aborted, and takes its signal once', async () => {
+    const stopped: unknown[] = [];
+    Object.assign(runtime, {_stopThread: (thread: object) => stopped.push(Object.assign(thread, {isKilled: true}))});
+    const [first, second] = [new AbortController(), new AbortController()];
+    const results = [first, second].map(({signal}) => port().callResult('own', {a: 1}, 'Cat', {signal}));
+    const threads = [0, 1].map(() => runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own'));
+    first.abort();
+    await expect(results[0]).resolves.toMatchObject({ok: false, code: 'CANCELLED'});
+    expect(stopped).toEqual([threads[0]]);
+    extension.returnValue({VALUE: '7'}, {thread: threads[1]!});
+    await expect(results[1]).resolves.toEqual({ok: true, value: 7});
+    second.abort();
+    expect(stopped).toHaveLength(1);
+    await expect(port().callResult('own', {a: 1}, 'Cat', {signal: first.signal})).resolves.toMatchObject({ok: false, code: 'CANCELLED'});
+    expect(() => runtime.startedThread(DEFINE_FUNCTION_OPCODE, 'own')).toThrow('No call started');
+  });
+
+  it('says that a call was stopped, and not that its sprite is gone, when both are true', async () => {
+    const control = new AbortController();
+    control.abort();
+    await expect(port().callResult('own', {a: 1}, 'gone', {signal: control.signal})).resolves.toMatchObject({ok: false, code: 'CANCELLED'});
   });
 
   it('lets the await blocks take a promise made elsewhere', async () => {

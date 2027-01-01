@@ -10,6 +10,7 @@ export { readFunctionRef, toFunctionRef } from './function-reference.js';
 export type { SchemaBlockOpcodes, SchemaDefinition, SchemaReference, SchemaScan } from './schema-builder.js';
 export { MAX_SCHEMA_REFERENCE_DEPTH, SCHEMA_NAME_PATTERN, SCHEMA_VERSION_PATTERN, parseSchemaReference, resolveSchemaReference, scanSchemaDefinitions } from './schema-builder.js';
 export type { RuntimeLike, RuntimeThread, BlockUtilityLike, ThreadExecutionPort } from './runtime-types.js';
+export { CallFailure, type CallProblem } from './call-result.js';
 export type { CallOutcome } from './function-dispatcher.js';
 export { MAX_SYNC_DEPTH } from './function-dispatcher.js';
 export { parseJsonOrText, readArgumentPath, toScratchValue } from './function-dispatcher.js';
@@ -30,6 +31,8 @@ export interface CallOptions {
     exportedOnly?: boolean;
     /** Told of the function's thread before any block of it runs. Not called for a function without blocks. */
     onThread?: (thread: RuntimeThread) => void;
+    /** Stops the call, with the calls its function waits for. Other calls of the same function go on. */
+    signal?: AbortSignal | undefined;
 }
 export interface NamedFunctionsOptions {
     runtime: RuntimeLike;
@@ -90,7 +93,8 @@ export interface NamedFunctions {
     /**
      * Calls a function and waits for its result. The function is given by its name, or as a function value
      * or its JSON text. Arguments are an object, or a list in the order of the definition, and are always
-     * validated against its schema.
+     * validated against its schema. Rejects with a `CallFailure`, whose `code` tells what went wrong. The call stops
+     * when the clone it is made for is deleted.
      */
     call(callee: string | FunctionRef, args: unknown, options?: CallOptions): Promise<unknown>;
     /**

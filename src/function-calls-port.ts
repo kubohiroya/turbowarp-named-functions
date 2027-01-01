@@ -1,4 +1,5 @@
 import {readLiteralInput} from './block-literals.js';
+import type {CallResult} from './call-result.js';
 import type {RuntimeLike, SerializedBlock} from './runtime-types.js';
 
 /**
@@ -31,10 +32,14 @@ export interface FunctionCallsPort {
   /** The function that scripts of this sprite or stage call by this name, function value or its JSON text. */
   resolve(callee: string, targetId: string): FunctionSource | undefined;
   /**
-   * Calls a function as a script of this sprite or stage would, without one. Rejects as `call` does. `onThread` is
-   * told of the function's thread before any block of it runs, and not at all for a function without blocks.
+   * Calls a function as a script of this sprite, clone or stage would, without one. Never rejects: a failure has a code.
+   * `signal` stops the call with what the function waits for, as does the end of the clone that it is for. `onThread`
+   * is told of the function's thread before any block of it runs, and not at all for a function without blocks.
    */
-  call(callee: string, args: unknown, targetId: string, options?: {onThread?(thread: object): void}): Promise<unknown>;
+  callResult(callee: string | object, args: unknown, targetId: string, options?: {
+    signal?: AbortSignal;
+    onThread?(thread: object): void;
+  }): Promise<CallResult>;
   /** A reference that `await`, `await all` and `settled?` take, for a promise made elsewhere. */
   adopt(promise: Promise<unknown>): {$promise: string};
 }

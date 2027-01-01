@@ -1,4 +1,4 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {
   FunctionDispatcher,
   MAX_DEPTH_PER_FRAME,
@@ -10,7 +10,7 @@ import {
 import {FakeRuntime} from './helpers/fake-runtime.js';
 import type {RuntimeTarget, RuntimeThread} from '../src/runtime-types.js';
 
-const target = {blocks: {_blocks: {}}} as RuntimeTarget;
+const target = {blocks: {_blocks: {fHat: {}}}} as unknown as RuntimeTarget;
 const script = (blockId: string) => ({target, blockId});
 
 function setup(timeoutMs?: number, runtime = new FakeRuntime(), now?: () => number) {
@@ -57,6 +57,30 @@ describe('FunctionDispatcher without the thread execution port', () => {
     runtime.endThread(thread);
     runtime.step();
     await expect(result).resolves.toBeNull();
+  });
+
+  it('stops a deep recursion with the call that began it, and not what it only started', async () => {
+    const {runtime, dispatcher, start} = setup();
+    const stop = vi.fn((thread: RuntimeThread) => void (thread.isKilled = true));
+    Object.assign(runtime, {_stopThread: stop});
+    const control = new AbortController();
+    const first = dispatcher.invokeNow({name: 'f', args: {}, script: script('fHat'), signal: control.signal});
+    const results = [(first as {promise: Promise<unknown>}).promise];
+    let caller = runtime.threads.at(-1)!;
+    const beside = dispatcher.invokeNow({name: 'f', args: {}, script: script('fHat'), caller, background: true});
+    const aside = runtime.threads.at(-1)!;
+    for (let depth = 1; depth < 5000; depth++) {
+      if (depth % 40 === 0) runtime.step();
+      const {result, thread} = start('f', {}, caller);
+      results.push(result);
+      caller = thread;
+    }
+    const outcomes = Promise.allSettled(results);
+    control.abort();
+    expect((await outcomes).every((outcome) => outcome.status === 'rejected' && (outcome.reason as {code: string}).code === 'CANCELLED')).toBe(true);
+    expect([stop.mock.calls.length, dispatcher.pendingCount]).toEqual([5000, 1]);
+    dispatcher.returnFrom(aside, 1);
+    await expect((beside as {promise: Promise<unknown>}).promise).resolves.toBe(1);
   });
 
   it('runs several calls of the same function at once', async () => {

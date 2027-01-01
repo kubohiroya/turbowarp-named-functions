@@ -75,7 +75,7 @@ describe('the anonymous function block', () => {
     const {runtime, pushed} = make(cat);
     const port = (runtime as unknown as Record<symbol, FunctionCallsPort>)[FUNCTION_CALLS_PORT]!;
     expect(port.resolve(valueOf('f', 'Cat'), 'Cat')).toMatchObject({targetId: 'Cat', blockId: 'f', parameters: {properties: {result: {}}}});
-    void port.call(valueOf('f', 'Cat'), {result: [1]}, 'Cat');
+    void port.callResult(valueOf('f', 'Cat'), {result: [1]}, 'Cat');
     expect(pushed).toEqual([['f-body', cat]]);
   });
 

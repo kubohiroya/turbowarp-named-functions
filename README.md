@@ -64,7 +64,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.29.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.30.0
 ```
 
 Standalone bundle:
@@ -690,6 +690,8 @@ Reports the most recent function error, or an empty string.
 | Arguments do not match the schema | The call fails before the script starts; `last function error` explains which field. |
 | A return value does not match RETURNS | The call fails; `last function error` reports the expected type and JSON path. Ending without `return` is checked as `null`. |
 | The script ends without `return` | The result is empty (`null`). |
+| Something stops the script of a function before it ends, such as `stop other scripts in sprite` | The call fails: the result is empty, and `last function error` says `Function f was stopped.` The functions that it waits for go on. |
+| A clone is deleted while it waits for a function | The function stops too, also one for all sprites, with the functions that it waits for. Functions that were only started go on. |
 | A function never finishes, such as one that calls itself without an end | It goes on, without a time limit, until the project is stopped. The stage keeps being redrawn and the stop button works. |
 | More than 8 started calls at once | Further `start function` calls wait for a free slot. Calls started inside a function are not counted, so a function can start others and await them. |
 | Project stop | Running calls fail and promise references are cleared. |
@@ -1018,7 +1020,7 @@ functions.release();
 |---|---|
 | `scan()` / `tools()` / `isDefined(name)` | Read and validate `define function` hats |
 | `schemas()` | `define schema` hats lowered to canonical JSON Schema, with their definition errors |
-| `call(name, args, {caller, exportedOnly})` | Validate arguments, run the function, and resolve with its return value |
+| `call(name, args, {caller, exportedOnly, signal})` | Validate arguments, run the function, and resolve with its return value. Rejects with a `CallFailure`, whose `code` is one of those under [function-calls/v1](#call-blocks-with-one-input-per-argument); `signal` stops the call |
 | `start(...)` / `await(ref)` / `awaitAll(refs)` / `isSettled(ref)` | Asynchronous calls through `{"$promise": id}` references |
 | `matchHat` / `argumentsFor` / `returnFrom` | Bridge from the consumer's blocks |
 | `cancelAll(reason)` / `release()` | Fail pending calls; `release` also detaches runtime listeners |
@@ -1186,7 +1188,7 @@ The palette shows a `call` block for each function the edited sprite can call, w
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). For a [function with an id](#making-a-function), this extension makes the calls follow its name and arguments in both editors. When the arguments of a function without an id change, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. For a function without an id, on stock TurboWarp and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
 - An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
-- Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `call(callee, args, targetId)` calls it as a script of that sprite would even when none is running (a fourth argument `{onThread}` is told of the thread that runs the function, before its first block), and `adopt(promise)` makes a reference that `await` takes.
+- Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (a block of the function threw), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 
 ## Fixed-input editing form
