@@ -1,3 +1,4 @@
+import { FUNCTION_CALLS_PORT } from '@kubohiroya/turbowarp-runtime-adapter/ports';
 import type { CallResult } from './call-result.js';
 import type { RuntimeLike, SerializedBlock } from './runtime-types.js';
 /**
@@ -5,7 +6,7 @@ import type { RuntimeLike, SerializedBlock } from './runtime-types.js';
  * one and to call one when no script of the caller is running any more, such as when work that a script
  * started has finished.
  */
-export declare const FUNCTION_CALLS_PORT: unique symbol;
+export { FUNCTION_CALLS_PORT };
 type Blocks = Record<string, SerializedBlock>;
 /**
  * Where a function is defined and what it takes. The script starts below the hat `blockId`, or in the
@@ -47,4 +48,3 @@ export declare function readArgumentBlock(block: SerializedBlock, blocks: Blocks
 }): string | undefined;
 /** Offers the port on the runtime; the returned function withdraws it. */
 export declare function offerFunctionCalls(runtime: RuntimeLike, port: FunctionCallsPort): () => void;
-export {};

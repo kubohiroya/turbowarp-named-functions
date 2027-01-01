@@ -10,7 +10,3 @@ export declare const japaneseMenuTexts: Readonly<Record<string, string>>;
 export declare const japaneseInputLabels: Readonly<Record<string, string>>;
 /** The block shows the saved EXPORT values themselves, so the form keeps them next to the Japanese. */
 export declare const japaneseExportLabels: Readonly<Record<string, string>>;
-/** Whether the editor shows Japanese. Read on every call, because the language can change. */
-export declare function isJapanese(translate: {
-    readonly language?: string;
-} | undefined): boolean;

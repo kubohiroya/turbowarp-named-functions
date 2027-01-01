@@ -70,6 +70,23 @@ describe('the bundle module', () => {
     expect(Object.isFrozen(bundleModuleMetadata)).toBe(true);
   });
 
+  it('registers the editors once for each project, also after a change of language', () => {
+    const host = makeHost('a:', 'en');
+    const extension = createExtension(host.scratch);
+    const registered = () => host.registerEditor.mock.calls.length - host.removers.reduce((sum, remove) => sum + remove.mock.calls.length, 0);
+    const count = registered();
+    expect(count).toBeGreaterThan(0);
+    host.runtime.emit('RUNTIME_DISPOSED');
+    expect(registered()).toBe(0);
+    host.runtime.emit('PROJECT_LOADED');
+    expect(registered()).toBe(count);
+    Object.assign(host.scratch.translate, {language: 'ja'});
+    extension.getInfo();
+    expect(registered()).toBe(count);
+    extension.dispose();
+    expect(registered()).toBe(0);
+  });
+
   it('uses only the host it was given, and leaves the registration to the caller', () => {
     const first = makeHost('a:');
     const second = makeHost('b:', 'ja');
