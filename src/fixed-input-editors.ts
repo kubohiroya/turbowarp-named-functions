@@ -1,3 +1,4 @@
+import {fixedChoiceBinding} from '@kubohiroya/turbowarp-extension-data-editor';
 import type {FixedInputBinding, FixedInputEditorOptions, JsonObject} from '@kubohiroya/turbowarp-extension-data-editor';
 import {extensionConfig} from './config.js';
 import {FUNCTION_NAME_PATTERN, MAX_DESCRIPTION_LENGTH, parseSchema, type FunctionScope} from './function-registry.js';
@@ -27,18 +28,9 @@ const literalString = (value: unknown): string => {
 };
 
 const choiceBinding = (argument: 'SCOPE' | 'EXPORT' | 'RUN', choices: readonly string[],
-  labels: Readonly<Record<string, string>>): FixedInputBinding => ({
-  argument, schemaBundle: fixedInputSchemaBundle(argument),
-  control: {kind: 'enum', label: argument, choices: choices.map((value) => ({value, label: labels[value] ?? value}))},
-  read: literalString,
-  encode(value) {
-    if (typeof value !== 'string' || !choices.includes(value)) throw new TypeError(`Unsupported ${argument}.`);
-    return value;
-  },
-  validateCandidate(value) {
-    return typeof value === 'string' && choices.includes(value) ? []
-      : [{path: `/inputs/${argument}`, message: `Unsupported ${argument}.`}];
-  }
+  labels: Readonly<Record<string, string>>): FixedInputBinding => fixedChoiceBinding({
+  argument, schemaBundle: fixedInputSchemaBundle(argument), label: argument,
+  choices: choices.map((value) => ({value, label: labels[value] ?? value}))
 });
 
 const literalAt = (snapshot: {arguments: Readonly<Record<string, {kind: string; value?: unknown}>>}, name: string): string => {
