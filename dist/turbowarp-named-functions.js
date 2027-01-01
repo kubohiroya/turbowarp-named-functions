@@ -5816,7 +5816,7 @@ var NamedFunctionsImpl = class {
 		}
 		if (!resolved) {
 			const named = this.named(callee);
-			return rejected(isElsewhere(named, caller) ? "OUT_OF_SCOPE" : "NOT_FOUND", unknownFunctionMessage(named, callee, caller));
+			return rejected(isElsewhere(named, ref?.sprite, caller) ? "OUT_OF_SCOPE" : "NOT_FOUND", unknownFunctionMessage(named, callee, caller));
 		}
 		const { definition, runAs } = resolved;
 		const { name } = definition;
@@ -5966,9 +5966,10 @@ function unknownFunctionMessage(functions, callee, caller) {
 	if (!elsewhere) return `Unknown function: ${name}`;
 	return caller ? `Function ${name} belongs to ${elsewhere.targetName}; make it for all sprites to call it from here.` : `Function ${name} belongs to ${elsewhere.targetName}; only functions for all sprites can be called from outside.`;
 }
-/** Whether only other sprites can call a function. Several for all sprites are not out of scope, but leave open which. */
-function isElsewhere(named, caller) {
-	return named.length > 0 && named.every(({ scope, target }) => scope === "sprite" && !(caller && sameSprite(target, caller)));
+/** Whether only other sprites can call a function, which a function value may say is that of one sprite. Several for all sprites are not out of scope, but leave open which. */
+function isElsewhere(named, sprite, caller) {
+	const meant = sprite === void 0 ? named : named.filter(({ targetName }) => targetName === sprite);
+	return meant.length > 0 && meant.every(({ scope, target }) => scope === "sprite" && !(caller && sameSprite(target, caller)));
 }
 function rejected(code, message) {
 	return {

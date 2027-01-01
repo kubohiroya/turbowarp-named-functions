@@ -24,7 +24,9 @@ beforeEach(() => {
   runtime = new FakeRuntime();
   runtime.targets = [
     sprite('Cat', [{name: 'own', scope: 'sprite', schema: SCHEMA, returns: '{"type":"number"}'}]),
-    sprite('Dog', [{name: 'all', scope: 'global', schema: SCHEMA}])
+    sprite('Dog', [{name: 'all', scope: 'global', schema: SCHEMA}]),
+    sprite('Owl', [{name: 'both', scope: 'sprite'}]),
+    sprite('Fox', [{name: 'both', scope: 'sprite'}])
   ];
   extension = new NamedFunctionsExtension({runtime});
 });
@@ -97,6 +99,9 @@ describe('the function calls port', () => {
       expect(await code('nothing', {}, 'Cat')).toBe('NOT_FOUND');
       expect(await code(7, {}, 'Cat')).toBe('NOT_FOUND');
       expect(await code('own', {a: 1}, 'Dog')).toBe('OUT_OF_SCOPE');
+      expect(await code({$function: 'both', sprite: 'Owl'}, {}, 'Fox')).toBe('OUT_OF_SCOPE');
+      expect(await code({$function: 'own', sprite: 'Cat'}, {a: 1}, 'Dog')).toBe('OUT_OF_SCOPE');
+      expect(await code({$function: 'own', sprite: 'renamed'}, {a: 1}, 'Dog')).toBe('NOT_FOUND');
       expect(await code('own', {}, 'Cat')).toBe('INVALID_ARGUMENTS');
       expect(runtime.startedScripts).toEqual([]);
 
