@@ -268,8 +268,13 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   };
   private readonly restoreFixedInputEditors = () => {
     if (!this.fixedInputEditorsReleased) return;
-    this.fixedInputEditorsReleased = false;
-    this.unregisterFixedInputEditors = this.registerEditors();
+    try {
+      this.unregisterFixedInputEditors = this.registerEditors();
+      this.fixedInputEditorsReleased = false;
+    } catch (error) {
+      // The VM emits PROJECT_LOADED while it loads the project, so throwing here would fail that load.
+      console.error('The editors were not registered again:', error);
+    }
   };
 
   public constructor({scratch, ...deps}: NamedFunctionsExtensionDependencies) {
