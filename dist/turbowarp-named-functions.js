@@ -3,7 +3,7 @@
 // Description: Named JSON functions that scripts can call by name, synchronously or asynchronously.
 // By: Hiroya Kubo
 // License: MPL-2.0
-// Version: 0.31.2
+// Version: 0.31.3
 // Package: @kubohiroya/turbowarp-named-functions
 // Repository: https://github.com/kubohiroya/turbowarp-named-functions
 
@@ -37,7 +37,43 @@ var extensionConfig = {
 	blockIconURI: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3QgeD0iNCIgeT0iOCIgd2lkdGg9IjQwIiBoZWlnaHQ9IjMyIiByeD0iNiIgZmlsbD0iIzhBNTVENyIvPjx0ZXh0IHg9IjI0IiB5PSIzMSIgZm9udC1mYW1pbHk9Im1vbm9zcGFjZSIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9ImJvbGQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZpbGw9IiNmZmYiPmYoeCk8L3RleHQ+PC9zdmc+"
 };
 //#endregion
-//#region node_modules/.pnpm/@kubohiroya+turbowarp-extension-data-editor@0.13.9_react-dom@18.3.1_react@18.3.1__react@18.3.1/node_modules/@kubohiroya/turbowarp-extension-data-editor/dist/block-editor-registration.js
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-extension-data-editor@0.13.10_react-dom@18.3.1_react@18.3.1__react@18.3.1/node_modules/@kubohiroya/turbowarp-extension-data-editor/dist/fixed-input-bindings.js
+var validateCandidate = ({ argument, validate }, accepts) => (candidate, _context, snapshot) => {
+	try {
+		if (accepts(candidate) && (!validate || validate(candidate, snapshot))) return [];
+	} catch (_a) {}
+	return [{
+		path: argument,
+		message: "Check this value before saving."
+	}];
+};
+var labelled = ({ label }) => label === void 0 ? {} : { label };
+/** A closed list of values. An unknown saved value is shown as it is until a choice replaces it. */
+function fixedChoiceBinding(options) {
+	const { choices, normalize = (value) => value } = options;
+	const known = (value) => choices.some((choice) => choice.value === value);
+	return {
+		argument: options.argument,
+		schemaBundle: options.schemaBundle,
+		control: {
+			kind: "enum",
+			...labelled(options),
+			choices
+		},
+		read(value) {
+			if (typeof value !== "string") throw new TypeError("Invalid string projection.");
+			const choice = normalize(value);
+			return known(choice) ? choice : value;
+		},
+		encode(value) {
+			if (typeof value !== "string" || !known(value)) throw new TypeError("Invalid new enum value.");
+			return value;
+		},
+		validateCandidate: validateCandidate(options, known)
+	};
+}
+//#endregion
+//#region node_modules/.pnpm/@kubohiroya+turbowarp-extension-data-editor@0.13.10_react-dom@18.3.1_react@18.3.1__react@18.3.1/node_modules/@kubohiroya/turbowarp-extension-data-editor/dist/block-editor-registration.js
 var methods = {
 	fixedInputs: "registerFixedInputEditor",
 	schemaBundles: "registerSchemaBundle",
@@ -4052,28 +4088,14 @@ var literalString = (value) => {
 	if (typeof value !== "string") throw new TypeError("Expected literal text.");
 	return value;
 };
-var choiceBinding = (argument, choices, labels) => ({
+var choiceBinding = (argument, choices, labels) => fixedChoiceBinding({
 	argument,
 	schemaBundle: fixedInputSchemaBundle(argument),
-	control: {
-		kind: "enum",
-		label: argument,
-		choices: choices.map((value) => ({
-			value,
-			label: labels[value] ?? value
-		}))
-	},
-	read: literalString,
-	encode(value) {
-		if (typeof value !== "string" || !choices.includes(value)) throw new TypeError(`Unsupported ${argument}.`);
-		return value;
-	},
-	validateCandidate(value) {
-		return typeof value === "string" && choices.includes(value) ? [] : [{
-			path: `/inputs/${argument}`,
-			message: `Unsupported ${argument}.`
-		}];
-	}
+	label: argument,
+	choices: choices.map((value) => ({
+		value,
+		label: labels[value] ?? value
+	}))
 });
 var literalAt = (snapshot, name) => {
 	const slot = snapshot.arguments[name];
