@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-named-functions",
-  "version": "0.32.0",
+  "version": "0.32.1",
   "description": "Named, JSON-in/JSON-out functions for TurboWarp that can be called by name, synchronously or asynchronously, and exported as tools.",
   "author": {
     "name": "Hiroya Kubo",
@@ -68,7 +68,7 @@
     "check:module": "node scripts/check-bundle-module.ts"
   },
   "dependencies": {
-    "@kubohiroya/turbowarp-runtime-adapter": "^0.7.2"
+    "@kubohiroya/turbowarp-runtime-adapter": "^0.8.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
