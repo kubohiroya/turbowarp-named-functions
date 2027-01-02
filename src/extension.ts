@@ -325,10 +325,11 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     }
     this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
       opcode: this.inProject(CALL_WITH_INPUTS_OPCODE),
-      callBlocks: (targetId) => {
+      opcodes: [this.inProject(CALL_WITH_INPUTS_OPCODE), this.inProject(START_WITH_INPUTS_OPCODE)],
+      callBlocks: (targetId, opcode = this.inProject(CALL_WITH_INPUTS_OPCODE)) => {
         const target = this.runtime.getTargetById?.(targetId);
         // An editor tells these apart by their names. The calls of those with an id follow by themselves.
-        return target ? this.callShapes(target).filter(({id}) => id === undefined).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
+        return target ? this.callShapes(target).filter(({id}) => id === undefined).map((shape) => this.toCallBlock(this.withInputs(opcode), shape)) : [];
       },
       renamedArguments: (name, before, after) => this.argumentRenames.find(name, before, after)
     });

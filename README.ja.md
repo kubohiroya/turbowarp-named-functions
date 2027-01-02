@@ -61,7 +61,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.36.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.36.1
 ```
 
 ## クイックスタート
@@ -650,7 +650,7 @@ Scratchのリストを、配列を受け取るブロックに渡せるJSON配列
 
 ### `start add a [ARG1] b [ARG2]`
 
-引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。固有IDを持つ関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の名前や引数を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`start function`と同じです。
+引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の引数の変更に合わせるのは、TurboWarp Plus Editorだけです。それ以外は`start function`と同じです。
 
 | 項目 | 値 |
 |---|---|
@@ -1262,12 +1262,12 @@ EXTENSION_LOADER_PATH=/path/to/turbowarp-extension-loader pnpm test
 
 編集中のスプライトから呼べる関数ごとに、引数の差し込み口を持つ `call` ブロックがパレットに並びます。`a` と `b` を受け取る関数 `add` なら `call add a [ ] b [ ]` となり、変数や計算のブロックをそれぞれの差し込み口に入れられます。ほかの呼び出しブロックは、これまで通り使えます。
 
-待たずに開始する `start add a [ ] b [ ]` も、同じ関数の分が並びます。次の説明は、作り直しの口（`call-blocks/v1`）とTurboWarp Plus Editorによる作り直しを除いて、このブロックにも当てはまります。
+待たずに開始する `start add a [ ] b [ ]` も、同じ関数の分が並びます。次の説明は、このブロックにも当てはまります。
 
 - 並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数の差し込み口には、関数の値か関数名を入れます。それ以外の関数には `call function` を使ってください。
 - 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。
 - 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。[固有IDを持つ関数](#関数を作る)では、名前と引数の変更に、この拡張がどちらのエディターでも合わせます。固有IDのない関数の引数を変えると、TurboWarp Plus Editor（code-viewsの`./named-call-alignment`）が、全スプライトの置いたブロックを作り直します。同じ名前の引数の中身は引き継ぎ、消えた引数に差し込んでいたブロックは呼び出しの横に残します。固有IDのない関数を本家のTurboWarpで変えたときと、その関数名を変えたときは、置いたブロックは変わりません。合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
-- エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。`renamedArguments(functionName, before, after)` は、引数の名前の一覧が`before`から`after`に変わったときに、改名された引数の古い名前と新しい名前の組を返します。
+- エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。`opcodes`は`call`と`start`のブロックの保存時のopcodeの一覧で、`callBlocks(targetId, opcode)`はそのうちの1種類のブロックを返します。`renamedArguments(functionName, before, after)` は、引数の名前の一覧が`before`から`after`に変わったときに、改名された引数の古い名前と新しい名前の組を返します。
 - ほかの拡張は、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]` から関数を読み、呼び出します。`resolve(callee, targetId)` は関数のスクリプトの場所と引数を返し、`argumentName(block, blocks)` と `returnOpcode` は引数とreturnのブロックを見分けます。`callResult(callee, args, targetId, {signal, onThread})` は、スクリプトが動いていなくても、そのスプライトのスクリプトと同じように関数を呼び、`{ok: true, value}` か `{ok: false, code, message}` を返します。失敗の `code` は `NO_TARGET`、`NOT_FOUND`、`AMBIGUOUS_NAME`、`OUT_OF_SCOPE`、`INVALID_ARGUMENTS`、`INVALID_RETURN`、`CALL_FAILED`（関数の中のブロックが例外を投げた）、`THROWN`（`throw error` で終わった）、`CANCELLED`（途中で止められた）、`TIMEOUT` のどれかです。`signal` で中断すると、その関数が終わりを待っている関数も止まります。`onThread` には、関数の最初のブロックが動く前に、関数を実行するスレッドを知らせます。0.29.1までの `call` は廃止しました。`adopt(promise)` は、`await` で待てる参照を作ります。
 - `try`は、ほかの拡張のブロックが投げたエラーと、失敗したPromiseを受け取ります。失敗を自分で処理する拡張は、ブロックが失敗したときに `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/errors/v1')]?.catches(util.thread)` を調べます。`true`なら、失敗を記録も表示もせず、エラーを投げます（非同期なら拒否します）。エラーの文字列の`code`は、`caught error`が返すコードになります。`@kubohiroya/turbowarp-runtime-adapter/ports` 0.8.4の`catchesErrors`が同じことをします。失敗したときの動作を作品が選べるブロックは、「止める」のときだけ調べてください。
 - ほかの拡張は、配列のブロックを自分のブロックとして並べられます。口は `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]` です。`run(opcode, args, util)` はブロックをこの拡張で実行し、`menu(name, targetId)` は関数やリストの一覧を返します。`adopt(opcodeOf)` を呼ぶと、そのブロックの呼び出しも一緒にコンパイルし、関数の改名に追従し、繰り返しの項目を無名関数が覚えます。戻り値の関数で元に戻します。引き受けた拡張がある間、この拡張のパレットには配列のブロックを出しません。

@@ -3,7 +3,7 @@
 // Description: Named JSON functions that scripts can call by name, synchronously or asynchronously.
 // By: Hiroya Kubo
 // License: MPL-2.0
-// Version: 0.36.0
+// Version: 0.36.1
 // Package: @kubohiroya/turbowarp-named-functions
 // Repository: https://github.com/kubohiroya/turbowarp-named-functions
 
@@ -5926,8 +5926,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"dynamic": true,
 			"text": "start add a [ARG1] b [ARG2]",
-			"description": "Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of a function with a unique id as that block does. For a function without an id, replace placed blocks with new ones from the palette when its name or arguments change. Otherwise the same as `start function`.",
-			"descriptionJa": "引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。固有IDを持つ関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の名前や引数を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`start function`と同じです。",
+			"description": "Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of the function as that block does, in TurboWarp Plus Editor also for a function without an id. Otherwise the same as `start function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の引数の変更に合わせるのは、TurboWarp Plus Editorだけです。それ以外は`start function`と同じです。",
 			"arguments": {
 				"ARG1": {
 					"type": "NUMBER",
@@ -7460,9 +7460,10 @@ var NamedFunctionsExtension = class {
 		}
 		this.withdrawCallBlocks = offerCallBlocks(this.runtime, {
 			opcode: this.inProject(CALL_WITH_INPUTS_OPCODE),
-			callBlocks: (targetId) => {
+			opcodes: [this.inProject(CALL_WITH_INPUTS_OPCODE), this.inProject(START_WITH_INPUTS_OPCODE)],
+			callBlocks: (targetId, opcode = this.inProject(CALL_WITH_INPUTS_OPCODE)) => {
 				const target = this.runtime.getTargetById?.(targetId);
-				return target ? this.callShapes(target).filter(({ id }) => id === void 0).map((shape) => this.toCallBlock(callBlockDefinition, shape)) : [];
+				return target ? this.callShapes(target).filter(({ id }) => id === void 0).map((shape) => this.toCallBlock(this.withInputs(opcode), shape)) : [];
 			},
 			renamedArguments: (name, before, after) => this.argumentRenames.find(name, before, after)
 		});

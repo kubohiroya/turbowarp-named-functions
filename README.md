@@ -65,7 +65,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.36.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.36.1
 ```
 
 Standalone bundle:
@@ -662,7 +662,7 @@ Reports a Scratch list as a JSON array, for the blocks that take an array. Items
 
 ### `start add a [ARG1] b [ARG2]`
 
-Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of a function with a unique id as that block does. For a function without an id, replace placed blocks with new ones from the palette when its name or arguments change. Otherwise the same as `start function`.
+Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of the function as that block does, in TurboWarp Plus Editor also for a function without an id. Otherwise the same as `start function`.
 
 | Property | Value |
 |---|---|
@@ -1306,12 +1306,12 @@ The hat that "Make a function" makes is a definition with its arguments in it as
 
 The palette shows a `call` block for each function the edited sprite can call, with one input per argument. For a function `add` with `a` and `b` it is `call add a [ ] b [ ]`, and a variable or an operator can be plugged into each input. The other call blocks are unchanged.
 
-The same functions have a block that starts them without waiting, `start add a [ ] b [ ]`. What follows holds for it too, except that it is not in `call-blocks/v1` and TurboWarp Plus Editor does not make it again.
+The same functions have a block that starts them without waiting, `start add a [ ] b [ ]`. What follows holds for it too.
 
 - A function gets a block when every argument is required and has one of the types number, integer, string, boolean, or function. The input for a function takes a function value or a name. For any other function, use `call function`.
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). For a [function with an id](#making-a-function), this extension makes the calls follow its name and arguments in both editors. When the arguments of a function without an id change, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. For a function without an id, on stock TurboWarp and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
-- An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
+- An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `opcodes` lists the saved opcodes of the `call` and `start` blocks, and `callBlocks(targetId, opcode)` gives the blocks of one of them. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
 - Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (one of its blocks threw), `THROWN` (it ended with `throw error`), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
 - `try` catches what a block of another extension throws, and its rejected promise. An extension that handles its failures itself asks `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/errors/v1')]?.catches(util.thread)` when a block fails. If it is `true`, throw the error (or reject) and report nothing. A string `code` on the error becomes the code that `caught error` reports. `catchesErrors` of `@kubohiroya/turbowarp-runtime-adapter/ports` 0.8.4 does this. If the block lets the project choose what a failure does, ask only where the choice is to stop.
 - Another extension can offer the blocks for arrays as its own through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]`. `run(opcode, args, util)` runs a block here, `menu(name, targetId)` lists functions or lists, and `adopt(opcodeOf)` makes calls in its blocks compile, follow renamed functions, and keep the item of a loop. It returns a function that undoes this. While an extension has adopted them, this palette leaves these blocks out.

@@ -9,11 +9,16 @@ export interface CallBlocksPort {
     /** Opcode of the blocks as saved in a project, with the extension id. */
     readonly opcode: string;
     /**
+     * Every kind of block with one input per argument: `opcode`, and the blocks that start a function without waiting.
+     * Missing in versions before 0.36.1.
+     */
+    readonly opcodes?: readonly string[];
+    /**
      * The `mutation.blockInfo` of a new block for every function that scripts of this sprite or stage
      * can call. A function whose arguments a block cannot express yet, or whose definition is broken
-     * at the moment, is left out.
+     * at the moment, is left out. `opcode` is one of `opcodes`, and that of the port when left out.
      */
-    callBlocks(targetId: string): Record<string, unknown>[];
+    callBlocks(targetId: string, opcode?: string): Record<string, unknown>[];
     /**
      * The old and new name of each argument that was renamed when the arguments of a function changed from
      * `before` to `after`, so what a placed block holds for it can stay. Missing in versions before 0.16.0.
