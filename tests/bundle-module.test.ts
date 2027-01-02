@@ -32,7 +32,7 @@ function makeHost(label: string, language?: string) {
   const register = vi.fn();
   const scratch = {
     extensions: {unsandboxed: true, register, projectOpcode: inBundle},
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop', XML: 'xml'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop', CONDITIONAL: 'conditional', XML: 'xml'},
     ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
     Cast: {
       toString: (value: unknown) => String(value),

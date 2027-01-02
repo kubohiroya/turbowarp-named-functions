@@ -64,7 +64,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.33.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.34.0
 ```
 
 Standalone bundle:
@@ -292,6 +292,35 @@ Skips the rest of the blocks in the innermost loop around this block and goes on
 |---|---|
 | Type | Command |
 | Opcode | `continueLoop` |
+
+### `try / if it fails`
+
+Runs the upper blocks. As soon as `throw error` runs in them, or a block of this extension that calls a function or awaits a result fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. Failures of other blocks, and of other extensions, are not caught. A script that holds this block runs without the compiler, so it is slower.
+
+| Property | Value |
+|---|---|
+| Type | Block with several branches |
+| Opcode | `tryCatch` |
+
+### `throw error [VALUE]`
+
+Skips everything up to the `try` around it, also one in a script that waits for this function. VALUE is text or JSON. An object can have a `message` and a `code`, as in {"code":"EMPTY","message":"The box is empty"}. When no `try` is around it, this script ends, and `last function error` has the message; in a function, the call then reports empty text, and its script goes on. To throw a caught error again, give this block the `value` of `caught error`.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `throwError` |
+| `VALUE` | String, default: `Something went wrong` |
+
+### `caught error [PART]`
+
+In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `caughtError` |
+| `PART` | String, default: `message`, choices: `message` (message), `code` (code), `value` (value) |
 
 ### `function [FUNCTION]`
 
@@ -711,6 +740,7 @@ Reports the most recent function error, or an empty string.
 | A return value does not match RETURNS | The call fails; `last function error` reports the expected type and JSON path. Ending without `return` is checked as `null`. |
 | The script ends without `return` | The result is empty (`null`). |
 | Something stops the script of a function before it ends, such as `stop other scripts in sprite` | The call fails: the result is empty, and `last function error` says `Function f was stopped.` The functions that it waits for go on. |
+| `throw error` runs in a function without a `try` around it | The function ends there and the call fails. If a script that waits for it has a `try` around its call, the error goes there, and the functions in between end. Otherwise the result is empty, `last function error` has the message, and the calling script goes on. |
 | A clone is deleted while it waits for a function | The function stops too, also one for all sprites, with the functions that it waits for. Functions that were only started go on. |
 | A function never finishes, such as one that calls itself without an end | It goes on, without a time limit, until the project is stopped. The stage keeps being redrawn and the stop button works. |
 | More than 8 started calls at once | Further `start function` calls wait for a free slot. Calls started inside a function are not counted, so a function can start others and await them. |

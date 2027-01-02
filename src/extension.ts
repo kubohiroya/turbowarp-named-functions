@@ -19,6 +19,7 @@ import {
   type DefinitionValues
 } from './definition-block.js';
 import {leaveLoop} from './loop-control.js';
+import {catchError, caughtPart, enterTry, findTry, ThrownError} from './try-catch.js';
 import {deepEqual, readItem, shallowEqual} from './equality.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
@@ -60,7 +61,7 @@ import {CallFailure, resultOf} from './call-result.js';
 import {readFunctionRef, type FunctionRef} from './function-reference.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, RuntimeThread} from './runtime-types.js';
 
-type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP';
+type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP' | 'CONDITIONAL';
 type ArgumentTypeName = 'STRING' | 'NUMBER' | 'BOOLEAN';
 
 interface DefinitionArgument {
@@ -146,7 +147,13 @@ const ITEM_CALLS: Record<string, {operation?: ArrayOperation; test?: boolean}> =
   arrayForEach: {operation: 'forEach'}
 };
 
-const LOOP_CONTROL_OPCODES: ReadonlySet<string> = new Set(['breakLoop', 'continueLoop']);
+/** Blocks that change the stack of their script, which only the interpreter has. */
+const INTERPRETED_OPCODES: ReadonlySet<string> = new Set(['breakLoop', 'continueLoop', 'tryCatch']);
+/** `Thread.STATUS_*` of the VM. */
+const RUNNING = 0;
+const PROMISE_WAIT = 1;
+/** For a block whose script goes on elsewhere. */
+const never = (): Promise<never> => new Promise(() => undefined);
 const ITEM_OPCODES: ReadonlySet<string> = new Set(ITEM_BLOCKS);
 
 const PALETTE_REFRESH_DELAY_MS = 100;
@@ -194,6 +201,11 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly error = {last: ''};
   /** The loops each script is inside, innermost last. */
   private readonly itemLoops = new WeakMap<object, ItemLoop[]>();
+  /**
+   * Errors on their way to a `try` in a script further out, and the script each comes to next. Looking for the `try`
+   * again at each function would take long.
+   */
+  private readonly passedOn = new WeakMap<Error, RuntimeThread>();
   private readonly givenScratch: ScratchApi | undefined;
   /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
   private get scratch(): ScratchApi {
@@ -387,7 +399,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       moreMenus,
       functionMenu: {opcode: this.inProject(`${extensionConfig.id}_menu_functionValues`), field: 'functionValues'},
       resolve: (name, caller) => this.functions.resolve(name, caller),
-      error: this.error
+      error: this.error,
+      passOn: (thread, error) => thread !== undefined && this.passOn(thread, error)
     });
     this.upgradeHats();
     this.runtime.on('PROJECT_LOADED', this.upgradeHats);
@@ -462,7 +475,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const japanese = isJapanese(this.scratch);
     const made = (opcode: string): Record<string, unknown>[] => {
       const block = blockDefinitions.find((one) => one.opcode === opcode)!;
-      if (LOOP_CONTROL_OPCODES.has(opcode)) return this.withoutCompiler(this.toScratchBlock(block));
+      if (INTERPRETED_OPCODES.has(opcode)) return this.withoutCompiler(this.toScratchBlock(block));
       if (!block.dynamic) return [this.toScratchBlock(block)];
       return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
     };
@@ -592,11 +605,81 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private leaveLoop(how: 'break' | 'continue', util?: Util): void {
     this.guard(undefined, () => {
       const thread = util?.thread;
-      const left = leaveLoop(thread, how, this.itemOpcodes('forEachItem'))?.[ITEM_LOOP] as ItemLoop | undefined;
-      // The loop does not run again to do this itself.
-      const running = thread && this.itemLoops.get(thread);
-      if (left && running) running.length = left.depth;
+      const left = leaveLoop(thread, how, this.itemOpcodes('forEachItem'));
+      if (thread && left) this.endItemLoops(thread, [left]);
     });
+  }
+
+  /** These blocks do not run again to do this themselves. */
+  private endItemLoops(thread: RuntimeThread, states: readonly Record<string, unknown>[]): void {
+    const outermost = states.find((state) => ITEM_LOOP in state)?.[ITEM_LOOP] as ItemLoop | undefined;
+    const running = this.itemLoops.get(thread);
+    if (outermost && running) running.length = outermost.depth;
+  }
+
+  // ---- errors -------------------------------------------------------------------------------
+
+  public tryCatch(_args: Args, util: Util): void {
+    if (util.stackFrame) util.startBranch?.(enterTry(util.stackFrame), false);
+  }
+
+  public throwError(args: Args, util?: Util): void {
+    const thread = util?.thread;
+    const error = new ThrownError(parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
+    if (!thread) return;
+    const at = findTry(thread);
+    if (at >= 0) this.catchAt(thread, at, error);
+    else if (!this.passOn(thread, error) && !this.functions.failFrom(thread, error)) this.error.last = error.message;
+  }
+
+  public caughtError(args: Args, util?: Util): string | number | boolean {
+    return this.guard('', () => toScratchValue(caughtPart(util?.thread, this.scratch.Cast.toString(args.PART))));
+  }
+
+  private catchAt(thread: RuntimeThread, at: number, error: unknown): void {
+    this.endItemLoops(thread, catchError(thread, at, error));
+    this.error.last = '';
+  }
+
+  /** When a script that waits for this one has a `try`, ends this one with the error. */
+  private passOn(thread: RuntimeThread, error: Error): boolean {
+    const next = this.functions.callerOf(thread);
+    if (!next) return false;
+    if (this.passedOn.get(error) !== thread) {
+      let caller: RuntimeThread | undefined = next;
+      while (caller && findTry(caller) < 0) caller = this.functions.callerOf(caller);
+      if (!caller) return false;
+    }
+    this.passedOn.set(error, next);
+    return this.functions.failFrom(thread, error);
+  }
+
+  /**
+   * What a block reports whose call failed. A script without a `try` around the block goes on with empty text.
+   * `waited` tells that the script waits for the block already.
+   */
+  private failed(thread: RuntimeThread | undefined, reason: unknown, waited: boolean): '' | Promise<never> {
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    if (thread && !thread.isKilled) {
+      if (findTry(thread) >= 0) {
+        const goOn = () => {
+          // The project or the script may have been stopped meanwhile.
+          const at = findTry(thread);
+          if (thread.isKilled || thread.status !== PROMISE_WAIT || at < 0) return;
+          this.catchAt(thread, at, error);
+          if (!waited) this.functions.wake(thread);
+          thread.status = RUNNING;
+        };
+        // The VM is still in the middle of the block, and leaves it only for a promise.
+        if (waited) goOn();
+        else queueMicrotask(goOn);
+        return never();
+      }
+      if (this.passOn(thread, error)) return waited ? never() : '';
+    }
+    // Other scripts share the last error, and this one is over.
+    if (!thread?.isKilled) this.error.last = messageOf(error);
+    return '';
   }
 
   // ---- calls --------------------------------------------------------------------------------
@@ -871,25 +954,25 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     });
   }
 
-  public async awaitResult(args: Args): Promise<string | number | boolean> {
+  public async awaitResult(args: Args, util?: Util): Promise<string | number | boolean> {
+    const thread = util?.thread;
     try {
       const result = await this.functions.await(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
       this.error.last = '';
       return toScratchValue(result);
     } catch (error) {
-      this.error.last = messageOf(error);
-      return '';
+      return this.failed(thread, error, true);
     }
   }
 
-  public async awaitAll(args: Args): Promise<string> {
+  public async awaitAll(args: Args, util?: Util): Promise<string> {
+    const thread = util?.thread;
     try {
       const results = await this.functions.awaitAll(parseJsonOrText(this.scratch.Cast.toString(args.PROMISES)));
       this.error.last = '';
       return JSON.stringify(results);
     } catch (error) {
-      this.error.last = messageOf(error);
-      return '';
+      return this.failed(thread, error, true);
     }
   }
 
@@ -1117,18 +1200,13 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       this.error.last = '';
       return toScratchValue(result);
     };
-    const fail = (error: unknown) => {
-      // Other scripts share the last error, and this one is over.
-      if (!thread?.isKilled) this.error.last = messageOf(error);
-      return '';
-    };
     try {
       const outcome = call();
       if (outcome.state === 'fulfilled') return succeed(outcome.value);
-      if (outcome.state === 'rejected') return fail(outcome.error);
-      return outcome.promise.then(succeed, fail);
+      if (outcome.state === 'rejected') return this.failed(thread, outcome.error, false);
+      return outcome.promise.then(succeed, (error: unknown) => this.failed(thread, error, true));
     } catch (error) {
-      return fail(error);
+      return this.failed(thread, error, false);
     }
   }
 
@@ -1325,6 +1403,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       )
     };
     if (block.blockType === 'HAT') scratchBlock.isEdgeActivated = false;
+    // One text for each script that the block holds.
+    if (block.blockType === 'CONDITIONAL') scratchBlock.text = String(scratchBlock.text).split('\n');
     if (block.disableMonitor) scratchBlock.disableMonitor = true;
     if (block.branchCount !== undefined) scratchBlock.branchCount = block.branchCount;
     if (block.shape === 'square') scratchBlock.blockShape = SQUARE_BLOCK_SHAPE;
@@ -1337,7 +1417,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
    * commands. The editor takes the last, which is the real one.
    */
   private withoutCompiler(block: Record<string, unknown>): Record<string, unknown>[] {
-    return [{...block, blockType: this.scratch.BlockType.REPORTER, hideFromPalette: true, disableMonitor: true}, block];
+    return [{opcode: block.opcode, arguments: {}, text: block.opcode, blockType: this.scratch.BlockType.REPORTER, hideFromPalette: true, disableMonitor: true}, block];
   }
 
   private menuText(text: string): string {

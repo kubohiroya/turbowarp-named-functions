@@ -232,7 +232,7 @@ describe.skipIf(!vmPath).each(cases)(
     /** Clicks the green flag and counts the frames until the script has finished. */
     async function run(expression: Node, {frames: slow = [], uncompilable = [], compileFunctions, stopAfter}: RunOptions = {}) {
       vi.stubGlobal('Scratch', {
-        BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop'},
+        BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop', CONDITIONAL: 'conditional'},
         ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
         Cast: {toString: String, toNumber: Number, toBoolean: Boolean},
         translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)

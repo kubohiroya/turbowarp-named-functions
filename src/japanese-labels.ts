@@ -20,6 +20,9 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   returnValue: '[VALUE] を返す',
   breakLoop: '繰り返しを抜ける',
   continueLoop: '次の回へ進む',
+  tryCatch: '試す\n失敗したら',
+  throwError: 'エラー [VALUE] を投げる',
+  caughtError: '受け取ったエラーの [PART]',
   callFunction: '関数 [NAME] を引数 [ARGS] で呼び出す',
   callFunctionFromMenu: '[FUNCTION] を引数 [ARGS] で呼び出す',
   mapList: '[LIST] の各項目を [FUNCTION] で変換する',
@@ -63,6 +66,9 @@ export const japaneseMenuTexts: Readonly<Record<string, string>> = {
   'this sprite only': 'このスプライトのみ',
   'all at once': '一気に',
   'frame by frame': '画面を更新しながら',
+  message: 'メッセージ',
+  code: 'コード',
+  value: '値',
   '(no functions)': '（関数がありません）',
   '(no lists)': '（リストがありません）'
 };

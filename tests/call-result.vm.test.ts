@@ -140,7 +140,7 @@ describe.skipIf(!vmPath).each(cases)('callResult on a real VM (execution port: $
 
   beforeEach(async () => {
     vi.stubGlobal('Scratch', {
-      BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop'},
+      BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop', CONDITIONAL: 'conditional'},
       ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
       Cast: {toString: String, toNumber: Number, toBoolean: Boolean},
       translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)

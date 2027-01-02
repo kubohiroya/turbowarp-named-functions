@@ -1320,6 +1320,21 @@ var FunctionDispatcher = class {
 		if (!invocation) throw new Error("return can only be used inside a running function.");
 		this.settleWithValue(invocation, value);
 	}
+	/** The script that waits for the function that this thread runs. */
+	callerOf(thread) {
+		return this.byThread.get(thread)?.blockedCaller;
+	}
+	/** Ends the script with an error, which its call reports. False when no call waits for it. */
+	failFrom(thread, error) {
+		const invocation = this.byThread.get(thread);
+		if (invocation) this.settle(invocation, error);
+		if (!thread.isKilled) this.runtime._stopThread?.(thread);
+		return invocation !== void 0;
+	}
+	/** Lets a function go on in this frame, which does so as soon as its thread is no longer waiting. */
+	wake(thread) {
+		this.wakeCaller(thread);
+	}
 	cancelAll(reason) {
 		this.nextFrame = [];
 		for (const invocation of [...this.running]) this.settle(invocation, new CallFailure("CANCELLED", reason));
@@ -1405,7 +1420,7 @@ var FunctionDispatcher = class {
 		}
 	}
 	/** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
-	wakeCaller({ waitingCaller }) {
+	wakeCaller(waitingCaller) {
 		if (!this.port || !waitingCaller || this.byThread.get(waitingCaller)?.runMode !== "instant") return;
 		if (waitingCaller.status === RUNNING) return;
 		this.resumable.push(waitingCaller);
@@ -1504,7 +1519,7 @@ var FunctionDispatcher = class {
 			};
 			invocation.resolve(value);
 		}
-		this.wakeCaller(invocation);
+		this.wakeCaller(invocation.waitingCaller);
 	}
 	settleWithValue(invocation, value) {
 		if (invocation.returnSchema !== void 0) {
@@ -1728,6 +1743,15 @@ var NamedFunctionsImpl = class {
 	}
 	returnFrom(thread, value) {
 		this.dispatcher.returnFrom(thread, value);
+	}
+	callerOf(thread) {
+		return this.dispatcher.callerOf(thread);
+	}
+	failFrom(thread, error) {
+		return this.dispatcher.failFrom(thread, error);
+	}
+	wake(thread) {
+		this.dispatcher.wake(thread);
 	}
 	cancelAll(reason) {
 		this.dispatcher.cancelAll(reason);

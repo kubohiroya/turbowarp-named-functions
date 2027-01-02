@@ -9,7 +9,7 @@ const ID = 'kubohiroyanamedfunctions';
 type Json = Record<string, unknown>;
 
 export type Block = {
-  op: string; inputs?: Record<string, string | Block>; fields?: Record<string, [string, string | null]>; body?: Block[]; mutation?: Json;
+  op: string; inputs?: Record<string, string | Block>; fields?: Record<string, [string, string | null]>; body?: Block[]; otherwise?: Block[]; mutation?: Json;
 };
 export const own = (opcode: string, inputs: Block['inputs'] = {}, fields: Block['fields'] = {}): Block => ({op: `${ID}_${opcode}`, inputs, fields});
 export const each = (LIST: string | Block, ...body: Block[]): Block => ({...own('forEachItem', {LIST}), body});
@@ -39,7 +39,7 @@ export async function runOnVm(
 ): Promise<unknown[]> {
   const blocks: Record<string, Json> = {};
   let count = 0;
-  const add = ({op, inputs = {}, fields = {}, body, mutation}: Block, parent: string | null): string => {
+  const add = ({op, inputs = {}, fields = {}, body, otherwise, mutation}: Block, parent: string | null): string => {
     const id = `b${count++}`;
     const saved: Json = {};
     blocks[id] = {
@@ -49,6 +49,7 @@ export async function runOnVm(
       saved[name] = typeof input === 'string' ? [1, [10, input]] : [3, add(input, id), [10, '']];
     }
     if (body) saved.SUBSTACK = [2, stack(body, id)];
+    if (otherwise) saved.SUBSTACK2 = [2, stack(otherwise, id)];
     return id;
   };
   const stack = (list: Block[], parent: string | null): string => {
