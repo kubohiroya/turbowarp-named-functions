@@ -38,7 +38,6 @@ export declare const functionTexts: (japanese: boolean) => {
     taken: (name: string) => string;
     emptyParameter: string;
     takenParameter: (name: string) => string;
-    call: readonly ["関数", "を呼び出す"];
     define: readonly ["関数", "引数"];
     stage: string;
     within: (owner: string, name: string) => string;
@@ -71,7 +70,6 @@ export declare const functionTexts: (japanese: boolean) => {
     taken: (name: string) => string;
     emptyParameter: string;
     takenParameter: (name: string) => string;
-    call: readonly ["call", ""];
     define: readonly ["function", "arguments"];
     stage: string;
     within: (owner: string, name: string) => string;

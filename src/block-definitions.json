@@ -855,6 +855,24 @@
       }
     },
     {
+      "opcode": "startFunctionWithInputs",
+      "blockType": "REPORTER",
+      "dynamic": true,
+      "text": "start add a [ARG1] b [ARG2]",
+      "description": "Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of a function with a unique id as that block does. For a function without an id, replace placed blocks with new ones from the palette when its name or arguments change. Otherwise the same as `start function`.",
+      "descriptionJa": "引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。固有IDを持つ関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の名前や引数を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`start function`と同じです。",
+      "arguments": {
+        "ARG1": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        },
+        "ARG2": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        }
+      }
+    },
+    {
       "opcode": "startFunction",
       "blockType": "REPORTER",
       "text": "start function [NAME] with [ARGS]",

@@ -8,9 +8,10 @@ import type { RuntimeTarget } from './runtime-types.js';
 type Info = Record<string, unknown>;
 type Renames = readonly (readonly [string, string])[];
 export interface FunctionEditorHost {
+    /** `calls` are the blocks with one input per argument, each with the words around the name of its function. */
     opcodes: {
         hat: string;
-        call: string;
+        calls: readonly string[];
         argument: string;
     };
     /** The menus that hold a function: the block and its field. */
@@ -24,7 +25,8 @@ export interface FunctionEditorHost {
     editedTarget(): RuntimeTarget | undefined;
     /** Every function of the project, and those that `target` can call. */
     functions(target?: RuntimeTarget): readonly FunctionDefinition[];
-    callInfo(shape: CallShape): Info;
+    callInfo(opcode: string, shape: CallShape): Info;
+    callWords(opcode: string): readonly [before: string, after: string];
     definitionBlock(values: DefinitionValues): DefinitionBlock;
 }
 export interface FunctionEditor {

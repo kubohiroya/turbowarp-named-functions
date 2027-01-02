@@ -2789,7 +2789,7 @@ var PALETTE = [
 		label: "Call and wait later",
 		labelJa: "始めて、あとで待つ",
 		opcodes: [
-			"startFunction",
+			"startFunctionWithInputs",
 			"awaitBranches",
 			"awaitedResult",
 			"awaitedError",
@@ -2806,6 +2806,7 @@ var PALETTE = [
 			"defineFunction",
 			"callFunction",
 			"callFunctionFromMenu",
+			"startFunction",
 			"functionArgument",
 			"functionArgumentsJson",
 			"isDefined"
@@ -3139,7 +3140,6 @@ var functionTexts = (japanese) => japanese ? {
 	taken: (name) => `「${name}」は、ここにもう定義されています。`,
 	emptyParameter: "引数の名前を入れてください。",
 	takenParameter: (name) => `引数「${name}」が2つあります。`,
-	call: ["関数", "を呼び出す"],
 	define: ["関数", "引数"],
 	stage: "ステージ",
 	within: (owner, name) => `${owner}：${name}`,
@@ -3178,7 +3178,6 @@ var functionTexts = (japanese) => japanese ? {
 	taken: (name) => `"${name}" is already defined here.`,
 	emptyParameter: "Enter a name for the argument.",
 	takenParameter: (name) => `There are two arguments "${name}".`,
-	call: ["call", ""],
 	define: ["function", "arguments"],
 	stage: "Stage",
 	within: (owner, name) => `${owner}: ${name}`,
@@ -3430,6 +3429,7 @@ function installFunctionEditor(blockly, host, document) {
 	const editor = blockly;
 	const { Blocks, Events, Xml, FieldDropdown, FieldImage } = editor;
 	const { opcodes } = host;
+	const isCall = (opcode) => opcodes.calls.includes(opcode);
 	/** The sprite whose blocks the workspace has. */
 	const shownTarget = () => host.editedTarget();
 	let lastGroup = "";
@@ -3585,7 +3585,7 @@ function installFunctionEditor(blockly, host, document) {
 		if (JSON.stringify(shape) === JSON.stringify(old)) return showLabel(block);
 		const kept = new Set(shape.parameters.map(({ input }) => input));
 		empty(block, old.parameters.flatMap(({ input }) => kept.has(input) ? [] : [input]));
-		change(block, host.callInfo(shape), showCall);
+		change(block, host.callInfo(block.type, shape), showCall);
 		for (const parameter of shape.parameters) if (!old.parameters.some(({ input }) => input === parameter.input)) fill(block, parameter.input, shadowOf(parameter));
 	};
 	const choose = (block, value) => {
@@ -3731,7 +3731,7 @@ function installFunctionEditor(blockly, host, document) {
 		const target = shownTarget();
 		const workspace = editor.getMainWorkspace();
 		for (const block of workspace.getAllBlocks()) {
-			if (block.type === opcodes.call && block.functionShown) {
+			if (isCall(block.type) && block.functionShown) {
 				const old = shapeOf(block);
 				const definition = byId.get(old?.id ?? "");
 				const shape = definition && callShapeOf(definition);
@@ -3748,7 +3748,7 @@ function installFunctionEditor(blockly, host, document) {
 			let changed = false;
 			const blocks = other.blocks._blocks;
 			for (const block of Object.values(blocks)) {
-				if (block.opcode === opcodes.call) {
+				if (isCall(block.opcode)) {
 					const old = readCallShape({ mutation: block.mutation }, void 0);
 					const definition = byId.get(old?.id ?? "");
 					const wanted = definition && callShapeOf(definition);
@@ -3816,8 +3816,8 @@ function installFunctionEditor(blockly, host, document) {
 			withItsCreation(shown, () => {
 				change(shown, host.definitionBlock(copy).info, showHat);
 				for (const inside of shown.getDescendants(false)) {
-					const shape = inside.type === opcodes.call ? shapeOf(inside) : null;
-					if (shape?.id === id) change(inside, host.callInfo({
+					const shape = isCall(inside.type) ? shapeOf(inside) : null;
+					if (shape?.id === id) change(inside, host.callInfo(inside.type, {
 						...shape,
 						id: copy.id,
 						name
@@ -3835,10 +3835,10 @@ function installFunctionEditor(blockly, host, document) {
 			blockInfo: host.definitionBlock(copy).info
 		};
 		for (const inside of everywhere ? Object.values(blocks) : descendantsOf(blocks, block)) {
-			const shape = inside.opcode === opcodes.call ? readCallShape({ mutation: inside.mutation }, void 0) : null;
+			const shape = isCall(inside.opcode) ? readCallShape({ mutation: inside.mutation }, void 0) : null;
 			if (shape?.id === id) inside.mutation = {
 				...inside.mutation,
-				blockInfo: host.callInfo({
+				blockInfo: host.callInfo(inside.opcode, {
 					...shape,
 					id: copy.id,
 					name
@@ -3859,10 +3859,10 @@ function installFunctionEditor(blockly, host, document) {
 		...given,
 		...wrap(given)
 	}));
-	extend(opcodes.call, (given) => ({ domToMutation(mutation) {
+	for (const opcode of opcodes.calls) extend(opcode, (given) => ({ domToMutation(mutation) {
 		if (!this.functionShown && !hasId(mutation, "namedFunction")) return given.domToMutation.call(this, mutation);
 		layOut(given, this, mutation, () => {
-			const { call: [before, after] } = host.texts();
+			const [before, after] = host.callWords(opcode);
 			const head = this.appendDummyInput(HEAD);
 			if (before) head.appendField(before);
 			head.appendField(chooser(this), FIELD);
@@ -3891,7 +3891,7 @@ function installFunctionEditor(blockly, host, document) {
 	} }));
 	const removeMenus = installCascadingMenus(blockly, (opcode, field) => {
 		const target = shownTarget();
-		return (opcode === opcodes.call && field === FIELD || host.menus.some((menu) => menu.opcode === opcode && menu.field === field)) && target ? functionGroups(host, target) : void 0;
+		return (isCall(opcode) && field === FIELD || host.menus.some((menu) => menu.opcode === opcode && menu.field === field)) && target ? functionGroups(host, target) : void 0;
 	});
 	const removeCopying = letArgumentsBeCopied(blockly, opcodes);
 	const note = (event) => {
@@ -3966,7 +3966,7 @@ function alignHidden(blocks, block, old, shape, host, removed) {
 	if (JSON.stringify(old) === JSON.stringify(shape)) return false;
 	block.mutation = {
 		...block.mutation,
-		blockInfo: host.callInfo(shape)
+		blockInfo: host.callInfo(block.opcode, shape)
 	};
 	const place = ({ name, type }, { id }) => JSON.stringify([
 		block.id,
@@ -5470,6 +5470,24 @@ var block_definitions_default = {
 			} }
 		},
 		{
+			"opcode": "startFunctionWithInputs",
+			"blockType": "REPORTER",
+			"dynamic": true,
+			"text": "start add a [ARG1] b [ARG2]",
+			"description": "Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of a function with a unique id as that block does. For a function without an id, replace placed blocks with new ones from the palette when its name or arguments change. Otherwise the same as `start function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。固有IDを持つ関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の名前や引数を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`start function`と同じです。",
+			"arguments": {
+				"ARG1": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				},
+				"ARG2": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
 			"opcode": "startFunction",
 			"blockType": "REPORTER",
 			"text": "start function [NAME] with [ARGS]",
@@ -6781,6 +6799,8 @@ var DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 var DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
 /** Opcode of the call blocks with one input per argument. */
 var CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
+/** Opcode of the blocks that start a function, with one input per argument. */
+var START_WITH_INPUTS_OPCODE = `${extensionConfig.id}_startFunctionWithInputs`;
 /** Opcode of the hat that shows the arguments of its function as blocks. */
 var DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
@@ -6794,6 +6814,7 @@ var AWAIT_BRANCHES_OPCODE = `${extensionConfig.id}_awaitBranches`;
 /** Every hat that defines a function. */
 var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
+var startBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "startFunctionWithInputs");
 /** What the hat in the palette defines. */
 var NO_ARGUMENTS = JSON.stringify({
 	type: "object",
@@ -6908,7 +6929,7 @@ var NamedFunctionsExtension = class {
 		this.makeEditorHost = () => ({
 			opcodes: {
 				hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
-				call: this.inProject(CALL_WITH_INPUTS_OPCODE),
+				calls: [this.inProject(CALL_WITH_INPUTS_OPCODE), this.inProject(START_WITH_INPUTS_OPCODE)],
 				argument: this.inProject(NAMED_ARGUMENT_OPCODE)
 			},
 			menus: [...blockDefinitions.flatMap(({ opcode, arguments: given }) => Object.entries(given).flatMap(([field, { menu }]) => menu !== void 0 && menuDefinitions[menu]?.items === "functionMenu" && !menuDefinitions[menu].acceptReporters ? [{
@@ -6929,7 +6950,8 @@ var NamedFunctionsExtension = class {
 					return [];
 				}
 			},
-			callInfo: (shape) => this.toCallBlock(callBlockDefinition, shape),
+			callInfo: (opcode, shape) => this.toCallBlock(this.withInputs(opcode), shape),
+			callWords: (opcode) => this.callWords(this.withInputs(opcode)),
 			definitionBlock: (values) => this.definitionBlock(values)
 		});
 		this.givenScratch = scratch;
@@ -7117,7 +7139,7 @@ var NamedFunctionsExtension = class {
 		const made = (opcode) => {
 			const block = blockDefinitions.find((one) => one.opcode === opcode);
 			if (!block.dynamic) return [this.toScratchBlock(block)];
-			return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
+			return block === callBlockDefinition || block === startBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
 		};
 		const heading = (text, textJa) => LABEL ? [{
 			blockType: LABEL,
@@ -7235,11 +7257,20 @@ var NamedFunctionsExtension = class {
 	}
 	/** One block per function, with an input for each argument. See `call-inputs.ts`. */
 	callFunctionWithInputs(args, util) {
-		return this.settleCall(util, () => {
-			const shape = readCallShape(args, util);
-			if (!shape) throw new Error("This call block does not say which function it calls.");
-			return this.functions.callNow(functionKey(shape), collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)), util?.thread ? { caller: util.thread } : {});
-		});
+		return this.settleCall(util, () => this.functions.callNow(...this.callWithInputs(args, util)));
+	}
+	/** As `startFunction`, with an input for each argument. */
+	startFunctionWithInputs(args, util) {
+		return this.guard("", () => JSON.stringify(this.functions.start(...this.callWithInputs(args, util))));
+	}
+	callWithInputs(args, util) {
+		const shape = readCallShape(args, util);
+		if (!shape) throw new Error("This call block does not say which function it calls.");
+		return [
+			functionKey(shape),
+			collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
+			util?.thread ? { caller: util.thread } : {}
+		];
 	}
 	/** Applies a function to every item of an array. See `array-functions.ts`. */
 	mapList(args, util) {
@@ -7702,13 +7733,22 @@ var NamedFunctionsExtension = class {
 			hideFromPalette: true
 		}, ...shapes.map((shape) => this.toCallBlock(block, shape))];
 	}
+	/** The definition of a block with one input per argument, by its opcode in the project. */
+	withInputs(opcode) {
+		return opcode === this.inProject(START_WITH_INPUTS_OPCODE) ? startBlockDefinition : callBlockDefinition;
+	}
+	/** What such a block says before and after the name of its function. */
+	callWords(block) {
+		const starts = block === startBlockDefinition;
+		return isJapanese(this.scratch) ? ["関数", starts ? "を開始する" : "を呼び出す"] : [this.scratch.translate(starts ? "start" : "call"), ""];
+	}
 	toCallBlock(block, shape) {
 		return {
 			opcode: block.opcode,
 			blockType: this.scratch.BlockType[block.blockType],
 			isDynamic: true,
 			disableMonitor: true,
-			text: isJapanese(this.scratch) ? callBlockText(shape, "関数", "を呼び出す") : callBlockText(shape, this.scratch.translate("call")),
+			text: callBlockText(shape, ...this.callWords(block)),
 			arguments: Object.fromEntries(shape.parameters.map(({ input, type }) => [input, type === "boolean" ? { type: this.scratch.ArgumentType.BOOLEAN } : type === "string" || type === "function" ? {
 				type: this.scratch.ArgumentType.STRING,
 				defaultValue: ""

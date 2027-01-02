@@ -107,6 +107,8 @@ export const DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 export const DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
 /** Opcode of the call blocks with one input per argument. */
 export const CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
+/** Opcode of the blocks that start a function, with one input per argument. */
+export const START_WITH_INPUTS_OPCODE = `${extensionConfig.id}_startFunctionWithInputs`;
 /** Opcode of the hat that shows the arguments of its function as blocks. */
 export const DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
@@ -120,6 +122,7 @@ export const AWAIT_BRANCHES_OPCODE = `${extensionConfig.id}_awaitBranches`;
 /** Every hat that defines a function. */
 export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
+const startBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'startFunctionWithInputs')!;
 
 /** What the hat in the palette defines. */
 const NO_ARGUMENTS = JSON.stringify({type: 'object', properties: {}, required: [], additionalProperties: false});
@@ -469,7 +472,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const made = (opcode: string): Record<string, unknown>[] => {
       const block = blockDefinitions.find((one) => one.opcode === opcode)!;
       if (!block.dynamic) return [this.toScratchBlock(block)];
-      return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
+      return block === callBlockDefinition || block === startBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
     };
     const heading = (text: string, textJa: string): Record<string, unknown>[] =>
       LABEL ? [{blockType: LABEL, text: japanese ? textJa : this.scratch.translate(text)}] : ['---' as unknown as Record<string, unknown>];
@@ -614,15 +617,22 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     args: Args,
     util?: Util
   ): string | number | boolean | Promise<string | number | boolean> {
-    return this.settleCall(util, () => {
-      const shape = readCallShape(args, util);
-      if (!shape) throw new Error('This call block does not say which function it calls.');
-      return this.functions.callNow(
-        functionKey(shape),
-        collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
-        util?.thread ? {caller: util.thread} : {}
-      );
-    });
+    return this.settleCall(util, () => this.functions.callNow(...this.callWithInputs(args, util)));
+  }
+
+  /** As `startFunction`, with an input for each argument. */
+  public startFunctionWithInputs(args: Args, util?: Util): string {
+    return this.guard('', () => JSON.stringify(this.functions.start(...this.callWithInputs(args, util))));
+  }
+
+  private callWithInputs(args: Args, util: Util | undefined): [name: string, args: unknown, options: {caller?: RuntimeThread}] {
+    const shape = readCallShape(args, util);
+    if (!shape) throw new Error('This call block does not say which function it calls.');
+    return [
+      functionKey(shape),
+      collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
+      util?.thread ? {caller: util.thread} : {}
+    ];
   }
 
   /** Applies a function to every item of an array. See `array-functions.ts`. */
@@ -969,7 +979,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   private readonly makeEditorHost = (): FunctionEditorHost => ({
     opcodes: {
-      hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE), call: this.inProject(CALL_WITH_INPUTS_OPCODE), argument: this.inProject(NAMED_ARGUMENT_OPCODE)
+      hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE), calls: [this.inProject(CALL_WITH_INPUTS_OPCODE), this.inProject(START_WITH_INPUTS_OPCODE)],
+      argument: this.inProject(NAMED_ARGUMENT_OPCODE)
     },
     menus: [
       ...blockDefinitions.flatMap(({opcode, arguments: given}) => Object.entries(given).flatMap(([field, {menu}]) =>
@@ -989,7 +1000,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         return [];
       }
     },
-    callInfo: (shape) => this.toCallBlock(callBlockDefinition, shape),
+    callInfo: (opcode, shape) => this.toCallBlock(this.withInputs(opcode), shape),
+    callWords: (opcode) => this.callWords(this.withInputs(opcode)),
     definitionBlock: (values) => this.definitionBlock(values)
   });
 
@@ -1194,15 +1206,26 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     ];
   }
 
+  /** The definition of a block with one input per argument, by its opcode in the project. */
+  private withInputs(opcode: string): BlockDefinition {
+    return opcode === this.inProject(START_WITH_INPUTS_OPCODE) ? startBlockDefinition : callBlockDefinition;
+  }
+
+  /** What such a block says before and after the name of its function. */
+  private callWords(block: BlockDefinition): [before: string, after: string] {
+    const starts = block === startBlockDefinition;
+    return isJapanese(this.scratch)
+      ? ['関数', starts ? 'を開始する' : 'を呼び出す']
+      : [this.scratch.translate(starts ? 'start' : 'call'), ''];
+  }
+
   private toCallBlock(block: BlockDefinition, shape: CallShape): Record<string, unknown> {
     return {
       opcode: block.opcode,
       blockType: this.scratch.BlockType[block.blockType],
       isDynamic: true,
       disableMonitor: true,
-      text: isJapanese(this.scratch)
-        ? callBlockText(shape, '関数', 'を呼び出す')
-        : callBlockText(shape, this.scratch.translate('call')),
+      text: callBlockText(shape, ...this.callWords(block)),
       arguments: Object.fromEntries(
         shape.parameters.map(({input, type}) => [
           input,

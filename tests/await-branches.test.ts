@@ -220,6 +220,23 @@ describe.skipIf(!vmPath).each([
     ])).toEqual(expect.arrayContaining(['meanwhile', 'later', 'later']));
   });
 
+  it('takes a function started with one input per argument', async () => {
+    const startWith = (name: string, type: string, value?: Input): Block => ({
+      ...own('startFunctionWithInputs', value === undefined ? {} : {ARG1: value}),
+      mutation: {tagName: 'mutation', children: [], blockInfo: {
+        opcode: 'startFunctionWithInputs', blockType: 'reporter', isDynamic: true, text: 'start', arguments: {},
+        namedFunction: {name, parameters: [{input: 'ARG1', name: 'v', type}]}
+      }}
+    });
+    expect(await run([
+      // Two in one statement, each with its own arguments.
+      log(own('awaitAll', {PROMISES: join('[', join(startWith('echo', 'number', '1'), join(',', join(startWith('echo', 'string', 'x'), ']'))))})),
+      awaiting(startWith('echo', 'string', join('a', 'b')), [log(result)]),
+      awaiting(startWith('broken', 'number', '1'), [log('never')], [log(reason)]),
+      awaiting(startWith('gone', 'number', '1'), [log('never')], [log(join('no ', own('awaitedError')))])
+    ])).toEqual(['[1,"x"]', 'ab', 'no luck', expect.stringMatching(/^no .*gone/)]);
+  });
+
   it('works in a function, where it can return and fail', async () => {
     const more = [
       define('wrap', awaiting(start('later'), [give(join('got ', result))], [give('never')]), log('never')),

@@ -623,6 +623,17 @@ Reports a Scratch list as a JSON array, for the blocks that take an array. Items
 | Opcode | `listAsArray` |
 | `NAME` | String, default: the first choice, choices: the lists this sprite can use |
 
+### `start add a [ARG1] b [ARG2]`
+
+Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of a function with a unique id as that block does. For a function without an id, replace placed blocks with new ones from the palette when its name or arguments change. Otherwise the same as `start function`.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `startFunctionWithInputs` |
+| `ARG1` | Number, default: `0` |
+| `ARG2` | Number, default: `0` |
+
 ### `start function [NAME] with [ARGS]`
 
 Starts a function without waiting and reports a promise reference as JSON text.
@@ -748,7 +759,7 @@ define load [url]
     fail with [no URL]
   return (...)
 
-await (start function [load] with [{"url":""}]), then
+await (start load url []), then
   say (awaited result)
 if it fails
   say (reason of the failure)      ← no URL
@@ -1249,6 +1260,8 @@ The hat that "Make a function" makes is a definition with its arguments in it as
 ## Call blocks with one input per argument
 
 The palette shows a `call` block for each function the edited sprite can call, with one input per argument. For a function `add` with `a` and `b` it is `call add a [ ] b [ ]`, and a variable or an operator can be plugged into each input. The other call blocks are unchanged.
+
+The same functions have a block that starts them without waiting, `start add a [ ] b [ ]`. What follows holds for it too, except that it is not in `call-blocks/v1` and TurboWarp Plus Editor does not make it again.
 
 - A function gets a block when every argument is required and has one of the types number, integer, string, boolean, or function. The input for a function takes a function value or a name. For any other function, use `call function`.
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.

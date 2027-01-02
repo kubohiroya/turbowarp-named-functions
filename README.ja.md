@@ -611,6 +611,17 @@ Scratchのリストを、配列を受け取るブロックに渡せるJSON配列
 | Opcode | `listAsArray` |
 | `NAME` | 文字列, 既定値: 最初の選択肢, 選択肢: このスプライトが使えるリスト |
 
+### `start add a [ARG1] b [ARG2]`
+
+引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。固有IDを持つ関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の名前や引数を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`start function`と同じです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `startFunctionWithInputs` |
+| `ARG1` | 数値, 既定値: `0` |
+| `ARG2` | 数値, 既定値: `0` |
+
 ### `start function [NAME] with [ARGS]`
 
 関数を待たずに開始し、Promiseへの参照をJSONテキストで返します。
@@ -753,6 +764,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `list [NAME] as array` | `リスト [NAME] の配列` |
 | `define my_function [ARG1] [ARG2]` | `関数 my_function [ARG1] [ARG2] を定義する` |
 | `call add a [ARG1] b [ARG2]` | `関数 add を呼び出す a [ARG1] b [ARG2]` |
+| `start add a [ARG1] b [ARG2]` | `関数 add を開始する a [ARG1] b [ARG2]` |
 | `start function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で開始する` |
 | `await [PROMISE], then / if it fails` | `[PROMISE] の結果を待ち、届いたら / 失敗したら` |
 | `awaited result` | `待った結果` |
@@ -798,7 +810,7 @@ define load [url]
     fail with [URL がありません]
   return (...)
 
-await (start function [load] with [{"url":""}]), then
+await (start load url []), then
   say (awaited result)
 if it fails
   say (reason of the failure)      ← URL がありません
@@ -1199,6 +1211,8 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 ## 引数ごとの差し込み口を持つ呼び出しブロック
 
 編集中のスプライトから呼べる関数ごとに、引数の差し込み口を持つ `call` ブロックがパレットに並びます。`a` と `b` を受け取る関数 `add` なら `call add a [ ] b [ ]` となり、変数や計算のブロックをそれぞれの差し込み口に入れられます。ほかの呼び出しブロックは、これまで通り使えます。
+
+待たずに開始する `start add a [ ] b [ ]` も、同じ関数の分が並びます。次の説明は、作り直しの口（`call-blocks/v1`）とTurboWarp Plus Editorによる作り直しを除いて、このブロックにも当てはまります。
 
 - 並ぶのは、引数がすべて必須で、それぞれの型が数値、整数、文字列、真偽値、関数のどれか1つの関数です。関数の差し込み口には、関数の値か関数名を入れます。それ以外の関数には `call function` を使ってください。
 - 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。

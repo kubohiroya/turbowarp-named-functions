@@ -6,6 +6,8 @@ export declare const DEFINE_FUNCTION_OPCODE: string;
 export declare const DEFINE_SCHEMA_OPCODE: string;
 /** Opcode of the call blocks with one input per argument. */
 export declare const CALL_WITH_INPUTS_OPCODE: string;
+/** Opcode of the blocks that start a function, with one input per argument. */
+export declare const START_WITH_INPUTS_OPCODE: string;
 /** Opcode of the hat that shows the arguments of its function as blocks. */
 export declare const DEFINE_WITH_ARGUMENTS_OPCODE: string;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
@@ -121,6 +123,9 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     callFunctionFromMenu(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     /** One block per function, with an input for each argument. See `call-inputs.ts`. */
     callFunctionWithInputs(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** As `startFunction`, with an input for each argument. */
+    startFunctionWithInputs(args: Args, util?: Util): string;
+    private callWithInputs;
     /** Applies a function to every item of an array. See `array-functions.ts`. */
     mapList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     filterList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
@@ -212,6 +217,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      * Without that, a project whose functions are not callable from the edited sprite could not run.
      */
     private toCallBlocks;
+    /** The definition of a block with one input per argument, by its opcode in the project. */
+    private withInputs;
+    /** What such a block says before and after the name of its function. */
+    private callWords;
     private toCallBlock;
     /** The hat for these values, with its argument blocks. A schema that cannot be read shows no arguments. */
     private definitionBlock;
