@@ -64,7 +64,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.32.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.33.0
 ```
 
 Standalone bundle:
@@ -274,6 +274,24 @@ Inside a function, returns a value and ends the script. JSON text is returned as
 | Type | Command |
 | Opcode | `returnValue` |
 | `VALUE` | String, default: `0` |
+
+### `break out of loop`
+
+Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `breakLoop` |
+
+### `continue with next round of loop`
+
+Skips the rest of the blocks in the innermost loop around this block and goes on with its next round, if there is one. Otherwise the same as `break out of loop`.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `continueLoop` |
 
 ### `function [FUNCTION]`
 

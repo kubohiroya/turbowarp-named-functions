@@ -108,6 +108,9 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     functionArgument(args: Args, util?: Util): string | number | boolean;
     functionArgumentsJson(_args: Args, util?: Util): string;
     returnValue(args: Args, util?: Util): void;
+    breakLoop(_args: Args, util?: Util): void;
+    continueLoop(_args: Args, util?: Util): void;
+    private leaveLoop;
     /**
      * Returns the result itself when the call settled while it was made (TurboWarp Plus VM), so the
      * calling script continues in the same step. Otherwise returns a promise and the script waits.
@@ -216,6 +219,12 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      */
     private toDefinitionBlocks;
     private toScratchBlock;
+    /**
+     * The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
+     * its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
+     * commands. The editor takes the last, which is the real one.
+     */
+    private withoutCompiler;
     private menuText;
 }
 export {};

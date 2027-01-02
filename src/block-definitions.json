@@ -284,6 +284,22 @@
       }
     },
     {
+      "opcode": "breakLoop",
+      "blockType": "COMMAND",
+      "text": "break out of loop",
+      "description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.",
+      "descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+      "arguments": {}
+    },
+    {
+      "opcode": "continueLoop",
+      "blockType": "COMMAND",
+      "text": "continue with next round of loop",
+      "description": "Skips the rest of the blocks in the innermost loop around this block and goes on with its next round, if there is one. Otherwise the same as `break out of loop`.",
+      "descriptionJa": "このブロックを囲むいちばん内側の繰り返しで、残りのブロックを飛ばして次の回へ進みます。次の回がなければ繰り返しを終えます。そのほかは`break out of loop`と同じです。",
+      "arguments": {}
+    },
+    {
       "opcode": "functionReference",
       "blockType": "REPORTER",
       "text": "function [FUNCTION]",

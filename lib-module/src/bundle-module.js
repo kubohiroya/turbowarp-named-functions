@@ -2588,6 +2588,43 @@ function offerCallBlocks(runtime, port) {
 	};
 }
 //#endregion
+//#region src/loop-control.ts
+var LOOPS = /* @__PURE__ */ new Set([
+	"control_repeat",
+	"control_repeat_until",
+	"control_while",
+	"control_for_each",
+	"control_forever"
+]);
+/** The `scope` block of Named Values runs as a loop to end its scope. It notices by itself when it was left. */
+var SCOPE = "kubohiroyanamedvalues_scope";
+/** Returns the state of the loop that a `break` ended. Throws, and changes nothing, when there is no loop to leave. */
+function leaveLoop(thread, how, itemLoops) {
+	if (!thread?.stack || !thread.stackFrames || thread.isCompiled) throw new Error(`${how} cannot be used in a compiled script.`);
+	const at = findLoop(thread, how, itemLoops);
+	const state = thread.stackFrames[at].executionContext ?? void 0;
+	const levels = how === "break" ? at + 1 : at + 2;
+	while (thread.stack.length > levels) thread.popStack();
+	if (how === "continue") {
+		thread.reuseStackForNextBlock(null);
+		return;
+	}
+	thread.goToNextBlock();
+	return state;
+}
+/** The place of the innermost loop on the stack. */
+function findLoop(thread, how, itemLoops) {
+	const blocks = thread.blockContainer?._blocks ?? thread.target?.blocks._blocks ?? {};
+	for (let at = thread.stack.length - 2; at >= 0; at--) {
+		const opcode = blocks[thread.stack[at] ?? ""]?.opcode ?? "";
+		const frame = thread.stackFrames[at];
+		if (frame.waitingReporter || opcode === "procedures_call") break;
+		if (LOOPS.has(opcode) || itemLoops.has(opcode)) return at;
+		if (frame.isLoop && !opcode.endsWith(SCOPE)) throw new Error(`${how} cannot leave the block ${opcode} of another extension.`);
+	}
+	throw new Error(`${how} can only be used inside a loop.`);
+}
+//#endregion
 //#region src/equality.ts
 /**
 * Whether two values of blocks are the same.
@@ -2753,6 +2790,11 @@ var PALETTE = [
 			"anonymousFunction",
 			"lastError"
 		]
+	},
+	{
+		label: "Loops",
+		labelJa: "繰り返し",
+		opcodes: ["breakLoop", "continueLoop"]
 	},
 	{
 		label: "Call and wait later",
@@ -4121,6 +4163,8 @@ var japaneseLabels = {
 	functionArgument: "関数の引数 [PATH]",
 	functionArgumentsJson: "関数の引数の JSON",
 	returnValue: "[VALUE] を返す",
+	breakLoop: "繰り返しを抜ける",
+	continueLoop: "次の回へ進む",
 	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
 	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
 	mapList: "[LIST] の各項目を [FUNCTION] で変換する",
@@ -4869,6 +4913,22 @@ var block_definitions_default = {
 				"type": "STRING",
 				"defaultValue": "0"
 			} }
+		},
+		{
+			"opcode": "breakLoop",
+			"blockType": "COMMAND",
+			"text": "break out of loop",
+			"description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.",
+			"descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+			"arguments": {}
+		},
+		{
+			"opcode": "continueLoop",
+			"blockType": "COMMAND",
+			"text": "continue with next round of loop",
+			"description": "Skips the rest of the blocks in the innermost loop around this block and goes on with its next round, if there is one. Otherwise the same as `break out of loop`.",
+			"descriptionJa": "このブロックを囲むいちばん内側の繰り返しで、残りのブロックを飛ばして次の回へ進みます。次の回がなければ繰り返しを終えます。そのほかは`break out of loop`と同じです。",
+			"arguments": {}
 		},
 		{
 			"opcode": "functionReference",
@@ -6679,6 +6739,7 @@ var ITEM_CALLS = {
 	arrayReduce: {},
 	arrayForEach: { operation: "forEach" }
 };
+var LOOP_CONTROL_OPCODES = /* @__PURE__ */ new Set(["breakLoop", "continueLoop"]);
 var ITEM_OPCODES = new Set(ITEM_BLOCKS);
 var PALETTE_REFRESH_DELAY_MS = 100;
 var FOLLOW_DELAY_MS = 150;
@@ -6966,6 +7027,7 @@ var NamedFunctionsExtension = class {
 		const japanese = isJapanese(this.scratch);
 		const made = (opcode) => {
 			const block = blockDefinitions.find((one) => one.opcode === opcode);
+			if (LOOP_CONTROL_OPCODES.has(opcode)) return this.withoutCompiler(this.toScratchBlock(block));
 			if (!block.dynamic) return [this.toScratchBlock(block)];
 			return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
 		};
@@ -7064,6 +7126,20 @@ var NamedFunctionsExtension = class {
 		this.guard(void 0, () => {
 			this.functions.returnFrom(util?.thread, parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
 			util?.stopThisScript?.();
+		});
+	}
+	breakLoop(_args, util) {
+		this.leaveLoop("break", util);
+	}
+	continueLoop(_args, util) {
+		this.leaveLoop("continue", util);
+	}
+	leaveLoop(how, util) {
+		this.guard(void 0, () => {
+			const thread = util?.thread;
+			const left = leaveLoop(thread, how, this.itemOpcodes("forEachItem"))?.[ITEM_LOOP];
+			const running = thread && this.itemLoops.get(thread);
+			if (left && running) running.length = left.depth;
 		});
 	}
 	/**
@@ -7658,6 +7734,19 @@ var NamedFunctionsExtension = class {
 		if (block.branchCount !== void 0) scratchBlock.branchCount = block.branchCount;
 		if (block.shape === "square") scratchBlock.blockShape = SQUARE_BLOCK_SHAPE;
 		return scratchBlock;
+	}
+	/**
+	* The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
+	* its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
+	* commands. The editor takes the last, which is the real one.
+	*/
+	withoutCompiler(block) {
+		return [{
+			...block,
+			blockType: this.scratch.BlockType.REPORTER,
+			hideFromPalette: true,
+			disableMonitor: true
+		}, block];
 	}
 	menuText(text) {
 		return (isJapanese(this.scratch) ? japaneseMenuTexts[text] : void 0) ?? this.scratch.translate(text);

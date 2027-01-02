@@ -305,6 +305,11 @@
       ]
     },
     {
+      "opcode": "breakLoop",
+      "blockType": "COMMAND",
+      "arguments": []
+    },
+    {
       "opcode": "callFunction",
       "blockType": "REPORTER",
       "arguments": [
@@ -346,6 +351,11 @@
           "type": "NUMBER"
         }
       ]
+    },
+    {
+      "opcode": "continueLoop",
+      "blockType": "COMMAND",
+      "arguments": []
     },
     {
       "opcode": "currentItem",

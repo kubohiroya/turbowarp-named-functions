@@ -42,6 +42,18 @@ export interface RuntimeThread {
         _blocks: Record<string, SerializedBlock>;
     };
     peekStack?(): string | null | undefined;
+    /** The running blocks without the compiler, outermost first. Each is inside the one before it. */
+    stack?: readonly (string | null)[];
+    /** The state of each block in `stack`. */
+    stackFrames?: readonly {
+        isLoop?: boolean;
+        waitingReporter?: unknown;
+        executionContext?: Record<string, unknown> | null;
+    }[];
+    popStack?(): unknown;
+    goToNextBlock?(): void;
+    /** Puts a block, or null for the end of the blocks, in the place of the innermost one. */
+    reuseStackForNextBlock?(blockId: string | null): void;
     /** One of the `STATUS_*` constants of the VM's `Thread`. */
     status?: number;
     /** Whether the compiler runs the thread. The VM sets it on every thread; false means the interpreter. */

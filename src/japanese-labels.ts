@@ -18,6 +18,8 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   functionArgument: '関数の引数 [PATH]',
   functionArgumentsJson: '関数の引数の JSON',
   returnValue: '[VALUE] を返す',
+  breakLoop: '繰り返しを抜ける',
+  continueLoop: '次の回へ進む',
   callFunction: '関数 [NAME] を引数 [ARGS] で呼び出す',
   callFunctionFromMenu: '[FUNCTION] を引数 [ARGS] で呼び出す',
   mapList: '[LIST] の各項目を [FUNCTION] で変換する',

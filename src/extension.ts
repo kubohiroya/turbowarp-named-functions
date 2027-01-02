@@ -18,6 +18,7 @@ import {
   type ShownArgument,
   type DefinitionValues
 } from './definition-block.js';
+import {leaveLoop} from './loop-control.js';
 import {deepEqual, readItem, shallowEqual} from './equality.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
@@ -145,6 +146,7 @@ const ITEM_CALLS: Record<string, {operation?: ArrayOperation; test?: boolean}> =
   arrayForEach: {operation: 'forEach'}
 };
 
+const LOOP_CONTROL_OPCODES: ReadonlySet<string> = new Set(['breakLoop', 'continueLoop']);
 const ITEM_OPCODES: ReadonlySet<string> = new Set(ITEM_BLOCKS);
 
 const PALETTE_REFRESH_DELAY_MS = 100;
@@ -460,6 +462,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const japanese = isJapanese(this.scratch);
     const made = (opcode: string): Record<string, unknown>[] => {
       const block = blockDefinitions.find((one) => one.opcode === opcode)!;
+      if (LOOP_CONTROL_OPCODES.has(opcode)) return this.withoutCompiler(this.toScratchBlock(block));
       if (!block.dynamic) return [this.toScratchBlock(block)];
       return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
     };
@@ -573,6 +576,26 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.guard(undefined, () => {
       this.functions.returnFrom(util?.thread, parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
       util?.stopThisScript?.();
+    });
+  }
+
+  // ---- loops --------------------------------------------------------------------------------
+
+  public breakLoop(_args: Args, util?: Util): void {
+    this.leaveLoop('break', util);
+  }
+
+  public continueLoop(_args: Args, util?: Util): void {
+    this.leaveLoop('continue', util);
+  }
+
+  private leaveLoop(how: 'break' | 'continue', util?: Util): void {
+    this.guard(undefined, () => {
+      const thread = util?.thread;
+      const left = leaveLoop(thread, how, this.itemOpcodes('forEachItem'))?.[ITEM_LOOP] as ItemLoop | undefined;
+      // The loop does not run again to do this itself.
+      const running = thread && this.itemLoops.get(thread);
+      if (left && running) running.length = left.depth;
     });
   }
 
@@ -1306,6 +1329,15 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (block.branchCount !== undefined) scratchBlock.branchCount = block.branchCount;
     if (block.shape === 'square') scratchBlock.blockShape = SQUARE_BLOCK_SHAPE;
     return scratchBlock;
+  }
+
+  /**
+   * The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
+   * its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
+   * commands. The editor takes the last, which is the real one.
+   */
+  private withoutCompiler(block: Record<string, unknown>): Record<string, unknown>[] {
+    return [{...block, blockType: this.scratch.BlockType.REPORTER, hideFromPalette: true, disableMonitor: true}, block];
   }
 
   private menuText(text: string): string {

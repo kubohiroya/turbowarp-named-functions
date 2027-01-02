@@ -60,7 +60,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.32.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.33.0
 ```
 
 ## クイックスタート
@@ -262,6 +262,24 @@ say (call function [add] with [{"a":1,"b":2}])
 | 種類 | コマンド |
 | Opcode | `returnValue` |
 | `VALUE` | 文字列, 既定値: `0` |
+
+### `break out of loop`
+
+このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `breakLoop` |
+
+### `continue with next round of loop`
+
+このブロックを囲むいちばん内側の繰り返しで、残りのブロックを飛ばして次の回へ進みます。次の回がなければ繰り返しを終えます。そのほかは`break out of loop`と同じです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `continueLoop` |
 
 ### `function [FUNCTION]`
 
@@ -682,6 +700,8 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `function argument [PATH]` | `関数の引数 [PATH]` |
 | `function arguments JSON` | `関数の引数の JSON` |
 | `return [VALUE]` | `[VALUE] を返す` |
+| `break out of loop` | `繰り返しを抜ける` |
+| `continue with next round of loop` | `次の回へ進む` |
 | `function [FUNCTION]` | `関数 [FUNCTION]` |
 | `anonymous function [PARAMETERS]` | `無名関数 引数 [PARAMETERS]` |
 | `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
