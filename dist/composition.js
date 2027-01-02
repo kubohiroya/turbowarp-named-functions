@@ -1213,6 +1213,21 @@ var CallFailure = class extends Error {
 	}
 };
 //#endregion
+//#region src/watched-blocks-port.ts
+var WATCHED_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/watched-blocks/v1");
+function areWatched(runtime, blocks) {
+	return runtime[WATCHED_BLOCKS_PORT]?.watches(blocks) === true;
+}
+/**
+* Whether the host keeps a new thread of a function in the interpreter on purpose. One that cannot use the port turns
+* the compiler off only while the VM starts the thread: the setting says on, and yet the VM has not tried.
+*/
+function mustInterpret(runtime, thread) {
+	if (runtime.compilerOptions?.enabled === true && thread.isCompiled === false && !thread.triedToCompile) return true;
+	const blocks = thread.blockContainer ?? thread.target?.blocks;
+	return blocks !== void 0 && areWatched(runtime, blocks);
+}
+//#endregion
 //#region src/function-dispatcher.ts
 /**
 * With this many calls on the JavaScript stack, one more starts in the next frame instead of inside the
@@ -1374,7 +1389,7 @@ var FunctionDispatcher = class {
 	}
 	/** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
 	runInsideCall(port, thread, caller) {
-		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) thread.tryCompile?.();
+		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile && !mustInterpret(this.runtime, thread)) thread.tryCompile?.();
 		const interpretedCaller = caller?.isCompiled === false;
 		if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
 		return this.runOnStack(port, thread, interpretedCaller);

@@ -64,7 +64,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.31.3
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.31.4
 ```
 
 Standalone bundle:
@@ -706,6 +706,8 @@ On a TurboWarp Plus runtime that gives extensions its compiler, a call is compil
 - The function runs all at once, and takes no function as an argument.
 - The function holds only operators, variables, lists, conditions, loops, and this extension's arguments, `return`, and the calls above.
 
+While a sprite has a breakpoint set in TurboWarp Plus Editor, its functions run as before, one block at a time, so that the project can stop inside them.
+
 A function for all sprites can be in another sprite. The functions it calls must meet the same conditions. Any other call runs as before.
 
 The depth of recursion is not limited. The stage keeps being drawn during endless recursion or an endless loop, and the stop button works.
@@ -1029,6 +1031,7 @@ Beyond the table, the composition object and options expose:
 
 - `createNamedFunctions` option `compileFunctions` (default `true`): with the compiler off, compile a function that runs all at once so that it can run inside the calling block. The standalone extension turns it, and [compiled calls](#compiled-calls), off when the page URL has the `named_functions_nocompile` parameter, for telling a compiler problem apart from a problem in the project.
 - `createNamedFunctions` options `timeoutMs` (fails a call that has not settled after this long; no limit by default), `maxInFlight` (concurrent `start`ed calls, default 8; starts made inside a function are not counted), `maxRetainedPromises` (settled results kept for `await`, default 256), and `setTimer` / `clearTimer` (replace the timer functions, for tests).
+- A debugger can keep functions in the interpreter. Put `{watches(blocks)}` on the runtime under `Symbol.for('@kubohiroya/turbowarp-named-functions/watched-blocks/v1')`, where `blocks` is the VM's `Blocks` of a sprite, start threads of those blocks with `runtime.compilerOptions` off, and call `runtime.resetAllCaches()` when the answer changes. Without the port, turning the option off only while the VM starts a thread is enough when every script runs in the interpreter.
 - Definitions are read again only after the project changed, so the time of a call does not grow with the blocks of the project. Every edit through the VM counts as a change. A tool that writes into `blocks._blocks` itself has to call `blocks.resetCache()` or `runtime.emitProjectChanged()` afterwards, as the VM needs for its own caches. What `scan`, `schemas`, `tools`, `visible`, and `resolve` return is a copy.
 - `callNow(name, args, options)` calls a function and returns a `CallOutcome` at once: `{state: 'fulfilled', value}`, `{state: 'rejected', error}` or `{state: 'pending', promise}`. On the TurboWarp Plus VM a function that does not wait is already settled when it returns.
 - `runsSynchronously` is `true` when calls can run inside the calling block (TurboWarp Plus VM). Functions may recurse either way. A function that runs frame by frame, or that cannot be compiled and is called from an interpreted script, still settles on a later frame.

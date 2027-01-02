@@ -10,7 +10,8 @@
  * itself and for every function it can reach:
  * - it runs `instant`, and takes no function as an argument;
  * - its script holds only the blocks in `PLAIN_BLOCKS` and calls of other such functions. None of them waits,
- *   uses the thread, or belongs to another extension.
+ *   uses the thread, or belongs to another extension;
+ * - no debugger watches the blocks of its sprite.
  *
  * Recursion does not use the JavaScript stack. A function that can call itself compiles to a generator that
  * hands each call to `drive`, which keeps the waiting ones in an array. So the depth has no limit but memory,
@@ -30,6 +31,7 @@ import {parseJsonOrText, readArgumentPath, toScratchValue} from './function-disp
 import type {FunctionDefinition, ResolvedFunction} from './function-registry.js';
 import type {RuntimeLike, RuntimeTarget, SerializedBlock} from './runtime-types.js';
 import {validateAgainstSchema} from './schema-validator.js';
+import {areWatched} from './watched-blocks-port.js';
 
 type Blocks = Record<string, SerializedBlock>;
 /** The VM's `Blocks`: the blocks of a sprite and its clones, with the code compiled from them. */
@@ -429,7 +431,8 @@ class CompiledCalls {
 
   private plans(): Map<string, Plan> {
     const versions = this.options.runtime.targets.flatMap((target) =>
-      target.isOriginal === false ? [] : [target, target.getName?.(), target.blocks._cache?.scripts]);
+      target.isOriginal === false ? [] :
+        [target, target.getName?.(), target.blocks._cache?.scripts, areWatched(this.options.runtime, target.blocks)]);
     if (!this.kept || this.kept.versions.length !== versions.length || versions.some((version, at) => version !== this.kept!.versions[at])) {
       this.kept = {versions, plans: new Map()};
     }
@@ -444,7 +447,7 @@ class CompiledCalls {
     const found = new Map<string, Plan>();
     const visit = (callee: string, from: RuntimeTarget): Plan | null => {
       const definition = this.find(callee, from);
-      if (!definition?.target.id) return null;
+      if (!definition?.target.id || areWatched(this.options.runtime, definition.target.blocks)) return null;
       const variant = variantOf(definition, callee);
       const known = plans.get(variant) ?? found.get(variant);
       if (known) return known;

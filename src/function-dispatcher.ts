@@ -3,6 +3,7 @@ import type {FunctionRunMode} from './function-registry.js';
 import type {Captured} from './function-reference.js';
 import {CallFailure} from './call-result.js';
 import {validateAgainstSchema} from './schema-validator.js';
+import {mustInterpret} from './watched-blocks-port.js';
 
 /**
  * Runs `define function` hats as named functions.
@@ -315,7 +316,8 @@ export class FunctionDispatcher {
     thread: RuntimeThread,
     caller: RuntimeThread | undefined
   ): ReturnType<ThreadExecutionPort['runNow']> | null {
-    if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) {
+    if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile &&
+      !mustInterpret(this.runtime, thread)) {
       // The VM reports a script it cannot compile, and remembers it until the script changes.
       thread.tryCompile?.();
     }

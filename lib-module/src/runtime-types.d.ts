@@ -70,6 +70,10 @@ export interface RuntimeLike {
     targets: RuntimeTarget[];
     getTargetById?(id: string): RuntimeTarget | undefined;
     threads: RuntimeThread[];
+    /** The project's compiler setting. */
+    compilerOptions?: {
+        enabled?: boolean;
+    };
     /** Set while a debugger watches the blocks. Nothing runs while it is paused. */
     blockExecutionObserver?: {
         paused?: boolean;
