@@ -60,7 +60,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.32.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.34.0
 ```
 
 ## クイックスタート
@@ -262,6 +262,53 @@ say (call function [add] with [{"a":1,"b":2}])
 | 種類 | コマンド |
 | Opcode | `returnValue` |
 | `VALUE` | 文字列, 既定値: `0` |
+
+### `break out of loop`
+
+このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `breakLoop` |
+
+### `continue with next round of loop`
+
+このブロックを囲むいちばん内側の繰り返しで、残りのブロックを飛ばして次の回へ進みます。次の回がなければ繰り返しを終えます。そのほかは`break out of loop`と同じです。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `continueLoop` |
+
+### `try / if it fails`
+
+上のブロックを実行します。その中で`throw error`が実行されるか、関数を呼び出すブロックや結果を待つブロック（この拡張のもの）が失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。そのほかのブロックや、ほかの拡張の失敗は受け取りません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 枝を持つブロック |
+| Opcode | `tryCatch` |
+
+### `throw error [VALUE]`
+
+このブロックを囲む`try`まで、残りをすべて飛ばします。この関数を待っているスクリプトの`try`にも届きます。VALUEはテキストかJSONです。{"code":"EMPTY","message":"箱が空です"}のように、`message`と`code`を持つオブジェクトにもできます。囲む`try`がなければ、このスクリプトを終え、`last function error`にメッセージを入れます。関数の中なら、呼び出しは空文字列を返し、呼び出したスクリプトは続きます。受け取ったエラーをもう一度投げるには、`caught error`の`value`を渡します。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `throwError` |
+| `VALUE` | 文字列, 既定値: `Something went wrong` |
+
+### `caught error [PART]`
+
+`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `caughtError` |
+| `PART` | 文字列, 既定値: `message`, 選択肢: `message` (message), `code` (code), `value` (value) |
 
 ### `function [FUNCTION]`
 
@@ -682,6 +729,11 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `function argument [PATH]` | `関数の引数 [PATH]` |
 | `function arguments JSON` | `関数の引数の JSON` |
 | `return [VALUE]` | `[VALUE] を返す` |
+| `break out of loop` | `繰り返しを抜ける` |
+| `continue with next round of loop` | `次の回へ進む` |
+| `try / if it fails` | `試す / 失敗したら` |
+| `throw error [VALUE]` | `エラー [VALUE] を投げる` |
+| `caught error [PART]` | `受け取ったエラーの [PART]` |
 | `function [FUNCTION]` | `関数 [FUNCTION]` |
 | `anonymous function [PARAMETERS]` | `無名関数 引数 [PARAMETERS]` |
 | `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
@@ -738,6 +790,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | 引数がスキーマに合わない | スクリプトを起動する前に失敗する。どの項目が合わないかは`last function error`でわかる |
 | スクリプトが`return`なしで終わった | 結果は空（`null`）になる |
 | 関数のスクリプトが、終わる前に止められた（「スプライトの他のスクリプトを止める」など） | 呼び出しは失敗する。結果は空になり、`last function error`に`Function f was stopped.`と出る。その関数が待っていた関数は続く |
+| 関数の中で`throw error`を実行し、囲む`try`がない | 関数はそこで終わり、呼び出しは失敗する。待っているスクリプトのどこかに`try`があれば、間の関数を終わらせてそこまで届く。なければ結果は空になり、`last function error`にメッセージが入って、呼び出したスクリプトは続く |
 | 関数を待っているクローンが削除された | その関数も、それが待っている関数も止まる。すべてのスプライト用の関数も同じ。開始しただけの関数は続く |
 | 戻り値がreturns schemaに合わない | 呼び出しが失敗し、`last function error`に期待型とJSON pathが表示される。`return`なしの終了も`null`として検証される |
 | 終わらない関数（終わりのない再帰など） | 時間の制限はなく、プロジェクトを止めるまで動き続ける。その間も画面は更新され、停止ボタンも効く |

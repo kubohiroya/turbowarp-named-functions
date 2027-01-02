@@ -240,7 +240,7 @@ describe('real Named Functions HAT metadata and registry parity', () => {
   it('registers the direct HAT dropdown without starting hats or changing metadata', () => {
     const runtime = new FakeRuntime();const start = vi.spyOn(runtime, '_pushThread');const remove = vi.fn();const register = vi.fn(() => remove);
     vi.stubGlobal('Scratch', {gui: {blockEditors: {apiVersion: 1, registerFixedInputEditor: register}},
-      BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'boolean', HAT: 'hat', LOOP: 'loop'},
+      BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'boolean', HAT: 'hat', LOOP: 'loop', CONDITIONAL: 'conditional'},
       ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'boolean'}, translate: (value: string) => value});
     const extension = new NamedFunctionsExtension({runtime});const before = extension.getInfo();expect(extension.getInfo()).toEqual(before);
     expect(register).toHaveBeenCalledTimes(fixedInputEditorDefinitions.length);expect(start).not.toHaveBeenCalled();

@@ -284,6 +284,59 @@
       }
     },
     {
+      "opcode": "breakLoop",
+      "blockType": "COMMAND",
+      "text": "break out of loop",
+      "description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.",
+      "descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+      "arguments": {}
+    },
+    {
+      "opcode": "continueLoop",
+      "blockType": "COMMAND",
+      "text": "continue with next round of loop",
+      "description": "Skips the rest of the blocks in the innermost loop around this block and goes on with its next round, if there is one. Otherwise the same as `break out of loop`.",
+      "descriptionJa": "このブロックを囲むいちばん内側の繰り返しで、残りのブロックを飛ばして次の回へ進みます。次の回がなければ繰り返しを終えます。そのほかは`break out of loop`と同じです。",
+      "arguments": {}
+    },
+    {
+      "opcode": "tryCatch",
+      "blockType": "CONDITIONAL",
+      "branchCount": 2,
+      "text": "try\nif it fails",
+      "description": "Runs the upper blocks. As soon as `throw error` runs in them, or a block of this extension that calls a function or awaits a result fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. Failures of other blocks, and of other extensions, are not caught. A script that holds this block runs without the compiler, so it is slower.",
+      "descriptionJa": "上のブロックを実行します。その中で`throw error`が実行されるか、関数を呼び出すブロックや結果を待つブロック（この拡張のもの）が失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。そのほかのブロックや、ほかの拡張の失敗は受け取りません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+      "arguments": {}
+    },
+    {
+      "opcode": "throwError",
+      "blockType": "COMMAND",
+      "text": "throw error [VALUE]",
+      "description": "Skips everything up to the `try` around it, also one in a script that waits for this function. VALUE is text or JSON. An object can have a `message` and a `code`, as in {\"code\":\"EMPTY\",\"message\":\"The box is empty\"}. When no `try` is around it, this script ends, and `last function error` has the message; in a function, the call then reports empty text, and its script goes on. To throw a caught error again, give this block the `value` of `caught error`.",
+      "descriptionJa": "このブロックを囲む`try`まで、残りをすべて飛ばします。この関数を待っているスクリプトの`try`にも届きます。VALUEはテキストかJSONです。{\"code\":\"EMPTY\",\"message\":\"箱が空です\"}のように、`message`と`code`を持つオブジェクトにもできます。囲む`try`がなければ、このスクリプトを終え、`last function error`にメッセージを入れます。関数の中なら、呼び出しは空文字列を返し、呼び出したスクリプトは続きます。受け取ったエラーをもう一度投げるには、`caught error`の`value`を渡します。",
+      "arguments": {
+        "VALUE": {
+          "type": "STRING",
+          "defaultValue": "Something went wrong"
+        }
+      }
+    },
+    {
+      "opcode": "caughtError",
+      "blockType": "REPORTER",
+      "disableMonitor": true,
+      "text": "caught error [PART]",
+      "description": "In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.",
+      "descriptionJa": "`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。",
+      "arguments": {
+        "PART": {
+          "type": "STRING",
+          "defaultValue": "message",
+          "menu": "errorParts"
+        }
+      }
+    },
+    {
       "opcode": "functionReference",
       "blockType": "REPORTER",
       "text": "function [FUNCTION]",
@@ -925,6 +978,23 @@
       "items": [
         "none",
         "tool"
+      ]
+    },
+    "errorParts": {
+      "acceptReporters": false,
+      "items": [
+        {
+          "text": "message",
+          "value": "message"
+        },
+        {
+          "text": "code",
+          "value": "code"
+        },
+        {
+          "text": "value",
+          "value": "value"
+        }
       ]
     },
     "functionScopes": {

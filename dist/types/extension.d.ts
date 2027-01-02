@@ -34,6 +34,11 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly error;
     /** The loops each script is inside, innermost last. */
     private readonly itemLoops;
+    /**
+     * Errors on their way to a `try` in a script further out, and the script each comes to next. Looking for the `try`
+     * again at each function would take long.
+     */
+    private readonly passedOn;
     private readonly givenScratch;
     /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
     private get scratch();
@@ -108,6 +113,22 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     functionArgument(args: Args, util?: Util): string | number | boolean;
     functionArgumentsJson(_args: Args, util?: Util): string;
     returnValue(args: Args, util?: Util): void;
+    breakLoop(_args: Args, util?: Util): void;
+    continueLoop(_args: Args, util?: Util): void;
+    private leaveLoop;
+    /** These blocks do not run again to do this themselves. */
+    private endItemLoops;
+    tryCatch(_args: Args, util: Util): void;
+    throwError(args: Args, util?: Util): void;
+    caughtError(args: Args, util?: Util): string | number | boolean;
+    private catchAt;
+    /** When a script that waits for this one has a `try`, ends this one with the error. */
+    private passOn;
+    /**
+     * What a block reports whose call failed. A script without a `try` around the block goes on with empty text.
+     * `waited` tells that the script waits for the block already.
+     */
+    private failed;
     /**
      * Returns the result itself when the call settled while it was made (TurboWarp Plus VM), so the
      * calling script continues in the same step. Otherwise returns a promise and the script waits.
@@ -165,8 +186,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
         value: string;
     }>;
     startFunction(args: Args, util?: Util): string;
-    awaitResult(args: Args): Promise<string | number | boolean>;
-    awaitAll(args: Args): Promise<string>;
+    awaitResult(args: Args, util?: Util): Promise<string | number | boolean>;
+    awaitAll(args: Args, util?: Util): Promise<string>;
     isSettled(args: Args): boolean;
     isDefined(args: Args, util?: Util): boolean;
     lastError(): string;
@@ -216,6 +237,12 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      */
     private toDefinitionBlocks;
     private toScratchBlock;
+    /**
+     * The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
+     * its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
+     * commands. The editor takes the last, which is the real one.
+     */
+    private withoutCompiler;
     private menuText;
 }
 export {};

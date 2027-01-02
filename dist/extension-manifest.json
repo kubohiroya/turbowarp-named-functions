@@ -305,6 +305,11 @@
       ]
     },
     {
+      "opcode": "breakLoop",
+      "blockType": "COMMAND",
+      "arguments": []
+    },
+    {
       "opcode": "callFunction",
       "blockType": "REPORTER",
       "arguments": [
@@ -346,6 +351,22 @@
           "type": "NUMBER"
         }
       ]
+    },
+    {
+      "opcode": "caughtError",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "PART",
+          "type": "STRING",
+          "menu": "errorParts"
+        }
+      ]
+    },
+    {
+      "opcode": "continueLoop",
+      "blockType": "COMMAND",
+      "arguments": []
     },
     {
       "opcode": "currentItem",
@@ -755,6 +776,21 @@
           "type": "STRING"
         }
       ]
+    },
+    {
+      "opcode": "throwError",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "VALUE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "tryCatch",
+      "blockType": "CONDITIONAL",
+      "arguments": []
     }
   ],
   "menus": [
@@ -788,6 +824,10 @@
     },
     {
       "id": "constraintKeywords",
+      "acceptReporters": false
+    },
+    {
+      "id": "errorParts",
       "acceptReporters": false
     },
     {

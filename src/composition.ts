@@ -182,6 +182,12 @@ export interface NamedFunctions {
   /** What the running function kept from the script that made it. */
   capturedFor(thread: RuntimeThread | undefined): Captured | undefined;
   returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
+  /** The script that waits for the function that this thread runs. */
+  callerOf(thread: RuntimeThread): RuntimeThread | undefined;
+  /** Ends a script with an error, which its call reports. False when no call waits for it. */
+  failFrom(thread: RuntimeThread, error: Error): boolean;
+  /** Lets a function whose thread is about to stop waiting go on in this frame. */
+  wake(thread: RuntimeThread): void;
 
   cancelAll(reason: string): void;
   release(): void;
@@ -393,6 +399,18 @@ class NamedFunctionsImpl implements NamedFunctions {
 
   public returnFrom(thread: RuntimeThread | undefined, value: unknown): void {
     this.dispatcher.returnFrom(thread, value);
+  }
+
+  public callerOf(thread: RuntimeThread): RuntimeThread | undefined {
+    return this.dispatcher.callerOf(thread);
+  }
+
+  public failFrom(thread: RuntimeThread, error: Error): boolean {
+    return this.dispatcher.failFrom(thread, error);
+  }
+
+  public wake(thread: RuntimeThread): void {
+    this.dispatcher.wake(thread);
   }
 
   public cancelAll(reason: string): void {

@@ -120,6 +120,12 @@ export interface NamedFunctions {
     /** What the running function kept from the script that made it. */
     capturedFor(thread: RuntimeThread | undefined): Captured | undefined;
     returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
+    /** The script that waits for the function that this thread runs. */
+    callerOf(thread: RuntimeThread): RuntimeThread | undefined;
+    /** Ends a script with an error, which its call reports. False when no call waits for it. */
+    failFrom(thread: RuntimeThread, error: Error): boolean;
+    /** Lets a function whose thread is about to stop waiting go on in this frame. */
+    wake(thread: RuntimeThread): void;
     cancelAll(reason: string): void;
     release(): void;
 }
