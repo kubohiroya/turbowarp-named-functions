@@ -161,6 +161,10 @@ describe('the palette', () => {
     expect(names('t1')).toEqual(['add']);
     expect(names('missing')).toEqual([]);
     expect(port()!.callBlocks('t1')[0]).toEqual(callBlocks(extension)[1]);
+    const start = `${ID}_startFunctionWithInputs`;
+    expect(port()!.opcodes).toEqual([`${ID}_${OPCODE}`, start]);
+    const starts = (extension.getInfo().blocks as CallBlock[]).filter(({opcode}) => opcode === 'startFunctionWithInputs');
+    expect(port()!.callBlocks('t1', start)).toEqual([starts[1]]);
     extension.dispose();
     expect(port()).toBeUndefined();
   });
