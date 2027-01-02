@@ -1239,7 +1239,14 @@ pnpm run test:browser
 To also run the integration test on a real headless TurboWarp VM:
 
 ```bash
-SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
+SCRATCH_VM_PATH=/path/to/scratch-vm/src/index.js pnpm test
+```
+
+To test as on TurboWarp Plus, use the scratch-vm that Plus Editor uses ([kubohiroya/scratch-vm](https://github.com/kubohiroya/scratch-vm)), and a built `@kubohiroya/turbowarp-extension-loader`, which adds the thread execution port to it. Without the port, the tests that need it are left out:
+
+```bash
+SCRATCH_VM_PATH=/path/to/scratch-vm/src/index.js \
+EXTENSION_LOADER_PATH=/path/to/turbowarp-extension-loader pnpm test
 ```
 
 ## License

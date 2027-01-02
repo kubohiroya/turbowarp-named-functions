@@ -1,8 +1,8 @@
 // Runs named functions on a real headless TurboWarp VM.
 // Skipped unless SCRATCH_VM_PATH points at a TurboWarp scratch-vm checkout, e.g.
-//   SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
-// With the TurboWarp Plus VM (kubohiroya/scratch-vm), which has the thread execution port, the suite
-// runs twice: once through the port and once with the port hidden, as on stock TurboWarp.
+//   SCRATCH_VM_PATH=/path/to/scratch-vm/src/index.js pnpm test
+// With EXTENSION_LOADER_PATH too, the VM has the thread execution port, as in TurboWarp Plus (see
+// helpers/plus-host.setup.ts), and the suite runs twice: once through the port and once with the port hidden, as on stock TurboWarp.
 import {createRequire} from 'node:module';
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {compilerOf} from './helpers/compiled-calls.js';
