@@ -295,6 +295,16 @@
       ]
     },
     {
+      "opcode": "awaitBranches",
+      "blockType": "CONDITIONAL",
+      "arguments": [
+        {
+          "id": "PROMISE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "awaitResult",
       "blockType": "REPORTER",
       "arguments": [
@@ -303,6 +313,16 @@
           "type": "STRING"
         }
       ]
+    },
+    {
+      "opcode": "awaitedError",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "awaitedResult",
+      "blockType": "REPORTER",
+      "arguments": []
     },
     {
       "opcode": "callFunction",
@@ -452,6 +472,16 @@
           "id": "FUNCTION",
           "type": "STRING",
           "menu": "functionValues"
+        }
+      ]
+    },
+    {
+      "opcode": "failFunction",
+      "blockType": "COMMAND",
+      "arguments": [
+        {
+          "id": "REASON",
+          "type": "STRING"
         }
       ]
     },

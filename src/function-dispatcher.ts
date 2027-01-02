@@ -228,6 +228,14 @@ export class FunctionDispatcher {
     this.settleWithValue(invocation, value);
   }
 
+  /** Ends the call without a result. */
+  public failFrom(thread: RuntimeThread | undefined, reason: string): void {
+    const invocation = thread ? this.byThread.get(thread) : undefined;
+    if (!invocation) throw new Error('fail can only be used inside a running function.');
+    // An empty error would look like none.
+    this.settle(invocation, new CallFailure('CALL_FAILED', reason.trim() === '' ? `Function ${invocation.name} failed.` : reason));
+  }
+
   public cancelAll(reason: string): void {
     this.nextFrame = [];
     for (const invocation of [...this.running]) this.settle(invocation, new CallFailure('CANCELLED', reason));

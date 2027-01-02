@@ -32,6 +32,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 - Defines functions with a `define function` hat: a name, a scope (this sprite only, or all sprites), a description, and a JSON Schema for the arguments.
 - Calls a function by typing its name, or by choosing it from the functions the sprite can call.
 - Calls a function by name and waits for its result (`call function`), or starts it and awaits it later (`start function`, `await`, `await all`).
+- Runs different blocks when the result arrives and when the call failed (`await … then`, `fail with`). See [the example](#telling-success-from-failure).
 - Keep functions in variables as values, and pass them to other functions
 - Write a function without a name where it is used, such as inside the block that applies it to a list
 - Use the array methods of JavaScript, such as `map`, `find`, `sort`, `groupBy`, and `includes`, on JSON arrays
@@ -274,6 +275,16 @@ Inside a function, returns a value and ends the script. JSON text is returned as
 | Type | Command |
 | Opcode | `returnValue` |
 | `VALUE` | String, default: `0` |
+
+### `fail with [REASON]`
+
+Inside a function, ends the script without a result. The call fails with REASON: `await … then` runs its second script, `await all` has {"$error": REASON} in its place, and the blocks that call and wait report empty text, with REASON in `last function error`.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `failFunction` |
+| `REASON` | String, default: `not found` |
 
 ### `function [FUNCTION]`
 
@@ -623,6 +634,34 @@ Starts a function without waiting and reports a promise reference as JSON text.
 | `NAME` | String, default: `add` |
 | `ARGS` | String, default: `{"a":1,"b":2}` |
 
+### `await [PROMISE], then / if it fails`
+
+Waits for a promise reference from `start function`, then runs the first script inside it, or the second one when the call failed. Inside them, `awaited result` and `reason of the failure` tell the outcome. The blocks below go on after that script. Put `start function` itself into PROMISE, or a variable that holds its reference; the result of `call function` is not a reference, and runs the second script.
+
+| Property | Value |
+|---|---|
+| Type | Conditional |
+| Opcode | `awaitBranches` |
+| `PROMISE` | String, default: `{"$promise":"p_1"}` |
+
+### `awaited result`
+
+The result that the `await … then` around this block waited for; with one inside another, that of the innermost one. An object or an array is reported as JSON text. Empty in the script for a failure, and outside the block. A custom block or a named function called from there does not have it, so give it the result as an argument.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `awaitedResult` |
+
+### `reason of the failure`
+
+Why the call that the `await … then` around this block waited for failed, such as the REASON of `fail with`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `awaitedError` |
+
 ### `await [PROMISE]`
 
 Waits for a promise reference from start function and reports its result.
@@ -698,6 +737,27 @@ Reports the most recent function error, or an empty string.
 | More than 8 started calls at once | Further `start function` calls wait for a free slot. Calls started inside a function are not counted, so a function can start others and await them. |
 | Project stop | Running calls fail and promise references are cleared. |
 | Invalid `define function` hats (non-literal inputs, invalid schema, duplicate names) | The function is not defined; `function [NAME] defined?` reports false. |
+
+### Telling success from failure
+
+A function can end without a result, as failed, with `fail with`. `await … then` runs its first script when the result arrives, and the second when the call failed.
+
+```text
+define load [url]
+  if <(url) = []> then
+    fail with [no URL]
+  return (...)
+
+await (start function [load] with [{"url":""}]), then
+  say (awaited result)
+if it fails
+  say (reason of the failure)      ← no URL
+```
+
+- The function is started once. Neither the wait nor the end of the script runs `start function` again.
+- `awaited result` and `reason of the failure` belong to the `await … then` around them, so an inner one does not change those of the outer one. An anonymous function inside can read them too, as they were when its block ran.
+- When a custom block calls itself and waits in the same `await … then` again, `awaited result` is that of the inner call afterwards. Keep it in a variable first. Recursion of a named function does not have this problem.
+- The VM turns a failure of another extension's reporter into text, so by itself it does not reach the second script. Check the value in the function, and end it with `fail with`.
 
 ### Compiled calls
 
@@ -1013,6 +1073,7 @@ const functions = createNamedFunctions({
 //   defineFunction(args, util)   -> functions.matchHat(args.NAME, util.thread)
 //   functionArgument(args, util) -> functions.argumentsFor(util.thread)
 //   returnValue(args, util)      -> functions.returnFrom(util.thread, value)
+//   failFunction(args, util)     -> functions.failFrom(util.thread, reason)
 
 const tools = functions.tools(); // functions exported as tools, OpenAI function-calling shape
 const result = await functions.call('get_score', {}, {exportedOnly: true});
@@ -1026,7 +1087,7 @@ functions.release();
 | `schemas()` | `define schema` hats lowered to canonical JSON Schema, with their definition errors |
 | `call(name, args, {caller, exportedOnly, signal})` | Validate arguments, run the function, and resolve with its return value. Rejects with a `CallFailure`, whose `code` is one of those under [function-calls/v1](#call-blocks-with-one-input-per-argument); `signal` stops the call |
 | `start(...)` / `await(ref)` / `awaitAll(refs)` / `isSettled(ref)` | Asynchronous calls through `{"$promise": id}` references |
-| `matchHat` / `argumentsFor` / `returnFrom` | Bridge from the consumer's blocks |
+| `matchHat` / `argumentsFor` / `returnFrom` / `failFrom` | Bridge from the consumer's blocks |
 | `cancelAll(reason)` / `release()` | Fail pending calls; `release` also detaches runtime listeners |
 
 Beyond the table, the composition object and options expose:
@@ -1193,7 +1254,7 @@ The palette shows a `call` block for each function the edited sprite can call, w
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). For a [function with an id](#making-a-function), this extension makes the calls follow its name and arguments in both editors. When the arguments of a function without an id change, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. For a function without an id, on stock TurboWarp and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
 - An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
-- Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (a block of the function threw), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
+- Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (it ended with `fail with`, or one of its blocks threw), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
 - Another extension can offer the blocks for arrays as its own through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]`. `run(opcode, args, util)` runs a block here, `menu(name, targetId)` lists functions or lists, and `adopt(opcodeOf)` makes calls in its blocks compile, follow renamed functions, and keep the item of a loop. It returns a function that undoes this. While an extension has adopted them, this palette leaves these blocks out.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 

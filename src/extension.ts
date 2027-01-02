@@ -51,6 +51,7 @@ import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import {runningAnonymousBlock} from './anonymous-functions.js';
 import {identifyAnonymousFunctions} from './anonymous-id.js';
 import {offerBlockNotes} from './block-notes-port.js';
+import {AwaitedResults, ON_FAILURE, ON_RESULT, waitForBranch, type Awaited} from './await-branches.js';
 import {showBlockWarnings, type BlockWarnings} from './block-warnings.js';
 import {closureIssueMessage, closureIssues, closureIssueText, isClosureError, type ClosureIssue} from './closure-issues.js';
 import {captureScopes, offerClosures, readScopes} from './closures-port.js';
@@ -59,7 +60,7 @@ import {CallFailure, resultOf} from './call-result.js';
 import {readFunctionRef, type FunctionRef} from './function-reference.js';
 import type {BlockUtilityLike, RuntimeLike, RuntimeTarget, RuntimeThread} from './runtime-types.js';
 
-type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP';
+type BlockTypeName = 'COMMAND' | 'REPORTER' | 'BOOLEAN' | 'HAT' | 'LOOP' | 'CONDITIONAL';
 type ArgumentTypeName = 'STRING' | 'NUMBER' | 'BOOLEAN';
 
 interface DefinitionArgument {
@@ -72,7 +73,8 @@ interface DefinitionArgument {
 interface BlockDefinition {
   opcode: string;
   blockType: BlockTypeName;
-  text: string;
+  /** A line above each script, for a block that holds several. */
+  text: string | string[];
   arguments: Record<string, DefinitionArgument>;
   /** The text and arguments are an example: each placed block has its own, in its mutation. */
   dynamic?: boolean;
@@ -113,6 +115,8 @@ export const NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
 export const FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
 /** Opcode of the block that holds a function without a name and reports it as a value. */
 export const ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
+/** Opcode of the block that waits for a call and runs one of its two scripts. */
+export const AWAIT_BRANCHES_OPCODE = `${extensionConfig.id}_awaitBranches`;
 /** Every hat that defines a function. */
 export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
@@ -192,6 +196,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly error = {last: ''};
   /** The loops each script is inside, innermost last. */
   private readonly itemLoops = new WeakMap<object, ItemLoop[]>();
+  private readonly awaited = new AwaitedResults(
+    (opcode) => opcode === this.inProject(AWAIT_BRANCHES_OPCODE),
+    (opcode) => opcode === this.inProject(ANONYMOUS_FUNCTION_OPCODE)
+  );
   private readonly givenScratch: ScratchApi | undefined;
   /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
   private get scratch(): ScratchApi {
@@ -576,6 +584,14 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     });
   }
 
+  /** As `return`, but the call has no result. Whoever waits for it is told the reason. */
+  public failFunction(args: Args, util?: Util): void {
+    this.guard(undefined, () => {
+      this.functions.failFrom(util?.thread, this.scratch.Cast.toString(args.REASON));
+      util?.stopThisScript?.();
+    });
+  }
+
   // ---- calls --------------------------------------------------------------------------------
 
   /**
@@ -784,7 +800,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       // A block in the palette is not part of the sprite.
       if (!target || !block) throw new Error('Drag the anonymous function out of the palette to use it.');
       const {thread} = util!;
-      const around = {args: this.argumentsAround(thread), captured: this.functions.capturedFor(thread), item: this.itemAround(thread)};
+      const around = {args: this.argumentsAround(thread), captured: this.functions.capturedFor(thread), item: this.itemAround(thread), awaited: this.awaited.around(thread)};
       const own = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
       const scope = captureScopes(this.runtime, block.id, thread!);
       const captured = scope ? {...own, scope} : own;
@@ -808,7 +824,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       argumentPath: own('functionArgument'),
       argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
       forEachItem: this.itemOpcodes('forEachItem'),
-      currentItem: new Set([...this.itemOpcodes('currentItem'), ...this.itemOpcodes('currentItemNumber')])
+      currentItem: new Set([...this.itemOpcodes('currentItem'), ...this.itemOpcodes('currentItemNumber')]),
+      awaitBranches: this.inProject(AWAIT_BRANCHES_OPCODE),
+      awaited: new Set([own('awaitedResult'), own('awaitedError')])
     };
   }
 
@@ -857,6 +875,39 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       this.error.last = messageOf(error);
       return '';
     }
+  }
+
+  /** Waits for a call, then runs the first script in the block, or the second when it failed. See `await-branches.ts`. */
+  public awaitBranches(args: Args, util: Util): PromiseLike<number | undefined> | undefined {
+    const {thread} = util;
+    const blockId = thread?.peekStack?.();
+    if (!thread || !blockId) return undefined;
+    const text = this.scratch.Cast.toString(args.PROMISE);
+    // A block in the input that failed reports empty text, and says why there.
+    const unstarted = text.trim() === '' ? this.error.last : '';
+    const settle = (awaited: Awaited): number => {
+      this.awaited.keep(thread, blockId, awaited);
+      const failed = 'error' in awaited;
+      // Other scripts share the last error, and this one is over.
+      if (!thread.isKilled) this.error.last = failed ? awaited.error : '';
+      return failed ? ON_FAILURE : ON_RESULT;
+    };
+    const call = unstarted ? Promise.reject(new Error(unstarted)) : this.functions.await(parseJsonOrText(text));
+    return waitForBranch(util, call.then((value) => settle({value}), (error: unknown) => settle({error: messageOf(error)})));
+  }
+
+  public awaitedResult(_args: Args, util?: Util): string | number | boolean {
+    const awaited = this.awaitedAround(util?.thread);
+    return awaited && 'value' in awaited ? toScratchValue(awaited.value) : '';
+  }
+
+  public awaitedError(_args: Args, util?: Util): string {
+    const awaited = this.awaitedAround(util?.thread);
+    return awaited && 'error' in awaited ? awaited.error : '';
+  }
+
+  private awaitedAround(thread: RuntimeThread | undefined): Awaited | undefined {
+    return this.awaited.around(thread) ?? this.functions.capturedFor(thread)?.awaited;
   }
 
   public async awaitAll(args: Args): Promise<string> {
@@ -1289,7 +1340,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const scratchBlock: Record<string, unknown> = {
       opcode: block.opcode,
       blockType: this.scratch.BlockType[block.blockType],
-      text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : undefined) ?? this.scratch.translate(block.text),
+      text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : undefined) ??
+        (Array.isArray(block.text) ? block.text.map((line) => this.scratch.translate(line)) : this.scratch.translate(block.text)),
       arguments: Object.fromEntries(
         Object.entries(block.arguments).map(([name, argument]) => [
           name,

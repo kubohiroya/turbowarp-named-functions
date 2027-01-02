@@ -62,7 +62,7 @@ describe('bundled with other extensions', () => {
 
 describe('Japanese labels', () => {
   type Info = {
-    blocks: Array<{opcode: string; text: string; arguments: Record<string, unknown>; hideFromPalette?: boolean}>;
+    blocks: Array<{opcode: string; text: string | string[]; arguments: Record<string, unknown>; hideFromPalette?: boolean}>;
     menus: Record<string, {items: unknown}>;
   };
   const extensionIn = (language: string) => {
@@ -79,10 +79,11 @@ describe('Japanese labels', () => {
     const readme = readFileSync(new URL('../README.ja.md', import.meta.url), 'utf8');
     // The hat that shows its arguments is XML in the palette; see definition-block.test.ts.
     for (const block of extensionIn('ja').info.blocks.filter(({hideFromPalette, text}) => !hideFromPalette && text)) {
-      expect(block.text).toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
-      expect([...block.text.matchAll(/\[(\w+)\]/gu)].map((match) => match[1]).sort())
+      const text = [block.text].flat().join(' / ');
+      expect(text).toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
+      expect([...text.matchAll(/\[(\w+)\]/gu)].map((match) => match[1]).sort())
         .toEqual(Object.keys(block.arguments).sort());
-      expect(readme).toContain('`' + block.text + '`');
+      expect(readme).toContain('`' + text + '`');
     }
   });
 

@@ -1,3 +1,4 @@
+import type { Awaited } from './await-branches.js';
 import { type FunctionDefinition, type ResolvedFunction } from './function-registry.js';
 import type { RuntimeTarget } from './runtime-types.js';
 type Schema = Record<string, unknown>;
@@ -14,6 +15,8 @@ export interface Captured {
     args?: Record<string, unknown>;
     /** `current item` and its number. */
     item?: readonly [value: unknown, number: number];
+    /** `awaited result` or `reason of the failure`. */
+    awaited?: Awaited;
     /** Variables of the scopes of Named Values around it, by name. */
     scope?: Record<string, unknown>;
 }

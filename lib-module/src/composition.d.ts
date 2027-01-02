@@ -120,6 +120,8 @@ export interface NamedFunctions {
     /** What the running function kept from the script that made it. */
     capturedFor(thread: RuntimeThread | undefined): Captured | undefined;
     returnFrom(thread: RuntimeThread | undefined, value: unknown): void;
+    /** Settles the call that `thread` runs as failed, with `reason` as the message. */
+    failFrom(thread: RuntimeThread | undefined, reason: string): void;
     cancelAll(reason: string): void;
     release(): void;
 }

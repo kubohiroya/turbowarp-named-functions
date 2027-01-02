@@ -1,5 +1,5 @@
 /**
- * Why a call has no result. `CALL_FAILED` is an error that a block of the function threw; `CANCELLED` is a call that was
+ * Why a call has no result. `CALL_FAILED` is a function that ended with `fail`, or an error that one of its blocks threw; `CANCELLED` is a call that was
  * stopped, by its signal or with its script, before the function returned or ended. It also is one whose script was
  * deleted meanwhile, unless it was compiled and returned a value.
  */

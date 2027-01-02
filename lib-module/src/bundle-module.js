@@ -1035,15 +1035,23 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item, scope } = asRecord$1(value) ?? {};
+	const { args, item, awaited, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
 	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop || variables ? {
+	const settled = readAwaited(awaited);
+	return named || loop || settled || variables ? {
 		...named ? { args: named } : {},
 		...loop ? { item: loop } : {},
+		...settled ? { awaited: settled } : {},
 		...variables ? { scope: variables } : {}
 	} : void 0;
+}
+function readAwaited(value) {
+	const record = asRecord$1(value);
+	if (!record) return void 0;
+	if (typeof record.error === "string") return { error: record.error };
+	return Object.hasOwn(record, "value") ? { value: record.value } : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
 function resolveFunctionRef(functions, ref, caller) {
@@ -1433,7 +1441,7 @@ function mustInterpret(runtime, thread) {
 	return blocks !== void 0 && areWatched(runtime, blocks);
 }
 /** `Thread.STATUS_RUNNING` of the VM. */
-var RUNNING = 0;
+var RUNNING$1 = 0;
 /** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
 var MICROTASKS_TO_WAKE = 10;
 function outcomeToPromise(outcome) {
@@ -1516,6 +1524,12 @@ var FunctionDispatcher = class {
 		const invocation = thread ? this.byThread.get(thread) : void 0;
 		if (!invocation) throw new Error("return can only be used inside a running function.");
 		this.settleWithValue(invocation, value);
+	}
+	/** Ends the call without a result. */
+	failFrom(thread, reason) {
+		const invocation = thread ? this.byThread.get(thread) : void 0;
+		if (!invocation) throw new Error("fail can only be used inside a running function.");
+		this.settle(invocation, new CallFailure("CALL_FAILED", reason.trim() === "" ? `Function ${invocation.name} failed.` : reason));
 	}
 	cancelAll(reason) {
 		this.nextFrame = [];
@@ -1604,7 +1618,7 @@ var FunctionDispatcher = class {
 	/** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
 	wakeCaller({ waitingCaller }) {
 		if (!this.port || !waitingCaller || this.byThread.get(waitingCaller)?.runMode !== "instant") return;
-		if (waitingCaller.status === RUNNING) return;
+		if (waitingCaller.status === RUNNING$1) return;
 		this.resumable.push(waitingCaller);
 		if (!this.resuming) this.resumeCallers(this.port);
 	}
@@ -1616,9 +1630,9 @@ var FunctionDispatcher = class {
 		this.resuming = true;
 		const start = this.now();
 		for (let thread = this.resumable.shift(); thread; thread = this.resumable.shift()) {
-			for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING; i++) await Promise.resolve();
+			for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING$1; i++) await Promise.resolve();
 			const invocation = this.byThread.get(thread);
-			if (!invocation || thread.status !== RUNNING || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
+			if (!invocation || thread.status !== RUNNING$1 || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
 			try {
 				if (this.runOnStack(port, thread, false) === "done") this.endWithoutReturn(invocation);
 			} catch (error) {
@@ -2741,7 +2755,8 @@ var PALETTE = [
 		opcodes: [
 			"defineFunctionWithArguments",
 			"namedArgument",
-			"returnValue"
+			"returnValue",
+			"failFunction"
 		]
 	},
 	{
@@ -2759,6 +2774,9 @@ var PALETTE = [
 		labelJa: "始めて、あとで待つ",
 		opcodes: [
 			"startFunction",
+			"awaitBranches",
+			"awaitedResult",
+			"awaitedError",
 			"awaitResult",
 			"awaitAll",
 			"isSettled"
@@ -4121,6 +4139,7 @@ var japaneseLabels = {
 	functionArgument: "関数の引数 [PATH]",
 	functionArgumentsJson: "関数の引数の JSON",
 	returnValue: "[VALUE] を返す",
+	failFunction: "失敗 [REASON] で終える",
 	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
 	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
 	mapList: "[LIST] の各項目を [FUNCTION] で変換する",
@@ -4152,6 +4171,9 @@ var japaneseLabels = {
 	listAsArray: "リスト [NAME] の配列",
 	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
 	awaitResult: "[PROMISE] の結果を待つ",
+	awaitBranches: ["[PROMISE] の結果を待ち、届いたら", "失敗したら"],
+	awaitedResult: "待った結果",
+	awaitedError: "失敗の理由",
 	awaitAll: "[PROMISES] のすべての結果を待つ",
 	isSettled: "[PROMISE] が終わった",
 	isDefined: "関数 [NAME] が定義されている",
@@ -4584,7 +4606,11 @@ function jsonInputEditorDefinitions(functions) {
 		{
 			...common,
 			editorId: "promise-reference",
-			opcodes: [id("awaitResult"), id("isSettled")],
+			opcodes: [
+				id("awaitResult"),
+				id("awaitBranches"),
+				id("isSettled")
+			],
 			argument: "PROMISE",
 			schemaBundle: bundle("promise")
 		},
@@ -4868,6 +4894,17 @@ var block_definitions_default = {
 			"arguments": { "VALUE": {
 				"type": "STRING",
 				"defaultValue": "0"
+			} }
+		},
+		{
+			"opcode": "failFunction",
+			"blockType": "COMMAND",
+			"text": "fail with [REASON]",
+			"description": "Inside a function, ends the script without a result. The call fails with REASON: `await … then` runs its second script, `await all` has {\"$error\": REASON} in its place, and the blocks that call and wait report empty text, with REASON in `last function error`.",
+			"descriptionJa": "関数の中で、結果を返さずにスクリプトを終了します。呼び出しはREASONを理由に失敗します。`await … then`は下の枠を実行し、`await all`ではその項目が{\"$error\": REASON}になります。呼び出して待つブロックは空文字列を返し、`last function error`がREASONになります。",
+			"arguments": { "REASON": {
+				"type": "STRING",
+				"defaultValue": "not found"
 			} }
 		},
 		{
@@ -5432,6 +5469,36 @@ var block_definitions_default = {
 					"defaultValue": "{\"a\":1,\"b\":2}"
 				}
 			}
+		},
+		{
+			"opcode": "awaitBranches",
+			"blockType": "CONDITIONAL",
+			"branchCount": 2,
+			"text": ["await [PROMISE], then", "if it fails"],
+			"description": "Waits for a promise reference from `start function`, then runs the first script inside it, or the second one when the call failed. Inside them, `awaited result` and `reason of the failure` tell the outcome. The blocks below go on after that script. Put `start function` itself into PROMISE, or a variable that holds its reference; the result of `call function` is not a reference, and runs the second script.",
+			"descriptionJa": "`start function`が返したPromiseへの参照を待ち、結果が届いたら上の枠を、呼び出しが失敗したら下の枠を実行します。枠の中では、`awaited result`で結果を、`reason of the failure`で失敗の理由を取り出せます。下に続くブロックは、枠の実行が終わってから動きます。PROMISEには、`start function`を直接差し込むか、参照を入れた変数を使います。`call function`の結果は参照ではないので、下の枠を実行します。",
+			"arguments": { "PROMISE": {
+				"type": "STRING",
+				"defaultValue": "{\"$promise\":\"p_1\"}"
+			} }
+		},
+		{
+			"opcode": "awaitedResult",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"text": "awaited result",
+			"description": "The result that the `await … then` around this block waited for; with one inside another, that of the innermost one. An object or an array is reported as JSON text. Empty in the script for a failure, and outside the block. A custom block or a named function called from there does not have it, so give it the result as an argument.",
+			"descriptionJa": "このブロックを囲む`await … then`が待った結果を返します。入れ子では、いちばん内側の結果です。オブジェクトと配列はJSON文字列で返します。失敗したときの枠の中と、`await … then`の外では空です。中から呼び出したブロック定義や名前付き関数では読めないので、結果は引数で渡してください。",
+			"arguments": {}
+		},
+		{
+			"opcode": "awaitedError",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"text": "reason of the failure",
+			"description": "Why the call that the `await … then` around this block waited for failed, such as the REASON of `fail with`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.",
+			"descriptionJa": "このブロックを囲む`await … then`が待った呼び出しの、失敗の理由を返します。`fail with`で終わった関数ならREASONです。失敗していないときと、`await … then`の外では空です。`last function error`と違い、ほかのスクリプトに書き換えられません。",
+			"arguments": {}
 		},
 		{
 			"opcode": "awaitResult",
@@ -6240,6 +6307,9 @@ var NamedFunctionsImpl = class {
 	returnFrom(thread, value) {
 		this.dispatcher.returnFrom(thread, value);
 	}
+	failFrom(thread, reason) {
+		this.dispatcher.failFrom(thread, reason);
+	}
 	cancelAll(reason) {
 		this.dispatcher.cancelAll(reason);
 	}
@@ -6350,6 +6420,62 @@ function offerBlockNotes(runtime, port) {
 		if (holder[BLOCK_NOTES_PORT] === port) delete holder[BLOCK_NOTES_PORT];
 	};
 }
+var BRANCH_INPUTS = /* @__PURE__ */ new Set([ANONYMOUS_BODY, `${ANONYMOUS_BODY}2`]);
+var isBranchInput = (name) => BRANCH_INPUTS.has(name);
+/** `Thread.STATUS_RUNNING` and `Thread.STATUS_PROMISE_WAIT` of the VM. */
+var RUNNING = 0;
+var PROMISE_WAIT = 1;
+/**
+* Gives the VM what makes it wait, and then run the script with the number that `branch` resolves to.
+*
+* Compiled code takes the promise of the number. The interpreter does not: it would go on after the first
+* block of the script, as it takes the promise for that of a command. So it gets a thenable that starts the
+* script itself, and tells the VM only when there is none, which then goes on after the block.
+*/
+function waitForBranch(util, branch) {
+	const { thread, sequencer } = util;
+	if (!thread || thread.isCompiled || !sequencer) return branch;
+	const running = thread.peekStack?.();
+	const resume = (number, goOn) => {
+		if (thread.status !== PROMISE_WAIT) return;
+		if (!(running ? thread.target?.blocks._blocks[running] : void 0)?.inputs?.[number === 1 ? "SUBSTACK" : `SUBSTACK${number}`]?.block) {
+			goOn(void 0);
+			return;
+		}
+		sequencer.stepToBranch(thread, number, false);
+		thread.status = RUNNING;
+	};
+	return { then: (goOn) => branch.then((number) => resume(number, goOn)) };
+}
+/** What each script has awaited, by the block that did. */
+var AwaitedResults = class {
+	constructor(isAwait, isAnonymousFunction) {
+		this.isAwait = isAwait;
+		this.isAnonymousFunction = isAnonymousFunction;
+		this.byThread = /* @__PURE__ */ new WeakMap();
+	}
+	keep(thread, blockId, awaited) {
+		const results = this.byThread.get(thread) ?? /* @__PURE__ */ new Map();
+		this.byThread.set(thread, results.set(blockId, awaited));
+	}
+	/**
+	* Of the innermost `await` that the running block is inside. Undefined when there is none in its function:
+	* a function without a name has that in what it captured.
+	*/
+	around(thread) {
+		const blocks = thread?.target?.blocks._blocks;
+		let id = thread?.peekStack?.();
+		while (blocks && id) {
+			const parentId = blocks[id]?.parent;
+			const parent = parentId ? blocks[parentId] : void 0;
+			if (!parent) return void 0;
+			const inBranch = Object.entries(parent.inputs ?? {}).some(([name, input]) => isBranchInput(name) && input.block === id);
+			if (inBranch && this.isAnonymousFunction(parent.opcode)) return void 0;
+			if (inBranch && this.isAwait(parent.opcode)) return this.byThread.get(thread)?.get(parent.id);
+			id = parent.id;
+		}
+	}
+};
 //#endregion
 //#region src/block-warnings.ts
 /** Keeps the warnings of this extension apart from those of others on the same block. */
@@ -6447,8 +6573,8 @@ function makeReadable(icon) {
 * What a function without a name keeps from the script around it.
 *
 * An anonymous function runs as a script of its own, later and maybe in another sprite. So its value
-* carries a copy of what its blocks read from outside: the arguments of the functions around it, and
-* `current item`. No block can change those, so a copy cannot be told from the original. With Named Values,
+* carries a copy of what its blocks read from outside: the arguments of the functions around it,
+* `current item`, and what an `await` around it gave. No block can change those, so a copy cannot be told from the original. With Named Values,
 * it also has the variables of the scopes around it, as they were when the block ran; see `closures-port.ts`.
 * The value is still JSON text, and nothing has to be freed.
 *
@@ -6460,7 +6586,8 @@ function freeReads(block, blocks, opcodes) {
 	const names = /* @__PURE__ */ new Set();
 	let any = false;
 	let item = false;
-	const visit = (id, bound, inLoop) => {
+	let awaited = false;
+	const visit = (id, bound, inLoop, inAwait) => {
 		for (let at = id ? blocks[id] : void 0; at; at = at.next ? blocks[at.next] : void 0) {
 			const { opcode } = at;
 			if (opcode === opcodes.argumentPath || opcode === opcodes.argumentNamed) {
@@ -6468,22 +6595,24 @@ function freeReads(block, blocks, opcodes) {
 				if (name === void 0) any = true;
 				else if (name !== "" && !bound.has(name)) names.add(name);
 			} else if (!inLoop && opcodes.currentItem.has(opcode)) item = true;
+			else if (!inAwait && opcodes.awaited.has(opcode)) awaited = true;
 			const inner = opcode === opcodes.anonymousFunction ? /* @__PURE__ */ new Set([...bound, ...parametersOf(at, blocks)]) : bound;
 			for (const [name, input] of Object.entries(at.inputs ?? {})) {
 				const body = name === ANONYMOUS_BODY;
-				visit(input.block, body ? inner : bound, inLoop || body && opcodes.forEachItem.has(opcode));
+				visit(input.block, body ? inner : bound, inLoop || body && opcodes.forEachItem.has(opcode), inAwait || isBranchInput(name) && opcode === opcodes.awaitBranches);
 			}
 		}
 	};
-	visit(block.inputs?.[ANONYMOUS_BODY]?.block, new Set(parametersOf(block, blocks)), false);
+	visit(block.inputs?.[ANONYMOUS_BODY]?.block, new Set(parametersOf(block, blocks)), false, false);
 	return {
 		names,
 		any,
-		item
+		item,
+		awaited
 	};
 }
 /** Picks what is read out of what is there. Undefined when that is nothing. */
-function capture({ names, any, item }, around) {
+function capture({ names, any, item, awaited }, around) {
 	const outer = asRecord(around.captured?.args);
 	const own = asRecord(around.args);
 	const args = [...any ? /* @__PURE__ */ new Set([
@@ -6496,10 +6625,12 @@ function capture({ names, any, item }, around) {
 		return value === void 0 ? [] : [[name, readFunctionRef(value) ?? value]];
 	});
 	const loop = item ? around.item ?? around.captured?.item : void 0;
-	if (args.length === 0 && !loop) return void 0;
+	const settled = awaited ? around.awaited ?? around.captured?.awaited : void 0;
+	if (args.length === 0 && !loop && !settled) return void 0;
 	return {
 		...args.length > 0 ? { args: Object.fromEntries(args) } : {},
-		...loop ? { item: [loop[0] ?? null, loop[1]] } : {}
+		...loop ? { item: [loop[0] ?? null, loop[1]] } : {},
+		...settled ? { awaited: "error" in settled ? settled : { value: readFunctionRef(settled.value) ?? settled.value ?? null } } : {}
 	};
 }
 /** Reads an argument of the function, or one it captured. Its own ones hide the others. */
@@ -6642,6 +6773,8 @@ var NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
 var FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
 /** Opcode of the block that holds a function without a name and reports it as a value. */
 var ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
+/** Opcode of the block that waits for a call and runs one of its two scripts. */
+var AWAIT_BRANCHES_OPCODE = `${extensionConfig.id}_awaitBranches`;
 /** Every hat that defines a function. */
 var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
@@ -6705,6 +6838,7 @@ var NamedFunctionsExtension = class {
 	constructor({ scratch, ...deps }) {
 		this.error = { last: "" };
 		this.itemLoops = /* @__PURE__ */ new WeakMap();
+		this.awaited = new AwaitedResults((opcode) => opcode === this.inProject(AWAIT_BRANCHES_OPCODE), (opcode) => opcode === this.inProject(ANONYMOUS_FUNCTION_OPCODE));
 		this.inProject = (opcode) => projectOpcode(opcode, this.scratch);
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
 		this.runModeChecked = /* @__PURE__ */ new WeakSet();
@@ -7066,6 +7200,13 @@ var NamedFunctionsExtension = class {
 			util?.stopThisScript?.();
 		});
 	}
+	/** As `return`, but the call has no result. Whoever waits for it is told the reason. */
+	failFunction(args, util) {
+		this.guard(void 0, () => {
+			this.functions.failFrom(util?.thread, this.scratch.Cast.toString(args.REASON));
+			util?.stopThisScript?.();
+		});
+	}
 	/**
 	* Returns the result itself when the call settled while it was made (TurboWarp Plus VM), so the
 	* calling script continues in the same step. Otherwise returns a promise and the script waits.
@@ -7228,7 +7369,8 @@ var NamedFunctionsExtension = class {
 			const around = {
 				args: this.argumentsAround(thread),
 				captured: this.functions.capturedFor(thread),
-				item: this.itemAround(thread)
+				item: this.itemAround(thread),
+				awaited: this.awaited.around(thread)
 			};
 			const own = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
 			const scope = captureScopes(this.runtime, block.id, thread);
@@ -7254,7 +7396,9 @@ var NamedFunctionsExtension = class {
 			argumentPath: own("functionArgument"),
 			argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
 			forEachItem: this.itemOpcodes("forEachItem"),
-			currentItem: /* @__PURE__ */ new Set([...this.itemOpcodes("currentItem"), ...this.itemOpcodes("currentItemNumber")])
+			currentItem: /* @__PURE__ */ new Set([...this.itemOpcodes("currentItem"), ...this.itemOpcodes("currentItemNumber")]),
+			awaitBranches: this.inProject(AWAIT_BRANCHES_OPCODE),
+			awaited: /* @__PURE__ */ new Set([own("awaitedResult"), own("awaitedError")])
 		};
 	}
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
@@ -7300,6 +7444,32 @@ var NamedFunctionsExtension = class {
 			this.error.last = messageOf(error);
 			return "";
 		}
+	}
+	/** Waits for a call, then runs the first script in the block, or the second when it failed. See `await-branches.ts`. */
+	awaitBranches(args, util) {
+		const { thread } = util;
+		const blockId = thread?.peekStack?.();
+		if (!thread || !blockId) return void 0;
+		const text = this.scratch.Cast.toString(args.PROMISE);
+		const unstarted = text.trim() === "" ? this.error.last : "";
+		const settle = (awaited) => {
+			this.awaited.keep(thread, blockId, awaited);
+			const failed = "error" in awaited;
+			if (!thread.isKilled) this.error.last = failed ? awaited.error : "";
+			return failed ? 2 : 1;
+		};
+		return waitForBranch(util, (unstarted ? Promise.reject(new Error(unstarted)) : this.functions.await(parseJsonOrText(text))).then((value) => settle({ value }), (error) => settle({ error: messageOf(error) })));
+	}
+	awaitedResult(_args, util) {
+		const awaited = this.awaitedAround(util?.thread);
+		return awaited && "value" in awaited ? toScratchValue(awaited.value) : "";
+	}
+	awaitedError(_args, util) {
+		const awaited = this.awaitedAround(util?.thread);
+		return awaited && "error" in awaited ? awaited.error : "";
+	}
+	awaitedAround(thread) {
+		return this.awaited.around(thread) ?? this.functions.capturedFor(thread)?.awaited;
 	}
 	async awaitAll(args) {
 		try {
@@ -7646,7 +7816,7 @@ var NamedFunctionsExtension = class {
 		const scratchBlock = {
 			opcode: block.opcode,
 			blockType: this.scratch.BlockType[block.blockType],
-			text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : void 0) ?? this.scratch.translate(block.text),
+			text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : void 0) ?? (Array.isArray(block.text) ? block.text.map((line) => this.scratch.translate(line)) : this.scratch.translate(block.text)),
 			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
 				type: this.scratch.ArgumentType[argument.type],
 				...argument.defaultValue === void 0 ? {} : { defaultValue: argument.defaultValue },

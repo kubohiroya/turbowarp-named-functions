@@ -3,7 +3,7 @@
  * `Scratch.translate.setup`, which replaces every registered message: extensions bundled into one
  * share that function, and would erase each other's labels.
  */
-export const japaneseLabels: Readonly<Record<string, string>> = {
+export const japaneseLabels: Readonly<Record<string, string | string[]>> = {
   defineFunction: '関数 [NAME] を定義する 範囲 [SCOPE] 説明 [DESCRIPTION] 引数の Schema [SCHEMA] 戻り値の Schema [RETURNS] 公開 [EXPORT] 実行 [RUN]',
   defineSchema: 'Schema [NAME] 版 [VERSION] を定義する',
   schemaProperty: 'プロパティ [NAME] 型 [TYPE] [PRESENCE]',
@@ -18,6 +18,7 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   functionArgument: '関数の引数 [PATH]',
   functionArgumentsJson: '関数の引数の JSON',
   returnValue: '[VALUE] を返す',
+  failFunction: '失敗 [REASON] で終える',
   callFunction: '関数 [NAME] を引数 [ARGS] で呼び出す',
   callFunctionFromMenu: '[FUNCTION] を引数 [ARGS] で呼び出す',
   mapList: '[LIST] の各項目を [FUNCTION] で変換する',
@@ -49,6 +50,9 @@ export const japaneseLabels: Readonly<Record<string, string>> = {
   listAsArray: 'リスト [NAME] の配列',
   startFunction: '関数 [NAME] を引数 [ARGS] で開始する',
   awaitResult: '[PROMISE] の結果を待つ',
+  awaitBranches: ['[PROMISE] の結果を待ち、届いたら', '失敗したら'],
+  awaitedResult: '待った結果',
+  awaitedError: '失敗の理由',
   awaitAll: '[PROMISES] のすべての結果を待つ',
   isSettled: '[PROMISE] が終わった',
   isDefined: '関数 [NAME] が定義されている',

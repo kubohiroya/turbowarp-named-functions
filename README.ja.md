@@ -31,6 +31,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 - `define function`ハットで関数を定義する（名前、範囲〔このスプライトのみ／すべてのスプライト〕、説明、引数のJSON Schema）
 - 関数を名前で呼び出す、またはそのスプライトが呼べる関数の選択肢から選んで呼び出す
 - 名前で呼び出して結果を待つ（`call function`）、または開始してあとで待つ（`start function`、`await`、`await all`）
+- 結果が届いたときと失敗したときで、実行するブロックを分ける（`await … then`、`fail with`）。[例](#成功と失敗で分ける)
 - 関数を値として変数に入れ、ほかの関数に渡す
 - 名前を付けずに、使う場所で関数を書く（配列に関数を適用するブロックの中など）
 - JavaScriptの配列メソッド（`map`、`find`、`sort`、`groupBy`、`includes`など）をJSON配列に使う
@@ -262,6 +263,16 @@ say (call function [add] with [{"a":1,"b":2}])
 | 種類 | コマンド |
 | Opcode | `returnValue` |
 | `VALUE` | 文字列, 既定値: `0` |
+
+### `fail with [REASON]`
+
+関数の中で、結果を返さずにスクリプトを終了します。呼び出しはREASONを理由に失敗します。`await … then`は下の枠を実行し、`await all`ではその項目が{"$error": REASON}になります。呼び出して待つブロックは空文字列を返し、`last function error`がREASONになります。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | コマンド |
+| Opcode | `failFunction` |
+| `REASON` | 文字列, 既定値: `not found` |
 
 ### `function [FUNCTION]`
 
@@ -611,6 +622,34 @@ Scratchのリストを、配列を受け取るブロックに渡せるJSON配列
 | `NAME` | 文字列, 既定値: `add` |
 | `ARGS` | 文字列, 既定値: `{"a":1,"b":2}` |
 
+### `await [PROMISE], then / if it fails`
+
+`start function`が返したPromiseへの参照を待ち、結果が届いたら上の枠を、呼び出しが失敗したら下の枠を実行します。枠の中では、`awaited result`で結果を、`reason of the failure`で失敗の理由を取り出せます。下に続くブロックは、枠の実行が終わってから動きます。PROMISEには、`start function`を直接差し込むか、参照を入れた変数を使います。`call function`の結果は参照ではないので、下の枠を実行します。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 条件ブロック |
+| Opcode | `awaitBranches` |
+| `PROMISE` | 文字列, 既定値: `{"$promise":"p_1"}` |
+
+### `awaited result`
+
+このブロックを囲む`await … then`が待った結果を返します。入れ子では、いちばん内側の結果です。オブジェクトと配列はJSON文字列で返します。失敗したときの枠の中と、`await … then`の外では空です。中から呼び出したブロック定義や名前付き関数では読めないので、結果は引数で渡してください。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `awaitedResult` |
+
+### `reason of the failure`
+
+このブロックを囲む`await … then`が待った呼び出しの、失敗の理由を返します。`fail with`で終わった関数ならREASONです。失敗していないときと、`await … then`の外では空です。`last function error`と違い、ほかのスクリプトに書き換えられません。
+
+| 項目 | 値 |
+|---|---|
+| 種類 | 値ブロック |
+| Opcode | `awaitedError` |
+
 ### `await [PROMISE]`
 
 start functionが返したPromiseへの参照を待ち、その結果を返します。
@@ -682,6 +721,7 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `function argument [PATH]` | `関数の引数 [PATH]` |
 | `function arguments JSON` | `関数の引数の JSON` |
 | `return [VALUE]` | `[VALUE] を返す` |
+| `fail with [REASON]` | `失敗 [REASON] で終える` |
 | `function [FUNCTION]` | `関数 [FUNCTION]` |
 | `anonymous function [PARAMETERS]` | `無名関数 引数 [PARAMETERS]` |
 | `call function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で呼び出す` |
@@ -714,6 +754,9 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `define my_function [ARG1] [ARG2]` | `関数 my_function [ARG1] [ARG2] を定義する` |
 | `call add a [ARG1] b [ARG2]` | `関数 add を呼び出す a [ARG1] b [ARG2]` |
 | `start function [NAME] with [ARGS]` | `関数 [NAME] を引数 [ARGS] で開始する` |
+| `await [PROMISE], then / if it fails` | `[PROMISE] の結果を待ち、届いたら / 失敗したら` |
+| `awaited result` | `待った結果` |
+| `reason of the failure` | `失敗の理由` |
 | `await [PROMISE]` | `[PROMISE] の結果を待つ` |
 | `await all [PROMISES]` | `[PROMISES] のすべての結果を待つ` |
 | `[PROMISE] settled?` | `[PROMISE] が終わった` |
@@ -744,6 +787,27 @@ Promiseへの参照のJSON配列をすべて待ち、結果のJSON配列を返�
 | `start function`で同時に9個以上開始した | 空きが出るまで待つ（同時に実行するのは8個まで）。関数の中で開始した呼び出しは数えないので、関数がほかの関数を開始して結果を待てる |
 | プロジェクトの停止 | 実行中の呼び出しは失敗し、Promiseへの参照は消去される |
 | `define function`ハットが不正（文字列の直書きでない、スキーマが不正、名前の重複） | 関数は定義されない。`function [NAME] defined?`はfalseを返す |
+
+### 成功と失敗で分ける
+
+関数は `fail with` で、結果を返さずに失敗として終われます。`await … then` は、結果が届いたら上の枠を、失敗したら下の枠を実行します。
+
+```text
+define load [url]
+  if <(url) = []> then
+    fail with [URL がありません]
+  return (...)
+
+await (start function [load] with [{"url":""}]), then
+  say (awaited result)
+if it fails
+  say (reason of the failure)      ← URL がありません
+```
+
+- 関数を始めるのは1回だけです。待っている間や、枠を実行したあとに、`start function` がもう一度動くことはありません。
+- `awaited result` と `reason of the failure` は、囲んでいる `await … then` のものです。入れ子にしても、内側の結果が外側に混ざりません。枠の中に置いた無名関数からも、そのブロックを実行した時点の値で読めます。
+- ブロック定義が自分自身を呼び出し、その中で同じ `await … then` を待つと、戻ったあとの `awaited result` は内側の結果になります。先に変数へ入れてください。名前付き関数の再帰では起こりません。
+- ほかの拡張の値ブロックの失敗は、VMが文字に置き換えるので、そのままでは下の枠に届きません。関数の中で結果を調べて、`fail with` で終えてください。
 
 ### 一緒にコンパイルする呼び出し
 
@@ -1140,7 +1204,7 @@ SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
 - 値は引数の型に変換し、`call function` と同じようにargs schemaで検査します。合わない値は `last function error` で分かります。空の真偽値の差し込み口は、falseとして扱います。
 - 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。[固有IDを持つ関数](#関数を作る)では、名前と引数の変更に、この拡張がどちらのエディターでも合わせます。固有IDのない関数の引数を変えると、TurboWarp Plus Editor（code-viewsの`./named-call-alignment`）が、全スプライトの置いたブロックを作り直します。同じ名前の引数の中身は引き継ぎ、消えた引数に差し込んでいたブロックは呼び出しの横に残します。固有IDのない関数を本家のTurboWarpで変えたときと、その関数名を変えたときは、置いたブロックは変わりません。合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
 - エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。`renamedArguments(functionName, before, after)` は、引数の名前の一覧が`before`から`after`に変わったときに、改名された引数の古い名前と新しい名前の組を返します。
-- ほかの拡張は、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]` から関数を読み、呼び出します。`resolve(callee, targetId)` は関数のスクリプトの場所と引数を返し、`argumentName(block, blocks)` と `returnOpcode` は引数とreturnのブロックを見分けます。`callResult(callee, args, targetId, {signal, onThread})` は、スクリプトが動いていなくても、そのスプライトのスクリプトと同じように関数を呼び、`{ok: true, value}` か `{ok: false, code, message}` を返します。失敗の `code` は `NO_TARGET`、`NOT_FOUND`、`AMBIGUOUS_NAME`、`OUT_OF_SCOPE`、`INVALID_ARGUMENTS`、`INVALID_RETURN`、`CALL_FAILED`（関数の中のブロックが例外を投げた）、`CANCELLED`（途中で止められた）、`TIMEOUT` のどれかです。`signal` で中断すると、その関数が終わりを待っている関数も止まります。`onThread` には、関数の最初のブロックが動く前に、関数を実行するスレッドを知らせます。0.29.1までの `call` は廃止しました。`adopt(promise)` は、`await` で待てる参照を作ります。
+- ほかの拡張は、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]` から関数を読み、呼び出します。`resolve(callee, targetId)` は関数のスクリプトの場所と引数を返し、`argumentName(block, blocks)` と `returnOpcode` は引数とreturnのブロックを見分けます。`callResult(callee, args, targetId, {signal, onThread})` は、スクリプトが動いていなくても、そのスプライトのスクリプトと同じように関数を呼び、`{ok: true, value}` か `{ok: false, code, message}` を返します。失敗の `code` は `NO_TARGET`、`NOT_FOUND`、`AMBIGUOUS_NAME`、`OUT_OF_SCOPE`、`INVALID_ARGUMENTS`、`INVALID_RETURN`、`CALL_FAILED`（`fail with` で終わったか、関数の中のブロックが例外を投げた）、`CANCELLED`（途中で止められた）、`TIMEOUT` のどれかです。`signal` で中断すると、その関数が終わりを待っている関数も止まります。`onThread` には、関数の最初のブロックが動く前に、関数を実行するスレッドを知らせます。0.29.1までの `call` は廃止しました。`adopt(promise)` は、`await` で待てる参照を作ります。
 - ほかの拡張は、配列のブロックを自分のブロックとして並べられます。口は `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]` です。`run(opcode, args, util)` はブロックをこの拡張で実行し、`menu(name, targetId)` は関数やリストの一覧を返します。`adopt(opcodeOf)` を呼ぶと、そのブロックの呼び出しも一緒にコンパイルし、関数の改名に追従し、繰り返しの項目を無名関数が覚えます。戻り値の関数で元に戻します。引き受けた拡張がある間、この拡張のパレットには配列のブロックを出しません。
 - VMの動的ブロックを使うため、本家のTurboWarpでも動きます。どちらのエディターでも、このブロックには拡張のアイコンが付きません。
 

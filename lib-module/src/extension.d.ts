@@ -14,6 +14,8 @@ export declare const NAMED_ARGUMENT_OPCODE: string;
 export declare const FUNCTION_REFERENCE_OPCODE: string;
 /** Opcode of the block that holds a function without a name and reports it as a value. */
 export declare const ANONYMOUS_FUNCTION_OPCODE: string;
+/** Opcode of the block that waits for a call and runs one of its two scripts. */
+export declare const AWAIT_BRANCHES_OPCODE: string;
 /** Every hat that defines a function. */
 export declare const FUNCTION_HAT_OPCODES: readonly string[];
 /** Opcodes of the blocks that make up a `define schema` stack. */
@@ -34,6 +36,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly error;
     /** The loops each script is inside, innermost last. */
     private readonly itemLoops;
+    private readonly awaited;
     private readonly givenScratch;
     /** The page's `Scratch` is read on every use, and is absent where only the functions are used. */
     private get scratch();
@@ -108,6 +111,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     functionArgument(args: Args, util?: Util): string | number | boolean;
     functionArgumentsJson(_args: Args, util?: Util): string;
     returnValue(args: Args, util?: Util): void;
+    /** As `return`, but the call has no result. Whoever waits for it is told the reason. */
+    failFunction(args: Args, util?: Util): void;
     /**
      * Returns the result itself when the call settled while it was made (TurboWarp Plus VM), so the
      * calling script continues in the same step. Otherwise returns a promise and the script waits.
@@ -166,6 +171,11 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     }>;
     startFunction(args: Args, util?: Util): string;
     awaitResult(args: Args): Promise<string | number | boolean>;
+    /** Waits for a call, then runs the first script in the block, or the second when it failed. See `await-branches.ts`. */
+    awaitBranches(args: Args, util: Util): PromiseLike<number | undefined> | undefined;
+    awaitedResult(_args: Args, util?: Util): string | number | boolean;
+    awaitedError(_args: Args, util?: Util): string;
+    private awaitedAround;
     awaitAll(args: Args): Promise<string>;
     isSettled(args: Args): boolean;
     isDefined(args: Args, util?: Util): boolean;

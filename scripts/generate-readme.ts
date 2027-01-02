@@ -10,7 +10,8 @@ interface BlockArgument {
 interface BlockDefinition {
   opcode: string;
   blockType: string;
-  text: string;
+  /** A line above each script, for a block that holds several. */
+  text: string | string[];
   description: string;
   descriptionJa: string;
   arguments: Record<string, BlockArgument>;
@@ -56,7 +57,7 @@ const LOCALES: Locale[] = [
     value: 'Value',
     type: 'Type',
     opcode: 'Opcode',
-    blockTypes: {COMMAND: 'Command', REPORTER: 'Reporter', BOOLEAN: 'Boolean', HAT: 'Hat', LOOP: 'Loop'},
+    blockTypes: {COMMAND: 'Command', REPORTER: 'Reporter', BOOLEAN: 'Boolean', HAT: 'Hat', LOOP: 'Loop', CONDITIONAL: 'Conditional'},
     argumentTypes: {STRING: 'String', NUMBER: 'Number', BOOLEAN: 'Boolean'},
     defaultLabel: 'default',
     firstChoice: 'the first choice',
@@ -70,7 +71,7 @@ const LOCALES: Locale[] = [
     value: '値',
     type: '種類',
     opcode: 'Opcode',
-    blockTypes: {COMMAND: 'コマンド', REPORTER: '値ブロック', BOOLEAN: '真偽値ブロック', HAT: 'ハット', LOOP: '繰り返しブロック'},
+    blockTypes: {COMMAND: 'コマンド', REPORTER: '値ブロック', BOOLEAN: '真偽値ブロック', HAT: 'ハット', LOOP: '繰り返しブロック', CONDITIONAL: '条件ブロック'},
     argumentTypes: {STRING: '文字列', NUMBER: '数値', BOOLEAN: '真偽値'},
     defaultLabel: '既定値',
     firstChoice: '最初の選択肢',
@@ -121,6 +122,10 @@ function formatChoices(menu: MenuDefinition, locale: Locale): string {
     .join(', ');
 }
 
+function labelOf({text}: BlockDefinition): string {
+  return [text].flat().join(' / ');
+}
+
 function renderBlock(block: BlockDefinition, locale: Locale): string {
   const rows = [
     [locale.type, locale.blockTypes[block.blockType] ?? block.blockType],
@@ -136,7 +141,7 @@ function renderBlock(block: BlockDefinition, locale: Locale): string {
     rows.push([`\`${name}\``, parts.join(', ')]);
   }
   return [
-    `### \`${block.text}\``,
+    `### \`${labelOf(block)}\``,
     '',
     locale.description(block),
     '',
@@ -160,7 +165,7 @@ async function updateSiteReference(): Promise<void> {
   const page = await readFile(url, 'utf8');
   const count = `${definitions.blocks.length} blocks`;
   const list = definitions.blocks
-    .map((block) => `<li><a href="#block-${block.opcode}"><code>${escapeHtml(block.text)}</code></a></li>`)
+    .map((block) => `<li><a href="#block-${block.opcode}"><code>${escapeHtml(labelOf(block))}</code></a></li>`)
     .join('\n');
   const entries = definitions.blocks.map((block) => renderSiteBlock(block, fixedInputHelp(page, block.opcode))).join('\n');
   const next = page
@@ -199,7 +204,7 @@ function renderSiteBlock(block: BlockDefinition, help: string): string {
     : '<div class="block-reference-table"><table><thead><tr><th>Argument</th><th>Type</th><th>Default value</th>' +
       `<th>Menu choices</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
   const description = escapeHtml(block.description).replace(/`([^`]+)`/g, '<code>$1</code>');
-  return `<article id="block-${block.opcode}" class="block-reference-entry"><h3><code>${escapeHtml(block.text)}</code></h3>` +
+  return `<article id="block-${block.opcode}" class="block-reference-entry"><h3><code>${escapeHtml(labelOf(block))}</code></h3>` +
     `<p>${description}</p><p>Block type: ${block.blockType}. Opcode: <code>${block.opcode}</code>. ` +
     `<a href="#block-${block.opcode}">Permanent link</a></p>${table}${help}</article>`;
 }

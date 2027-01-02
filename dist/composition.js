@@ -311,15 +311,23 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item, scope } = asRecord$1(value) ?? {};
+	const { args, item, awaited, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
 	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop || variables ? {
+	const settled = readAwaited(awaited);
+	return named || loop || settled || variables ? {
 		...named ? { args: named } : {},
 		...loop ? { item: loop } : {},
+		...settled ? { awaited: settled } : {},
 		...variables ? { scope: variables } : {}
 	} : void 0;
+}
+function readAwaited(value) {
+	const record = asRecord$1(value);
+	if (!record) return void 0;
+	if (typeof record.error === "string") return { error: record.error };
+	return Object.hasOwn(record, "value") ? { value: record.value } : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
 function resolveFunctionRef(functions, ref, caller) {
@@ -1320,6 +1328,12 @@ var FunctionDispatcher = class {
 		if (!invocation) throw new Error("return can only be used inside a running function.");
 		this.settleWithValue(invocation, value);
 	}
+	/** Ends the call without a result. */
+	failFrom(thread, reason) {
+		const invocation = thread ? this.byThread.get(thread) : void 0;
+		if (!invocation) throw new Error("fail can only be used inside a running function.");
+		this.settle(invocation, new CallFailure("CALL_FAILED", reason.trim() === "" ? `Function ${invocation.name} failed.` : reason));
+	}
 	cancelAll(reason) {
 		this.nextFrame = [];
 		for (const invocation of [...this.running]) this.settle(invocation, new CallFailure("CANCELLED", reason));
@@ -1728,6 +1742,9 @@ var NamedFunctionsImpl = class {
 	}
 	returnFrom(thread, value) {
 		this.dispatcher.returnFrom(thread, value);
+	}
+	failFrom(thread, reason) {
+		this.dispatcher.failFrom(thread, reason);
 	}
 	cancelAll(reason) {
 		this.dispatcher.cancelAll(reason);
