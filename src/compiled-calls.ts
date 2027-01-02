@@ -9,7 +9,7 @@
  * A function is called this way when the block names it, or holds it as an anonymous function, and when, for
  * itself and for every function it can reach:
  * - it runs `instant`, and takes no function as an argument;
- * - its script holds only the blocks in `PLAIN_BLOCKS` and calls of other such functions. None of them waits,
+ * - its script holds only the blocks in `PLAIN_BLOCKS`, `break` and `continue` in loops, and calls of other such functions. None of them waits,
  *   uses the thread, or belongs to another extension;
  * - no debugger watches the blocks of its sprite.
  *
@@ -33,6 +33,7 @@ import type {FunctionDefinition, ResolvedFunction} from './function-registry.js'
 import type {RuntimeLike, RuntimeTarget, RuntimeThread, SerializedBlock} from './runtime-types.js';
 import {validateAgainstSchema} from './schema-validator.js';
 import {areWatched} from './watched-blocks-port.js';
+import {extendControl, LOOPS, type ControlNode, type ControlOptions} from './compiled-control.js';
 
 type Blocks = Record<string, SerializedBlock>;
 /** The VM's `Blocks`: the blocks of a sprite and its clones, with the code compiled from them. */
@@ -74,7 +75,7 @@ interface Script {
   warpTimer: boolean;
   yields: boolean;
 }
-interface ScriptGenerator {
+export interface ScriptGenerator {
   script: Script;
   target: RuntimeTarget;
   blocks: RuntimeTarget['blocks'] & {populateProcedureCache(): void};
@@ -82,6 +83,8 @@ interface ScriptGenerator {
   descendInputOfBlock(block: SerializedBlock, input: string, preserveStrings?: boolean): unknown;
   descendInput(block: SerializedBlock, preserveStrings?: boolean): unknown;
   descendStackedBlock(block: SerializedBlock): unknown;
+  descendSubstack(block: SerializedBlock, input: string): Stack;
+  getBlockInfo(opcode: string): {info: {blockType: string}} | null;
   setProcedureVariant(variant: string): void;
   generate(topBlockId: string): Script;
   walkStack(blockId: string): unknown;
@@ -94,15 +97,24 @@ interface IRGenerator {
   addProcedureDependencies(variants: string[]): void;
   analyzeScript(script: Script): boolean;
 }
-type Node = {inputs: {named?: CallNode | ArgumentNode; arguments?: Node[]}};
+type Node = {inputs: {named?: CallNode | ArgumentNode | ControlNode; arguments?: Node[]}};
+interface Stack {
+  blocks: StackNode[];
+}
+export interface StackNode {
+  inputs: Node['inputs'] & {do?: Stack; substacks?: Record<number, Stack>};
+}
 type Factory = (target: RuntimeTarget, getProcedure: (variant: string) => unknown, setFunction: (fn: unknown) => void) => void;
-interface JSGenerator {
+export interface JSGenerator {
   script: Script;
   ir: {procedures: Record<string, Script>};
   target: RuntimeTarget & {runtime?: RuntimeLike};
   source: string;
   descendInput(input: Node): string;
-  descendStackedBlock(block: Node): void;
+  descendStackedBlock(block: StackNode): void;
+  currentFrame: {isLoop: boolean} | null;
+  descendStack(stack: Stack, frame: NonNullable<JSGenerator['currentFrame']>): void;
+  generateCompatibilityLayerCall(node: object, setFlags: boolean, frameName?: string | null): string;
   evaluateOnce(source: string): string;
   stopScript(): void;
   stopScriptAndReturn(value: string): void;
@@ -119,7 +131,7 @@ export interface CompilerParts {
   IntermediateInput: new (opcode: string, type: number, inputs: object, yields?: boolean) => unknown;
   IntermediateStackBlock: new (opcode: string, inputs: object, yields?: boolean) => unknown;
   InputOpcode: {PROCEDURE_CALL: string; PROCEDURE_ARGUMENT: string};
-  StackOpcode: {PROCEDURE_CALL: string; PROCEDURE_RETURN: string};
+  StackOpcode: {PROCEDURE_CALL: string; PROCEDURE_RETURN: string; COMPATIBILITY_LAYER: string};
   InputType: {ANY: number};
 }
 
@@ -193,13 +205,15 @@ export interface CompiledCallsOptions {
   /** The same menu in the blocks of other extensions. */
   moreMenus: Set<string>;
   resolve(name: string, caller: RuntimeTarget): ResolvedFunction | undefined;
+  /** `break`, `continue` and `try`. */
+  control: ControlOptions;
   error: {last: string};
-  /** Ends the running script when a script that waits for it catches the error. */
+  /** Ends the running script when a script that waits for it catches the error. Throws the error when the script itself does. */
   passOn(thread: RuntimeThread | undefined, error: Error): boolean;
 }
 
 /** What the VM throws, and ignores, to end a compiled script. */
-const RETIRE = 1;
+export const RETIRE = 1;
 
 const PREFIX = 'Wnamed2:';
 /** Not a procedure: something the generated code uses, by its number. */
@@ -295,7 +309,8 @@ const each = function* (
     return step.value;
   } catch (reason) {
     // Anything else, such as the VM ending the script, is not about the call.
-    if (!(reason instanceof Error)) throw reason;
+    // Nor is a call in the function that failed, when the script catches that.
+    if (!(reason instanceof Error) || reason instanceof CallFailure) throw reason;
     return new Failure(where ? `${where}: ${reason.message}` : reason.message);
   }
 };
@@ -520,8 +535,10 @@ class CompiledCalls {
     const blocks = definition.target.blocks._blocks;
     const {opcodes} = this.options;
     const callees: Array<string | null> = [];
-    const visit = (id: string | null | undefined): void => {
+    const {breakLoop, continueLoop} = this.options.control.opcodes;
+    const visit = (id: string | null | undefined, inLoop: boolean): void => {
       for (let block = id ? blocks[id] : undefined; block; block = block.next ? blocks[block.next] : undefined) {
+        if (inLoop && (block.opcode === breakLoop || block.opcode === continueLoop)) continue;
         const argument = this.argumentOf(block, blocks);
         if (argument !== undefined) {
           if (argument === null || !parameters.includes(argument.name)) callees.push(null);
@@ -532,11 +549,11 @@ class CompiledCalls {
         else if (block.opcode !== opcodes.returnValue && !PLAIN_BLOCKS.has(block.opcode)) callees.push(null);
         for (const [name, input] of Object.entries(block.inputs ?? {})) {
           // The function itself is not a part of this script.
-          if (!calls || name !== 'FUNCTION') visit(input.block);
+          if (!calls || name !== 'FUNCTION') visit(input.block, name === 'SUBSTACK' && LOOPS.has(block.opcode) || inLoop);
         }
       }
     };
-    visit(firstBlockOf(definition));
+    visit(firstBlockOf(definition), false);
     return callees;
   }
 
@@ -628,6 +645,10 @@ function extendCompiler(parts: CompilerParts): void {
   extendTree(parts);
   extendDependencies(parts);
   extendCode(parts);
+  extendControl(parts, {override, use, controlsOf: (runtime) => linksOf(runtime).map(({options}) => options.control)});
+}
+export interface GeneratorOf {
+  override: typeof override;
 }
 
 /** Replaces methods; each new one gets the one it replaces. */
@@ -772,16 +793,17 @@ function markRecursive(procedures: Record<string, Script>): void {
   }
 }
 
+/** What the code of each script uses. It asks for them as it asks for a procedure, once for each sprite and clone. */
+const constants = new WeakMap<JSGenerator, unknown[]>();
+const use = (self: JSGenerator, value: unknown): string => {
+  let values = constants.get(self);
+  if (!values) constants.set(self, (values = []));
+  if (!values.includes(value)) values.push(value);
+  return self.evaluateOnce(`getProcedure("${CONSTANT}${values.indexOf(value)}")`);
+};
+
 /** Tree → JavaScript. */
 function extendCode({JSGenerator}: CompilerParts): void {
-  /** What the code of each script uses. It asks for them as it asks for a procedure, once for each sprite and clone. */
-  const constants = new WeakMap<JSGenerator, unknown[]>();
-  const use = (self: JSGenerator, value: unknown): string => {
-    let values = constants.get(self);
-    if (!values) constants.set(self, (values = []));
-    if (!values.includes(value)) values.push(value);
-    return self.evaluateOnce(`getProcedure("${CONSTANT}${values.indexOf(value)}")`);
-  };
   const planned = (self: JSGenerator) => findPlan(self.script.procedureVariant, runtimeOf(self.target));
 
   const call = (self: JSGenerator, named: CallNode, inputs: Node[]): string => {
@@ -808,7 +830,7 @@ function extendCode({JSGenerator}: CompilerParts): void {
   override(JSGenerator, {
     descendInput(self, original, input) {
       const {named} = input.inputs;
-      if (!named) return original(input);
+      if (named?.kind !== 'argument' && named?.kind !== 'call') return original(input);
       return named.kind === 'argument'
         ? `${use(self, readArgument)}(p${named.index}, ${JSON.stringify(named.path)})`
         : call(self, named, input.inputs.arguments!);

@@ -1,6 +1,8 @@
 /**
- * `try` and the errors it catches. A script that holds `try` runs without the compiler, so its stack can be
- * taken back to the `try`, which the VM then runs again, for its other blocks.
+ * `try` and the errors it catches.
+ *
+ * In the interpreter, the stack is taken back to the `try`, which the VM then runs again, for its other blocks.
+ * In compiled code (`compiled-control.ts`), `try` is the one of JavaScript, and an error is thrown to it.
  */
 import {CallFailure} from './call-result.js';
 import {toScratchValue} from './function-dispatcher.js';
@@ -49,6 +51,32 @@ export function catchError(thread: RuntimeThread, at: number, error: unknown): B
   return left;
 }
 
+/** How many `try` the code of a compiled script is in, with its custom blocks. */
+const compiledTries = new WeakMap<RuntimeThread, number>();
+
+export const enterCompiledTry = (thread: RuntimeThread): number => {
+  const outer = compiledTries.get(thread) ?? 0;
+  compiledTries.set(thread, outer + 1);
+  return outer;
+};
+export const leaveCompiledTry = (thread: RuntimeThread, outer: number): void => void compiledTries.set(thread, outer);
+
+/** Whether an error now would be caught in this script. */
+export const isTrying = (thread: RuntimeThread): boolean =>
+  thread.isCompiled ? (compiledTries.get(thread) ?? 0) > 0 : findTry(thread) >= 0;
+
+/** Lets compiled code that waits for a promise go on with an error, which the VM itself cannot do. */
+export function resumeWithError(thread: RuntimeThread, error: unknown): void {
+  const {generator} = thread;
+  if (!generator) return;
+  thread.generator = {
+    next: () => {
+      thread.generator = generator;
+      return generator.throw!(error);
+    }
+  };
+}
+
 /** One part of the error that the blocks around the running one handle. */
 export function caughtPart(thread: RuntimeThread | undefined, part: string): unknown {
   const blocks = thread?.blockContainer?._blocks ?? thread?.target?.blocks._blocks ?? {};
@@ -62,13 +90,19 @@ export function caughtPart(thread: RuntimeThread | undefined, part: string): unk
   throw new Error('caught error can only be used after an error, in the lower part of try.');
 }
 
-function readPart(error: unknown, part: string): unknown {
+export function readPart(error: unknown, part: string): unknown {
   const message = error instanceof Error ? error.message : String(error);
-  const own = error instanceof CallFailure ? error.code : 'CALL_FAILED';
+  const own = ownCode(error) ?? 'CALL_FAILED';
   const code = error instanceof ThrownError ? partOf(error.value, 'code') ?? own : own;
   if (part === 'message') return message;
   if (part === 'code') return code;
   return error instanceof ThrownError ? error.value : {code, message};
+}
+
+/** Errors of other extensions often have a code such as `INVALID_JSON`. */
+function ownCode(error: unknown): string | undefined {
+  const code = error instanceof Error ? (error as {code?: unknown}).code : undefined;
+  return typeof code === 'string' && code !== '' ? code : undefined;
 }
 
 function partOf(value: unknown, name: string): string | undefined {

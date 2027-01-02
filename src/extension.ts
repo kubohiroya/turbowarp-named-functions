@@ -1,6 +1,6 @@
 import {isJapanese} from '@kubohiroya/turbowarp-runtime-adapter/extension';
 import {registerBlockEditors, type BlockEditorRegistration} from '@kubohiroya/turbowarp-extension-data-editor';
-import {offerCompiledCalls, type CompilerParts} from './compiled-calls.js';
+import {offerCompiledCalls, RETIRE, type CompiledCallsOptions, type CompilerParts} from './compiled-calls.js';
 import {applyToList, compareWith, parseList, type ArrayFunctionRequest, type ArrayOperation} from './array-functions.js';
 import {
   arrayFrom, copyWithin, fill, includes, isArray, plainMethod, searchFrom, slice, toSpliced, valueMethod, withItem
@@ -19,13 +19,16 @@ import {
   type DefinitionValues
 } from './definition-block.js';
 import {leaveLoop} from './loop-control.js';
-import {catchError, caughtPart, enterTry, findTry, ThrownError} from './try-catch.js';
+import {
+  catchError, caughtPart, enterCompiledTry, enterTry, findTry, isTrying, leaveCompiledTry, readPart, resumeWithError, ThrownError
+} from './try-catch.js';
 import {deepEqual, readItem, shallowEqual} from './equality.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
 import {offerFunctionValues} from './function-value-port.js';
 import {offerItemBlocks} from './item-blocks-port.js';
 import {ITEM_BLOCKS, PALETTE} from './palette.js';
+import {catchErrors} from './errors-port.js';
 import {offerSchemas} from './schema-port.js';
 import {functionTexts} from './function-dialog.js';
 import {functionLabel, installFunctionEditor, type FunctionEditor, type FunctionEditorHost} from './function-editor.js';
@@ -252,6 +255,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawFunctionValues: () => void;
   private readonly withdrawSchemas: () => void;
   private readonly withdrawFunctionCalls: () => void;
+  private readonly stopCatching: () => void;
   private readonly withdrawClosures: () => void;
   private readonly withdrawBlockNotes: () => void;
   private readonly withdrawCompiledCalls: (() => void) | undefined;
@@ -356,6 +360,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, 'schema', false, {resolveSchema}))
     });
     this.withdrawFunctionCalls = this.offerCalls();
+    this.stopCatching = catchErrors(this.runtime, this.inProject(`${extensionConfig.id}_`), {
+      catches: (thread) => thread !== undefined && this.isCaught(thread),
+      fail: (thread, error, waited) => this.failed(thread, error, waited)
+    });
     this.withdrawClosures = offerClosures(this.runtime, {
       scopeVariables: (thread) => readScopes(this.functions.capturedFor(thread as RuntimeThread)?.scope)
     });
@@ -412,7 +420,22 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       functionMenu: {opcode: this.inProject(`${extensionConfig.id}_menu_functionValues`), field: 'functionValues'},
       resolve: (name, caller) => this.functions.resolve(name, caller),
       error: this.error,
-      passOn: (thread, error) => thread !== undefined && this.passOn(thread, error)
+      control: {
+        opcodes: {
+          breakLoop: this.inProject(`${extensionConfig.id}_breakLoop`),
+          continueLoop: this.inProject(`${extensionConfig.id}_continueLoop`),
+          tryCatch: this.inProject(`${extensionConfig.id}_tryCatch`),
+          caughtError: this.inProject(`${extensionConfig.id}_caughtError`)
+        },
+        itemLoops: () => this.itemOpcodes('forEachItem'),
+        endItemLoops: (thread, states) => this.endItemLoops(thread, states),
+        ...this.compiledTry()
+      },
+      passOn: (thread, error) => {
+        if (!thread) return false;
+        if (isTrying(thread)) throw error;
+        return this.passOn(thread, error);
+      }
     });
     this.upgradeHats();
     this.runtime.on('PROJECT_LOADED', this.upgradeHats);
@@ -425,6 +448,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   public dispose(): void {
     this.disposed = true;
+    this.stopCatching();
     this.withdrawCallBlocks();
     this.withdrawDefinitionBlocks();
     this.withdrawFunctionValues();
@@ -635,10 +659,37 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     if (util.stackFrame) util.startBranch?.(enterTry(util.stackFrame), false);
   }
 
+  /** What the code of a compiled `try` calls. */
+  private compiledTry(): Pick<CompiledCallsOptions['control'], 'enter' | 'caught' | 'leave' | 'partOf'> {
+    interface Entered {
+      thread: RuntimeThread;
+      outer: number;
+      itemLoops: number;
+    }
+    return {
+      enter: (thread): Entered => ({thread, outer: enterCompiledTry(thread), itemLoops: this.itemLoops.get(thread)?.length ?? 0}),
+      leave: (entered) => {
+        const {thread, outer} = entered as Entered;
+        leaveCompiledTry(thread, outer);
+      },
+      caught: (entered, error) => {
+        const {thread, itemLoops} = entered as Entered;
+        // The VM ends a script this way.
+        if (error === RETIRE) throw error;
+        const running = this.itemLoops.get(thread);
+        if (running) running.length = Math.min(running.length, itemLoops);
+        this.error.last = '';
+        return {error};
+      },
+      partOf: (caught, part) => this.guard('', () => toScratchValue(readPart((caught as {error: unknown}).error, part)))
+    };
+  }
+
   public throwError(args: Args, util?: Util): void {
     const thread = util?.thread;
     const error = new ThrownError(parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
     if (!thread) return;
+    if (thread.isCompiled && isTrying(thread)) throw error;
     const at = findTry(thread);
     if (at >= 0) this.catchAt(thread, at, error);
     else if (!this.passOn(thread, error) && !this.functions.failFrom(thread, error)) this.error.last = error.message;
@@ -653,15 +704,17 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.error.last = '';
   }
 
+  /** Whether this script, or one that waits for it, is in a `try`. */
+  private isCaught(thread: RuntimeThread): boolean {
+    for (let one: RuntimeThread | undefined = thread; one; one = this.functions.callerOf(one)) if (isTrying(one)) return true;
+    return false;
+  }
+
   /** When a script that waits for this one has a `try`, ends this one with the error. */
   private passOn(thread: RuntimeThread, error: Error): boolean {
     const next = this.functions.callerOf(thread);
     if (!next) return false;
-    if (this.passedOn.get(error) !== thread) {
-      let caller: RuntimeThread | undefined = next;
-      while (caller && findTry(caller) < 0) caller = this.functions.callerOf(caller);
-      if (!caller) return false;
-    }
+    if (this.passedOn.get(error) !== thread && !this.isCaught(next)) return false;
     this.passedOn.set(error, next);
     return this.functions.failFrom(thread, error);
   }
@@ -673,6 +726,14 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private failed(thread: RuntimeThread | undefined, reason: unknown, waited: boolean): '' | Promise<never> {
     const error = reason instanceof Error ? reason : new Error(String(reason));
     if (thread && !thread.isKilled) {
+      if (thread.isCompiled && isTrying(thread)) {
+        if (!waited) throw error;
+        if (thread.status === PROMISE_WAIT) {
+          resumeWithError(thread, error);
+          thread.status = RUNNING;
+        }
+        return never();
+      }
       if (findTry(thread) >= 0) {
         const goOn = () => {
           // The project or the script may have been stopped meanwhile.
@@ -1480,9 +1541,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   }
 
   /**
-   * The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
-   * its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
-   * commands. The editor takes the last, which is the real one.
+   * Where the VM offers its compiler (TurboWarp Plus), `compiled-control.ts` compiles these blocks. Elsewhere the loops of
+   * a compiled script are loops in JavaScript, which a block cannot leave. That compiler looks a block up by its opcode,
+   * takes the first it finds, and leaves a script to the interpreter when a value block stands among its commands. The
+   * editor takes the last, which is the real one.
    */
   private withoutCompiler(block: Record<string, unknown>): Record<string, unknown>[] {
     return [{opcode: block.opcode, arguments: {}, text: block.opcode, blockType: this.scratch.BlockType.REPORTER, hideFromPalette: true, disableMonitor: true}, block];

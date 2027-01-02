@@ -65,6 +65,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawFunctionValues;
     private readonly withdrawSchemas;
     private readonly withdrawFunctionCalls;
+    private readonly stopCatching;
     private readonly withdrawClosures;
     private readonly withdrawBlockNotes;
     private readonly withdrawCompiledCalls;
@@ -124,9 +125,13 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     /** These blocks do not run again to do this themselves. */
     private endItemLoops;
     tryCatch(_args: Args, util: Util): void;
+    /** What the code of a compiled `try` calls. */
+    private compiledTry;
     throwError(args: Args, util?: Util): void;
     caughtError(args: Args, util?: Util): string | number | boolean;
     private catchAt;
+    /** Whether this script, or one that waits for it, is in a `try`. */
+    private isCaught;
     /** When a script that waits for this one has a `try`, ends this one with the error. */
     private passOn;
     /**
@@ -255,9 +260,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private toDefinitionBlocks;
     private toScratchBlock;
     /**
-     * The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
-     * its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
-     * commands. The editor takes the last, which is the real one.
+     * Where the VM offers its compiler (TurboWarp Plus), `compiled-control.ts` compiles these blocks. Elsewhere the loops of
+     * a compiled script are loops in JavaScript, which a block cannot leave. That compiler looks a block up by its opcode,
+     * takes the first it finds, and leaves a script to the interpreter when a value block stands among its commands. The
+     * editor takes the last, which is the real one.
      */
     private withoutCompiler;
     private menuText;

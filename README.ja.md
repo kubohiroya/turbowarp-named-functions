@@ -61,7 +61,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.35.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.36.0
 ```
 
 ## クイックスタート
@@ -266,7 +266,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `break out of loop`
 
-このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。
+このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。TurboWarp Plusでは、このブロックを含むスクリプトもコンパイルします。通常のTurboWarpではコンパイラを使わずに動くため、遅くなります。
 
 | 項目 | 値 |
 |---|---|
@@ -284,7 +284,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `try / if it fails`
 
-上のブロックを実行します。その中で`throw error`が実行されるか、関数を呼び出すブロックや結果を待つブロック（この拡張のもの）が失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。そのほかのブロックや、ほかの拡張の失敗は受け取りません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。
+上のブロックを実行します。その中で`throw error`が実行されるか、ブロックが失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。この拡張のブロックは、関数の呼び出しや、待っている結果が失敗したときに失敗します。ほかの拡張のブロックは、エラーを投げるか、Promiseが失敗したときに失敗します。失敗を自分で処理し、`last error`のようなブロックに残すだけの拡張の失敗は、その拡張が`try`に対応しているときだけ受け取ります。TurboWarp Plusでは、このブロックを含むスクリプトもコンパイルします。通常のTurboWarpではコンパイラを使わずに動くため、遅くなります。
 
 | 項目 | 値 |
 |---|---|
@@ -303,7 +303,7 @@ say (call function [add] with [{"a":1,"b":2}])
 
 ### `caught error [PART]`
 
-`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。
+`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。ほかの拡張の失敗では、そのエラーのコードか`CALL_FAILED`です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。
 
 | 項目 | 値 |
 |---|---|
@@ -1269,6 +1269,7 @@ EXTENSION_LOADER_PATH=/path/to/turbowarp-extension-loader pnpm test
 - 関数名と引数の形は、ブロックに保存します（`mutation.blockInfo.namedFunction`）。[固有IDを持つ関数](#関数を作る)では、名前と引数の変更に、この拡張がどちらのエディターでも合わせます。固有IDのない関数の引数を変えると、TurboWarp Plus Editor（code-viewsの`./named-call-alignment`）が、全スプライトの置いたブロックを作り直します。同じ名前の引数の中身は引き継ぎ、消えた引数に差し込んでいたブロックは呼び出しの横に残します。固有IDのない関数を本家のTurboWarpで変えたときと、その関数名を変えたときは、置いたブロックは変わりません。合わなくなった呼び出しはエラーになるので、パレットから新しいブロックを出して置き換えてください。
 - エディターは、今のブロックの形をruntimeから読みます。`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` に、保存時の`opcode`と、`callBlocks(targetId)`（そのスプライトから呼べる関数ごとの、新しいブロックの`blockInfo`）があります。`renamedArguments(functionName, before, after)` は、引数の名前の一覧が`before`から`after`に変わったときに、改名された引数の古い名前と新しい名前の組を返します。
 - ほかの拡張は、`runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]` から関数を読み、呼び出します。`resolve(callee, targetId)` は関数のスクリプトの場所と引数を返し、`argumentName(block, blocks)` と `returnOpcode` は引数とreturnのブロックを見分けます。`callResult(callee, args, targetId, {signal, onThread})` は、スクリプトが動いていなくても、そのスプライトのスクリプトと同じように関数を呼び、`{ok: true, value}` か `{ok: false, code, message}` を返します。失敗の `code` は `NO_TARGET`、`NOT_FOUND`、`AMBIGUOUS_NAME`、`OUT_OF_SCOPE`、`INVALID_ARGUMENTS`、`INVALID_RETURN`、`CALL_FAILED`（関数の中のブロックが例外を投げた）、`THROWN`（`throw error` で終わった）、`CANCELLED`（途中で止められた）、`TIMEOUT` のどれかです。`signal` で中断すると、その関数が終わりを待っている関数も止まります。`onThread` には、関数の最初のブロックが動く前に、関数を実行するスレッドを知らせます。0.29.1までの `call` は廃止しました。`adopt(promise)` は、`await` で待てる参照を作ります。
+- `try`は、ほかの拡張のブロックが投げたエラーと、失敗したPromiseを受け取ります。失敗を自分で処理する拡張は、ブロックが失敗したときに `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/errors/v1')]?.catches(util.thread)` を調べます。`true`なら、失敗を記録も表示もせず、エラーを投げます（非同期なら拒否します）。エラーの文字列の`code`は、`caught error`が返すコードになります。`@kubohiroya/turbowarp-runtime-adapter/ports` 0.8.4の`catchesErrors`が同じことをします。失敗したときの動作を作品が選べるブロックは、「止める」のときだけ調べてください。
 - ほかの拡張は、配列のブロックを自分のブロックとして並べられます。口は `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]` です。`run(opcode, args, util)` はブロックをこの拡張で実行し、`menu(name, targetId)` は関数やリストの一覧を返します。`adopt(opcodeOf)` を呼ぶと、そのブロックの呼び出しも一緒にコンパイルし、関数の改名に追従し、繰り返しの項目を無名関数が覚えます。戻り値の関数で元に戻します。引き受けた拡張がある間、この拡張のパレットには配列のブロックを出しません。
 - VMの動的ブロックを使うため、本家のTurboWarpでも動きます。どちらのエディターでも、このブロックには拡張のアイコンが付きません。
 

@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {NamedFunctionsExtension} from '../src/extension.js';
 import type {RuntimeThread} from '../src/runtime-types.js';
 import {FakeRuntime} from './helpers/fake-runtime.js';
-import {each, item, join, log, number, own, runOnVm, vmPath, wait, type Block} from './helpers/run-on-vm.js';
+import {compilesJumps, each, item, join, log, number, own, runOnVm, vmPath, wait, type Block} from './helpers/run-on-vm.js';
 
 type Json = Record<string, unknown>;
 
@@ -134,14 +134,15 @@ describe.skipIf(!vmPath).each([
     expect(await run([repeat('3', log('in'), inside('kubohiroyanamedvalues_scope', leave, log('never')))], {extensions})).toEqual(['in', '']);
     expect(await run([repeat('2', inside('other_build', leave, log('on')))], {extensions}))
       .toEqual(['on', 'on', 'break cannot leave the block other_build of another extension.']);
-    expect(ended).toHaveBeenCalledTimes(2);
+    // Compiled code ends the scope itself. Otherwise Named Values notices that it was left.
+    expect(ended).toHaveBeenCalledTimes(compiler && compilesJumps() ? 3 : 2);
   });
 
-  it('only keeps the scripts that hold it from the compiler', async () => {
+  it('keeps only the scripts that hold it from a compiler that it cannot extend', async () => {
     const compiled: unknown[] = [];
     const onEnd = ({isCompiled}: {isCompiled?: boolean}) => compiled.push(isCompiled);
     await run([repeat('1', log('x'))], {onEnd});
     await run([repeat('1', leave)], {onEnd});
-    expect(compiled).toEqual([compiler, false]);
+    expect(compiled).toEqual([compiler, compiler && compilesJumps()]);
   });
 });

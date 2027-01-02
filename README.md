@@ -65,7 +65,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.35.0
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.36.0
 ```
 
 Standalone bundle:
@@ -278,7 +278,7 @@ Inside a function, returns a value and ends the script. JSON text is returned as
 
 ### `break out of loop`
 
-Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.
+Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. TurboWarp Plus compiles a script that holds this block. In stock TurboWarp it runs without the compiler, so it is slower.
 
 | Property | Value |
 |---|---|
@@ -296,7 +296,7 @@ Skips the rest of the blocks in the innermost loop around this block and goes on
 
 ### `try / if it fails`
 
-Runs the upper blocks. As soon as `throw error` runs in them, or a block of this extension that calls a function or awaits a result fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. Failures of other blocks, and of other extensions, are not caught. A script that holds this block runs without the compiler, so it is slower.
+Runs the upper blocks. As soon as `throw error` runs in them, or a block fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. A block of this extension fails when its call, or the result it awaits, fails. A block of another extension fails when it throws an error or its promise is rejected. One that handles its failures itself, and for example only keeps them for a `last error` block, is not caught unless that extension supports `try`. TurboWarp Plus compiles a script that holds this block. In stock TurboWarp it runs without the compiler, so it is slower.
 
 | Property | Value |
 |---|---|
@@ -315,7 +315,7 @@ Skips everything up to the `try` around it, also one in a script that waits for 
 
 ### `caught error [PART]`
 
-In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.
+In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. For a block of another extension it is the code of its error, or `CALL_FAILED`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.
 
 | Property | Value |
 |---|---|
@@ -1313,6 +1313,7 @@ The same functions have a block that starts them without waiting, `start add a [
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). For a [function with an id](#making-a-function), this extension makes the calls follow its name and arguments in both editors. When the arguments of a function without an id change, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. For a function without an id, on stock TurboWarp and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
 - An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
 - Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (one of its blocks threw), `THROWN` (it ended with `throw error`), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
+- `try` catches what a block of another extension throws, and its rejected promise. An extension that handles its failures itself asks `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/errors/v1')]?.catches(util.thread)` when a block fails. If it is `true`, throw the error (or reject) and report nothing. A string `code` on the error becomes the code that `caught error` reports. `catchesErrors` of `@kubohiroya/turbowarp-runtime-adapter/ports` 0.8.4 does this. If the block lets the project choose what a failure does, ask only where the choice is to stop.
 - Another extension can offer the blocks for arrays as its own through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]`. `run(opcode, args, util)` runs a block here, `menu(name, targetId)` lists functions or lists, and `adopt(opcodeOf)` makes calls in its blocks compile, follow renamed functions, and keep the item of a loop. It returns a function that undoes this. While an extension has adopted them, this palette leaves these blocks out.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 

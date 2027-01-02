@@ -1,6 +1,8 @@
 /**
- * `try` and the errors it catches. A script that holds `try` runs without the compiler, so its stack can be
- * taken back to the `try`, which the VM then runs again, for its other blocks.
+ * `try` and the errors it catches.
+ *
+ * In the interpreter, the stack is taken back to the `try`, which the VM then runs again, for its other blocks.
+ * In compiled code (`compiled-control.ts`), `try` is the one of JavaScript, and an error is thrown to it.
  */
 import { CallFailure } from './call-result.js';
 import type { RuntimeThread } from './runtime-types.js';
@@ -16,6 +18,13 @@ export declare function enterTry(blockState: BlockState): 1 | 2;
 export declare function findTry(thread: RuntimeThread): number;
 /** Leaves everything inside the `try` at this place, which runs next. Returns the states of the blocks that were left. */
 export declare function catchError(thread: RuntimeThread, at: number, error: unknown): BlockState[];
+export declare const enterCompiledTry: (thread: RuntimeThread) => number;
+export declare const leaveCompiledTry: (thread: RuntimeThread, outer: number) => void;
+/** Whether an error now would be caught in this script. */
+export declare const isTrying: (thread: RuntimeThread) => boolean;
+/** Lets compiled code that waits for a promise go on with an error, which the VM itself cannot do. */
+export declare function resumeWithError(thread: RuntimeThread, error: unknown): void;
 /** One part of the error that the blocks around the running one handle. */
 export declare function caughtPart(thread: RuntimeThread | undefined, part: string): unknown;
+export declare function readPart(error: unknown, part: string): unknown;
 export {};
