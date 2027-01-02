@@ -199,8 +199,8 @@ importers:
         specifier: ^0.10.0
         version: 0.10.0
       '@kubohiroya/turbowarp-extension-tools':
-        specifier: ^0.1.2
-        version: 0.1.2
+        specifier: ^0.2.0
+        version: 0.2.0
       '@kubohiroya/turbowarp-plus-editor-test-runtime':
         specifier: ^0.3.6
         version: 0.3.6
@@ -483,8 +483,8 @@ packages:
     resolution: {integrity: sha512-wVfguUWhAeMu3mDQCURSHGILdq6YN9CnkCISokbUV26c13FP0Y/Q30sMPs/ktrndIXIpVWlJu+KG9RzB7ydGPA==}
     engines: {node: '>=24'}
 
-  '@kubohiroya/turbowarp-extension-tools@0.1.2':
-    resolution: {integrity: sha512-3Ad8kYftq55AFpxtN9scSNSmRRgUcWkFaf6Jn+H1hm1+xay9zlocCtOSvF81/5ZMh+vGImPDJ+ajbKlznSqlRw==}
+  '@kubohiroya/turbowarp-extension-tools@0.2.0':
+    resolution: {integrity: sha512-n8a6/cbKAoFg7KmQxbryVyIKZ2Vu6a8nzp7qjTNTxUX7MkloSAjKqPm18MgV+VURvL5+khpp2ITR5ASOu4SLCQ==}
     engines: {node: ^22.18.0 || >=24}
     hasBin: true
 
@@ -1603,7 +1603,7 @@ snapshots:
 
   '@kubohiroya/turbowarp-extension-manifest@0.10.0': {}
 
-  '@kubohiroya/turbowarp-extension-tools@0.1.2': {}
+  '@kubohiroya/turbowarp-extension-tools@0.2.0': {}
 
   '@kubohiroya/turbowarp-plus-editor-host@0.1.2': {}
 
