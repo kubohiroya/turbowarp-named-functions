@@ -15,6 +15,7 @@
  * the same signature.
  */
 import {anonymousReferenceName} from './anonymous-functions.js';
+import type {Awaited} from './await-branches.js';
 import {functionKey, readFunctionKey} from './function-id.js';
 import {resolveFunction, sameSprite, type FunctionDefinition, type ResolvedFunction} from './function-registry.js';
 import type {RuntimeTarget} from './runtime-types.js';
@@ -36,6 +37,8 @@ export interface Captured {
   args?: Record<string, unknown>;
   /** `current item` and its number. */
   item?: readonly [value: unknown, number: number];
+  /** `awaited result` or `reason of the failure`. */
+  awaited?: Awaited;
   /** Variables of the scopes of Named Values around it, by name. */
   scope?: Record<string, unknown>;
 }
@@ -71,13 +74,21 @@ export function readFunctionRef(value: unknown): FunctionRef | null {
 }
 
 function readCaptured(value: unknown): Captured | undefined {
-  const {args, item, scope} = asRecord(value) ?? {};
+  const {args, item, awaited, scope} = asRecord(value) ?? {};
   const named = asRecord(args);
   const variables = asRecord(scope);
   const loop = Array.isArray(item) && typeof item[1] === 'number' ? [item[0] as unknown, item[1]] as const : undefined;
-  return named || loop || variables
-    ? {...(named ? {args: named} : {}), ...(loop ? {item: loop} : {}), ...(variables ? {scope: variables} : {})}
+  const settled = readAwaited(awaited);
+  return named || loop || settled || variables
+    ? {...(named ? {args: named} : {}), ...(loop ? {item: loop} : {}), ...(settled ? {awaited: settled} : {}), ...(variables ? {scope: variables} : {})}
     : undefined;
+}
+
+function readAwaited(value: unknown): Awaited | undefined {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  if (typeof record.error === 'string') return {error: record.error};
+  return Object.hasOwn(record, 'value') ? {value: record.value} : undefined;
 }
 
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */

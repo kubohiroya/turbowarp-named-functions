@@ -895,6 +895,24 @@
       }
     },
     {
+      "opcode": "startFunctionWithInputs",
+      "blockType": "REPORTER",
+      "dynamic": true,
+      "text": "start add a [ARG1] b [ARG2]",
+      "description": "Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of a function with a unique id as that block does. For a function without an id, replace placed blocks with new ones from the palette when its name or arguments change. Otherwise the same as `start function`.",
+      "descriptionJa": "引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。固有IDを持つ関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の名前や引数を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`start function`と同じです。",
+      "arguments": {
+        "ARG1": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        },
+        "ARG2": {
+          "type": "NUMBER",
+          "defaultValue": "0"
+        }
+      }
+    },
+    {
       "opcode": "startFunction",
       "blockType": "REPORTER",
       "text": "start function [NAME] with [ARGS]",
@@ -910,6 +928,38 @@
           "defaultValue": "{\"a\":1,\"b\":2}"
         }
       }
+    },
+    {
+      "opcode": "awaitBranches",
+      "blockType": "CONDITIONAL",
+      "branchCount": 2,
+      "text": "await [PROMISE], then\nif it fails",
+      "description": "Waits for a promise reference from `start function`, then runs the first script inside it, or the second one when the call failed. Inside them, `awaited result` and `reason of the failure` tell the outcome. The blocks below go on after that script. Put `start function` itself into PROMISE, or a variable that holds its reference; the result of `call function` is not a reference, and runs the second script.",
+      "descriptionJa": "`start function`が返したPromiseへの参照を待ち、結果が届いたら上の枠を、呼び出しが失敗したら下の枠を実行します。枠の中では、`awaited result`で結果を、`reason of the failure`で失敗の理由を取り出せます。下に続くブロックは、枠の実行が終わってから動きます。PROMISEには、`start function`を直接差し込むか、参照を入れた変数を使います。`call function`の結果は参照ではないので、下の枠を実行します。",
+      "arguments": {
+        "PROMISE": {
+          "type": "STRING",
+          "defaultValue": "{\"$promise\":\"p_1\"}"
+        }
+      }
+    },
+    {
+      "opcode": "awaitedResult",
+      "blockType": "REPORTER",
+      "disableMonitor": true,
+      "text": "awaited result",
+      "description": "The result that the `await … then` around this block waited for; with one inside another, that of the innermost one. An object or an array is reported as JSON text. Empty in the script for a failure, and outside the block. A custom block or a named function called from there does not have it, so give it the result as an argument.",
+      "descriptionJa": "このブロックを囲む`await … then`が待った結果を返します。入れ子では、いちばん内側の結果です。オブジェクトと配列はJSON文字列で返します。失敗したときの枠の中と、`await … then`の外では空です。中から呼び出したブロック定義や名前付き関数では読めないので、結果は引数で渡してください。",
+      "arguments": {}
+    },
+    {
+      "opcode": "awaitedError",
+      "blockType": "REPORTER",
+      "disableMonitor": true,
+      "text": "reason of the failure",
+      "description": "Why the call that the `await … then` around this block waited for failed, such as the message of `throw error`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.",
+      "descriptionJa": "このブロックを囲む`await … then`が待った呼び出しの、失敗の理由を返します。`throw error`で終わった関数なら、投げたエラーのメッセージです。失敗していないときと、`await … then`の外では空です。`last function error`と違い、ほかのスクリプトに書き換えられません。",
+      "arguments": {}
     },
     {
       "opcode": "awaitResult",

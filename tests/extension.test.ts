@@ -62,7 +62,7 @@ describe('bundled with other extensions', () => {
 
 describe('Japanese labels', () => {
   type Info = {
-    blocks: Array<{opcode: string; text: string; arguments: Record<string, unknown>; hideFromPalette?: boolean}>;
+    blocks: Array<{opcode: string; text: string | string[]; arguments: Record<string, unknown>; hideFromPalette?: boolean}>;
     menus: Record<string, {items: unknown}>;
   };
   const extensionIn = (language: string) => {

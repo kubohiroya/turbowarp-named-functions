@@ -24,7 +24,7 @@ export const functionTexts = (japanese: boolean) => japanese ? {
   scope: '範囲', global: 'すべて', sprite: 'このスプライトのみ', stageScope: 'ステージの関数の範囲は、いつも「すべて」です。',
   ok: 'OK', cancel: 'キャンセル', empty: '名前を入れてください。', taken: (name: string) => `「${name}」は、ここにもう定義されています。`,
   emptyParameter: '引数の名前を入れてください。', takenParameter: (name: string) => `引数「${name}」が2つあります。`,
-  call: ['関数', 'を呼び出す'] as const, define: ['関数', '引数'] as const, stage: 'ステージ',
+  define: ['関数', '引数'] as const, stage: 'ステージ',
   within: (owner: string, name: string) => `${owner}：${name}`, missing: (name: string) => `⚠ ${name}（定義なし）`, missingGroup: '定義なし', argument: '引数'
 } : {
   make: 'Make a function', makeTitle: (where: string) => `New function in ${where}`, change: 'Change function…', changeTitle: (name: string) => `Change function "${name}"`,
@@ -35,7 +35,7 @@ export const functionTexts = (japanese: boolean) => japanese ? {
   scope: 'Scope', global: 'For all sprites', sprite: 'For this sprite only', stageScope: 'A function of the stage is for all sprites.',
   ok: 'OK', cancel: 'Cancel', empty: 'Enter a name.', taken: (name: string) => `"${name}" is already defined here.`,
   emptyParameter: 'Enter a name for the argument.', takenParameter: (name: string) => `There are two arguments "${name}".`,
-  call: ['call', ''] as const, define: ['function', 'arguments'] as const, stage: 'Stage',
+  define: ['function', 'arguments'] as const, stage: 'Stage',
   within: (owner: string, name: string) => `${owner}: ${name}`, missing: (name: string) => `⚠ ${name} (not defined)`, missingGroup: 'Not defined', argument: 'argument '
 };
 export type FunctionTexts = ReturnType<typeof functionTexts>;

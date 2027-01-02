@@ -65,7 +65,7 @@ describe('JSON input editors', () => {
       definition.opcodes.map((opcode) => `${opcode.slice(extensionConfig.id.length + 1)}.${definition.argument}`)
     );
     expect(covered.sort()).toEqual([
-      'awaitAll.PROMISES', 'awaitResult.PROMISE', 'callFunction.ARGS', 'callFunctionFromMenu.ARGS', 'isSettled.PROMISE', 'startFunction.ARGS'
+      'awaitAll.PROMISES', 'awaitBranches.PROMISE', 'awaitResult.PROMISE', 'callFunction.ARGS', 'callFunctionFromMenu.ARGS', 'isSettled.PROMISE', 'startFunction.ARGS'
     ]);
   });
 

@@ -295,6 +295,16 @@
       ]
     },
     {
+      "opcode": "awaitBranches",
+      "blockType": "CONDITIONAL",
+      "arguments": [
+        {
+          "id": "PROMISE",
+          "type": "STRING"
+        }
+      ]
+    },
+    {
       "opcode": "awaitResult",
       "blockType": "REPORTER",
       "arguments": [
@@ -303,6 +313,16 @@
           "type": "STRING"
         }
       ]
+    },
+    {
+      "opcode": "awaitedError",
+      "blockType": "REPORTER",
+      "arguments": []
+    },
+    {
+      "opcode": "awaitedResult",
+      "blockType": "REPORTER",
+      "arguments": []
     },
     {
       "opcode": "breakLoop",
@@ -774,6 +794,20 @@
         {
           "id": "NAME",
           "type": "STRING"
+        }
+      ]
+    },
+    {
+      "opcode": "startFunctionWithInputs",
+      "blockType": "REPORTER",
+      "arguments": [
+        {
+          "id": "ARG1",
+          "type": "NUMBER"
+        },
+        {
+          "id": "ARG2",
+          "type": "NUMBER"
         }
       ]
     },

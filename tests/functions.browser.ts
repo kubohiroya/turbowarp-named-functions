@@ -180,6 +180,37 @@ test('calls in every sprite follow a changed function, also through undo and red
   assert.deepEqual(await act('calls'), ['One：足す 足す a=30 b=40 c=50']);
 }));
 
+test('a block that starts a function follows it like a call', () => editor(async (page, act) => {
+  const type = 'kubohiroyanamedfunctions_startFunctionWithInputs';
+  await make(page, act, '足す', ['a', 'b']);
+  await act('body', '足す', 'operator_add', ['a', 'b']);
+  await act('start', '足す', [3, 4]);
+  await act('show', 'Two');
+  await act('start', '足す', [30, 40]);
+  await act('show', 'One');
+  await act('edit', '足す');
+  const dialog = dialogOf(page);
+  await nameOf(dialog).fill('加算');
+  await dialog.getByLabel('引数1の名前').fill('左');
+  await submit(page, act);
+  const changed = async () => {
+    assert.deepEqual(await act('calls', type), ['加算 加算 左=3 b=4']);
+    assert.deepEqual(await act('hiddenCalls', 'Two', type), ['加算 左=30 b=40']);
+    for (const compiled of [true, false]) {
+      assert.equal(String(await act('runLater', 'One', compiled)), '7');
+      assert.equal(String(await act('runLater', 'Two', compiled)), '70');
+    }
+  };
+  await changed();
+  await act('undo', false);
+  assert.deepEqual(await act('calls', type), ['足す 足す a=3 b=4']);
+  await act('undo', true);
+  await act('reload');
+  await act('show', 'One');
+  await changed();
+  assert.match(await page.locator('.blocklyBlockCanvas').first().textContent() ?? '', /を開始する/);
+}));
+
 test('a copy is a function of its own', () => editor(async (page, act) => {
   await make(page, act, '足す', ['a', 'b']);
   await act('body', '足す', 'operator_add', ['a', 'b']);

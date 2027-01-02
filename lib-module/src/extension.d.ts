@@ -6,6 +6,8 @@ export declare const DEFINE_FUNCTION_OPCODE: string;
 export declare const DEFINE_SCHEMA_OPCODE: string;
 /** Opcode of the call blocks with one input per argument. */
 export declare const CALL_WITH_INPUTS_OPCODE: string;
+/** Opcode of the blocks that start a function, with one input per argument. */
+export declare const START_WITH_INPUTS_OPCODE: string;
 /** Opcode of the hat that shows the arguments of its function as blocks. */
 export declare const DEFINE_WITH_ARGUMENTS_OPCODE: string;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
@@ -14,6 +16,8 @@ export declare const NAMED_ARGUMENT_OPCODE: string;
 export declare const FUNCTION_REFERENCE_OPCODE: string;
 /** Opcode of the block that holds a function without a name and reports it as a value. */
 export declare const ANONYMOUS_FUNCTION_OPCODE: string;
+/** Opcode of the block that waits for a call and runs one of its two scripts. */
+export declare const AWAIT_BRANCHES_OPCODE: string;
 /** Every hat that defines a function. */
 export declare const FUNCTION_HAT_OPCODES: readonly string[];
 /** Opcodes of the blocks that make up a `define schema` stack. */
@@ -34,6 +38,7 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly error;
     /** The loops each script is inside, innermost last. */
     private readonly itemLoops;
+    private readonly awaited;
     /**
      * Errors on their way to a `try` in a script further out, and the script each comes to next. Looking for the `try`
      * again at each function would take long.
@@ -137,6 +142,9 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     callFunctionFromMenu(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     /** One block per function, with an input for each argument. See `call-inputs.ts`. */
     callFunctionWithInputs(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
+    /** As `startFunction`, with an input for each argument. */
+    startFunctionWithInputs(args: Args, util?: Util): string;
+    private callWithInputs;
     /** Applies a function to every item of an array. See `array-functions.ts`. */
     mapList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
     filterList(args: Args, util?: Util): string | number | boolean | Promise<string | number | boolean>;
@@ -187,6 +195,11 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     }>;
     startFunction(args: Args, util?: Util): string;
     awaitResult(args: Args, util?: Util): Promise<string | number | boolean>;
+    /** Waits for a call, then runs the first script in the block, or the second when it failed. See `await-branches.ts`. */
+    awaitBranches(args: Args, util: Util): PromiseLike<number | undefined> | undefined;
+    awaitedResult(_args: Args, util?: Util): string | number | boolean;
+    awaitedError(_args: Args, util?: Util): string;
+    private awaitedAround;
     awaitAll(args: Args, util?: Util): Promise<string>;
     isSettled(args: Args): boolean;
     isDefined(args: Args, util?: Util): boolean;
@@ -223,6 +236,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
      * Without that, a project whose functions are not callable from the edited sprite could not run.
      */
     private toCallBlocks;
+    /** The definition of a block with one input per argument, by its opcode in the project. */
+    private withInputs;
+    /** What such a block says before and after the name of its function. */
+    private callWords;
     private toCallBlock;
     /** The hat for these values, with its argument blocks. A schema that cannot be read shows no arguments. */
     private definitionBlock;

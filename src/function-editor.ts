@@ -100,7 +100,8 @@ interface BlocklyLike extends EditingBlockly<BlockSvg> {
 }
 
 export interface FunctionEditorHost {
-  opcodes: {hat: string; call: string; argument: string};
+  /** `calls` are the blocks with one input per argument, each with the words around the name of its function. */
+  opcodes: {hat: string; calls: readonly string[]; argument: string};
   /** The menus that hold a function: the block and its field. */
   menus: {opcode: string; field: string}[];
   icon: string;
@@ -109,7 +110,8 @@ export interface FunctionEditorHost {
   editedTarget(): RuntimeTarget | undefined;
   /** Every function of the project, and those that `target` can call. */
   functions(target?: RuntimeTarget): readonly FunctionDefinition[];
-  callInfo(shape: CallShape): Info;
+  callInfo(opcode: string, shape: CallShape): Info;
+  callWords(opcode: string): readonly [before: string, after: string];
   definitionBlock(values: DefinitionValues): DefinitionBlock;
 }
 export interface FunctionEditor {
@@ -155,6 +157,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
   const editor = blockly as BlocklyLike;
   const {Blocks, Events, Xml, FieldDropdown, FieldImage} = editor;
   const {opcodes} = host;
+  const isCall = (opcode: string) => opcodes.calls.includes(opcode);
   /** The sprite whose blocks the workspace has. */
   const shownTarget = () => host.editedTarget();
   let lastGroup = '';
@@ -314,7 +317,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     if (JSON.stringify(shape) === JSON.stringify(old)) return showLabel(block);
     const kept = new Set(shape.parameters.map(({input}) => input));
     empty(block, old.parameters.flatMap(({input}) => kept.has(input) ? [] : [input]));
-    change(block, host.callInfo(shape), showCall);
+    change(block, host.callInfo(block.type, shape), showCall);
     for (const parameter of shape.parameters) {
       if (!old.parameters.some(({input}) => input === parameter.input)) fill(block, parameter.input, shadowOf(parameter));
     }
@@ -435,7 +438,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     const target = shownTarget();
     const workspace = editor.getMainWorkspace();
     for (const block of workspace.getAllBlocks()) {
-      if (block.type === opcodes.call && block.functionShown) {
+      if (isCall(block.type) && block.functionShown) {
         const old = shapeOf(block);
         const definition = byId.get(old?.id ?? '');
         const shape = definition && callShapeOf(definition);
@@ -452,7 +455,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
       let changed = false;
       const blocks = other.blocks._blocks;
       for (const block of Object.values(blocks)) {
-        if (block.opcode === opcodes.call) {
+        if (isCall(block.opcode)) {
           const old = readCallShape({mutation: block.mutation}, undefined);
           const definition = byId.get(old?.id ?? '');
           const wanted = definition && callShapeOf(definition);
@@ -511,8 +514,8 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
       withItsCreation(shown, () => {
         change(shown, host.definitionBlock(copy).info, showHat);
         for (const inside of shown.getDescendants(false)) {
-          const shape = inside.type === opcodes.call ? shapeOf(inside) : null;
-          if (shape?.id === id) change(inside, host.callInfo({...shape, id: copy.id!, name}), showLabel);
+          const shape = isCall(inside.type) ? shapeOf(inside) : null;
+          if (shape?.id === id) change(inside, host.callInfo(inside.type, {...shape, id: copy.id!, name}), showLabel);
           for (const {opcode, field} of host.menus) {
             const value = inside.type === opcode ? rename(inside.getFieldValue(field)) : undefined;
             if (value) inside.setFieldValue(value, field);
@@ -523,8 +526,8 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
     }
     block.mutation = {...block.mutation as Info, blockInfo: host.definitionBlock(copy).info};
     for (const inside of everywhere ? Object.values(blocks) : descendantsOf(blocks, block)) {
-      const shape = inside.opcode === opcodes.call ? readCallShape({mutation: inside.mutation}, undefined) : null;
-      if (shape?.id === id) inside.mutation = {...inside.mutation as Info, blockInfo: host.callInfo({...shape, id: copy.id!, name})};
+      const shape = isCall(inside.opcode) ? readCallShape({mutation: inside.mutation}, undefined) : null;
+      if (shape?.id === id) inside.mutation = {...inside.mutation as Info, blockInfo: host.callInfo(inside.opcode, {...shape, id: copy.id!, name})};
       for (const {opcode, field} of host.menus) {
         const saved = inside.opcode === opcode ? inside.fields?.[field] : undefined;
         const value = rename(saved?.value);
@@ -542,11 +545,11 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
   };
   const extend = (type: string, wrap: (given: Definition) => Partial<Definition>) =>
     extendBlock(Blocks, type, extensionConfig.id, (given) => ({...given, ...wrap(given)}) as Definition);
-  extend(opcodes.call, (given) => ({
+  for (const opcode of opcodes.calls) extend(opcode, (given) => ({
     domToMutation(this: BlockSvg, mutation: Element) {
       if (!this.functionShown && !hasId(mutation, 'namedFunction')) return given.domToMutation.call(this, mutation);
       layOut(given, this, mutation, () => {
-        const {call: [before, after]} = host.texts();
+        const [before, after] = host.callWords(opcode);
         const head = this.appendDummyInput(HEAD);
         if (before) head.appendField(before);
         head.appendField(chooser(this), FIELD);
@@ -575,7 +578,7 @@ export function installFunctionEditor(blockly: unknown, host: FunctionEditorHost
   }));
   const removeMenus = installCascadingMenus(blockly, (opcode, field) => {
     const target = shownTarget();
-    const isOwn = (opcode === opcodes.call && field === FIELD) || host.menus.some((menu) => menu.opcode === opcode && menu.field === field);
+    const isOwn = (isCall(opcode) && field === FIELD) || host.menus.some((menu) => menu.opcode === opcode && menu.field === field);
     return isOwn && target ? functionGroups(host, target) : undefined;
   });
   const removeCopying = letArgumentsBeCopied(blockly, opcodes);
@@ -651,7 +654,7 @@ function alignHidden(
   blocks: Record<string, SerializedBlock>, block: SerializedBlock, old: CallShape, shape: CallShape, host: FunctionEditorHost, removed: RemovedValues
 ): boolean {
   if (JSON.stringify(old) === JSON.stringify(shape)) return false;
-  block.mutation = {...block.mutation as Info, blockInfo: host.callInfo(shape)};
+  block.mutation = {...block.mutation as Info, blockInfo: host.callInfo(block.opcode, shape)};
   const place = ({name, type}: CallParameter, {id}: CallShape) => JSON.stringify([block.id, id, name, type]);
   const contents = (input: SerializedInput) => [...new Set([input.block, input.shadow])].flatMap((id) => {
     const top = id ? blocks[id] : undefined;

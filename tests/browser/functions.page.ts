@@ -5,6 +5,7 @@ declare const EditorRuntime: any;
 const ID = 'kubohiroyanamedfunctions';
 const HAT = `${ID}_defineFunctionWithArguments`;
 const CALL = `${ID}_callFunctionWithInputs`;
+const START = `${ID}_startFunctionWithInputs`;
 const ARGUMENT = `${ID}_namedArgument`;
 const costume = {name: 'blank', assetId: '00000000000000000000000000000000', md5ext: '00000000000000000000000000000000.svg',
   dataFormat: 'svg', rotationCenterX: 0, rotationCenterY: 0};
@@ -69,7 +70,7 @@ const defineDynamicBlock = (blockly: any, type: string) => ({
   };
   // @ts-expect-error The bundle is a classic script with no types; importing it runs it.
   await import('../../dist/turbowarp-named-functions.js');
-  const dynamic = [HAT, CALL, ARGUMENT];
+  const dynamic = [HAT, CALL, START, ARGUMENT];
   const define = () => {
     const {Blocks} = (globalThis as any).Blockly;
     for (const type of dynamic) Blocks[type] = defineDynamicBlock((globalThis as any).Blockly, type);
@@ -106,15 +107,15 @@ const defineDynamicBlock = (blockly: any, type: string) => ({
     }),
     id: (name: string) => definition(hat(name)).id,
     /** What the call blocks show, and what the VM saves for them. */
-    calls: () => all(CALL).map((block: any) => {
+    calls: (type = CALL) => all(type).map((block: any) => {
       const {mutation} = vm.editingTarget.blocks._blocks[block.id];
       return [block.getField('FUNCTION').getText(), mutation.blockInfo.namedFunction.name,
         ...block.inputList.filter(({connection}: any) => connection).map((input: any) => `${input.fieldRow[0].getText()}=${valueOf(input.connection.targetBlock())}`)].join(' ');
     }),
     /** The calls of a sprite that is not shown. */
-    hiddenCalls: (sprite: string) => {
+    hiddenCalls: (sprite: string, type = CALL) => {
       const blocks = targetOf(sprite).blocks._blocks as Record<string, any>;
-      return Object.values(blocks).filter(({opcode}) => opcode === CALL).map((block) => {
+      return Object.values(blocks).filter(({opcode}) => opcode === type).map((block) => {
         const {name, parameters} = block.mutation.blockInfo.namedFunction;
         return [name, ...parameters.map(({input, name: argument}: any) => {
           const {fields} = blocks[block.inputs[input].block]!;
@@ -146,6 +147,28 @@ const defineDynamicBlock = (blockly: any, type: string) => ({
       make('<block type="event_whenflagclicked"><next><block type="data_setvariableto"><field name="VARIABLE" id="log">log</field><value name="VALUE">' +
         `<block type="${CALL}"><mutation blockInfo="${escape(found)}"/>${inputs.join('')}</block></value></block></next></block>`).moveBy(40, 400);
       await wait();
+    },
+    /** The green flag sets the log to what the function gives, or to why it failed, once it is over. */
+    start: async (name: string, values: number[]) => {
+      const found = registered[0].getInfo().blocks.find((block: any) => block.opcode === 'startFunctionWithInputs' && block.namedFunction?.name === name);
+      const inputs = values.map((value, index) => `<value name="ARG${index + 1}"><shadow type="math_number"><field name="NUM">${value}</field></shadow></value>`);
+      const set = (opcode: string) => `<block type="data_setvariableto"><field name="VARIABLE" id="log">log</field><value name="VALUE"><block type="${ID}_${opcode}"/></value></block>`;
+      make(`<block type="event_whenflagclicked"><next><block type="${ID}_awaitBranches"><value name="PROMISE">` +
+        `<block type="${START}"><mutation blockInfo="${escape(found)}"/>${inputs.join('')}</block></value>` +
+        `<statement name="SUBSTACK">${set('awaitedResult')}</statement><statement name="SUBSTACK2">${set('awaitedError')}</statement></block></next></block>`).moveBy(40, 400);
+      await wait();
+    },
+    runLater: async (sprite: string, compiled: boolean) => {
+      vm.setCompilerOptions({enabled: compiled});
+      const target = targetOf(sprite);
+      const {log} = vm.runtime.getTargetForStage().variables;
+      log.value = '-';
+      vm.runtime._pushThread(Object.values<any>(target.blocks._blocks).find(({opcode}) => opcode === 'event_whenflagclicked').id, target);
+      for (let step = 0; step < 20; step++) {
+        vm.runtime._step();
+        await wait(0);
+      }
+      return log.value;
     },
     menu: () => point(all(CALL)[0].getField('FUNCTION').fieldGroup_),
     argument: (name: string, index: number) => point(hat(name).getInput(`ARG${index}`).connection.targetBlock().getSvgRoot()),

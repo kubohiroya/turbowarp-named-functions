@@ -53,6 +53,7 @@ import type {ScratchApi, TurboWarpExtension} from './runtime-api.js';
 import {runningAnonymousBlock} from './anonymous-functions.js';
 import {identifyAnonymousFunctions} from './anonymous-id.js';
 import {offerBlockNotes} from './block-notes-port.js';
+import {AwaitedResults, ON_FAILURE, ON_RESULT, waitForBranch, type Awaited} from './await-branches.js';
 import {showBlockWarnings, type BlockWarnings} from './block-warnings.js';
 import {closureIssueMessage, closureIssues, closureIssueText, isClosureError, type ClosureIssue} from './closure-issues.js';
 import {captureScopes, offerClosures, readScopes} from './closures-port.js';
@@ -74,6 +75,8 @@ interface DefinitionArgument {
 interface BlockDefinition {
   opcode: string;
   blockType: BlockTypeName;
+  /** A line above each script, for a block that holds several. */
+  /** One line for each script that the block holds. */
   text: string;
   arguments: Record<string, DefinitionArgument>;
   /** The text and arguments are an example: each placed block has its own, in its mutation. */
@@ -107,6 +110,8 @@ export const DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 export const DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
 /** Opcode of the call blocks with one input per argument. */
 export const CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
+/** Opcode of the blocks that start a function, with one input per argument. */
+export const START_WITH_INPUTS_OPCODE = `${extensionConfig.id}_startFunctionWithInputs`;
 /** Opcode of the hat that shows the arguments of its function as blocks. */
 export const DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
@@ -115,9 +120,12 @@ export const NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
 export const FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
 /** Opcode of the block that holds a function without a name and reports it as a value. */
 export const ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
+/** Opcode of the block that waits for a call and runs one of its two scripts. */
+export const AWAIT_BRANCHES_OPCODE = `${extensionConfig.id}_awaitBranches`;
 /** Every hat that defines a function. */
 export const FUNCTION_HAT_OPCODES: readonly string[] = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 const callBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'callFunctionWithInputs')!;
+const startBlockDefinition = blockDefinitions.find(({opcode}) => opcode === 'startFunctionWithInputs')!;
 
 /** What the hat in the palette defines. */
 const NO_ARGUMENTS = JSON.stringify({type: 'object', properties: {}, required: [], additionalProperties: false});
@@ -201,6 +209,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly error = {last: ''};
   /** The loops each script is inside, innermost last. */
   private readonly itemLoops = new WeakMap<object, ItemLoop[]>();
+  private readonly awaited = new AwaitedResults(
+    (opcode) => opcode === this.inProject(AWAIT_BRANCHES_OPCODE),
+    (opcode) => opcode === this.inProject(ANONYMOUS_FUNCTION_OPCODE)
+  );
   /**
    * Errors on their way to a `try` in a script further out, and the script each comes to next. Looking for the `try`
    * again at each function would take long.
@@ -477,7 +489,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       const block = blockDefinitions.find((one) => one.opcode === opcode)!;
       if (INTERPRETED_OPCODES.has(opcode)) return this.withoutCompiler(this.toScratchBlock(block));
       if (!block.dynamic) return [this.toScratchBlock(block)];
-      return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
+      return block === callBlockDefinition || block === startBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
     };
     const heading = (text: string, textJa: string): Record<string, unknown>[] =>
       LABEL ? [{blockType: LABEL, text: japanese ? textJa : this.scratch.translate(text)}] : ['---' as unknown as Record<string, unknown>];
@@ -704,15 +716,22 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     args: Args,
     util?: Util
   ): string | number | boolean | Promise<string | number | boolean> {
-    return this.settleCall(util, () => {
-      const shape = readCallShape(args, util);
-      if (!shape) throw new Error('This call block does not say which function it calls.');
-      return this.functions.callNow(
-        functionKey(shape),
-        collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
-        util?.thread ? {caller: util.thread} : {}
-      );
-    });
+    return this.settleCall(util, () => this.functions.callNow(...this.callWithInputs(args, util)));
+  }
+
+  /** As `startFunction`, with an input for each argument. */
+  public startFunctionWithInputs(args: Args, util?: Util): string {
+    return this.guard('', () => JSON.stringify(this.functions.start(...this.callWithInputs(args, util))));
+  }
+
+  private callWithInputs(args: Args, util: Util | undefined): [name: string, args: unknown, options: {caller?: RuntimeThread}] {
+    const shape = readCallShape(args, util);
+    if (!shape) throw new Error('This call block does not say which function it calls.');
+    return [
+      functionKey(shape),
+      collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
+      util?.thread ? {caller: util.thread} : {}
+    ];
   }
 
   /** Applies a function to every item of an array. See `array-functions.ts`. */
@@ -890,7 +909,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       // A block in the palette is not part of the sprite.
       if (!target || !block) throw new Error('Drag the anonymous function out of the palette to use it.');
       const {thread} = util!;
-      const around = {args: this.argumentsAround(thread), captured: this.functions.capturedFor(thread), item: this.itemAround(thread)};
+      const around = {args: this.argumentsAround(thread), captured: this.functions.capturedFor(thread), item: this.itemAround(thread), awaited: this.awaited.around(thread)};
       const own = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
       const scope = captureScopes(this.runtime, block.id, thread!);
       const captured = scope ? {...own, scope} : own;
@@ -914,7 +933,9 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       argumentPath: own('functionArgument'),
       argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
       forEachItem: this.itemOpcodes('forEachItem'),
-      currentItem: new Set([...this.itemOpcodes('currentItem'), ...this.itemOpcodes('currentItemNumber')])
+      currentItem: new Set([...this.itemOpcodes('currentItem'), ...this.itemOpcodes('currentItemNumber')]),
+      awaitBranches: this.inProject(AWAIT_BRANCHES_OPCODE),
+      awaited: new Set([own('awaitedResult'), own('awaitedError')])
     };
   }
 
@@ -963,6 +984,39 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     } catch (error) {
       return this.failed(thread, error, true);
     }
+  }
+
+  /** Waits for a call, then runs the first script in the block, or the second when it failed. See `await-branches.ts`. */
+  public awaitBranches(args: Args, util: Util): PromiseLike<number | undefined> | undefined {
+    const {thread} = util;
+    const blockId = thread?.peekStack?.();
+    if (!thread || !blockId) return undefined;
+    const text = this.scratch.Cast.toString(args.PROMISE);
+    // A block in the input that failed reports empty text, and says why there.
+    const unstarted = text.trim() === '' ? this.error.last : '';
+    const settle = (awaited: Awaited): number => {
+      this.awaited.keep(thread, blockId, awaited);
+      const failed = 'error' in awaited;
+      // Other scripts share the last error, and this one is over.
+      if (!thread.isKilled) this.error.last = failed ? awaited.error : '';
+      return failed ? ON_FAILURE : ON_RESULT;
+    };
+    const call = unstarted ? Promise.reject(new Error(unstarted)) : this.functions.await(parseJsonOrText(text));
+    return waitForBranch(util, call.then((value) => settle({value}), (error: unknown) => settle({error: messageOf(error)})));
+  }
+
+  public awaitedResult(_args: Args, util?: Util): string | number | boolean {
+    const awaited = this.awaitedAround(util?.thread);
+    return awaited && 'value' in awaited ? toScratchValue(awaited.value) : '';
+  }
+
+  public awaitedError(_args: Args, util?: Util): string {
+    const awaited = this.awaitedAround(util?.thread);
+    return awaited && 'error' in awaited ? awaited.error : '';
+  }
+
+  private awaitedAround(thread: RuntimeThread | undefined): Awaited | undefined {
+    return this.awaited.around(thread) ?? this.functions.capturedFor(thread)?.awaited;
   }
 
   public async awaitAll(args: Args, util?: Util): Promise<string> {
@@ -1024,7 +1078,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
 
   private readonly makeEditorHost = (): FunctionEditorHost => ({
     opcodes: {
-      hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE), call: this.inProject(CALL_WITH_INPUTS_OPCODE), argument: this.inProject(NAMED_ARGUMENT_OPCODE)
+      hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE), calls: [this.inProject(CALL_WITH_INPUTS_OPCODE), this.inProject(START_WITH_INPUTS_OPCODE)],
+      argument: this.inProject(NAMED_ARGUMENT_OPCODE)
     },
     menus: [
       ...blockDefinitions.flatMap(({opcode, arguments: given}) => Object.entries(given).flatMap(([field, {menu}]) =>
@@ -1044,7 +1099,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         return [];
       }
     },
-    callInfo: (shape) => this.toCallBlock(callBlockDefinition, shape),
+    callInfo: (opcode, shape) => this.toCallBlock(this.withInputs(opcode), shape),
+    callWords: (opcode) => this.callWords(this.withInputs(opcode)),
     definitionBlock: (values) => this.definitionBlock(values)
   });
 
@@ -1244,15 +1300,26 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     ];
   }
 
+  /** The definition of a block with one input per argument, by its opcode in the project. */
+  private withInputs(opcode: string): BlockDefinition {
+    return opcode === this.inProject(START_WITH_INPUTS_OPCODE) ? startBlockDefinition : callBlockDefinition;
+  }
+
+  /** What such a block says before and after the name of its function. */
+  private callWords(block: BlockDefinition): [before: string, after: string] {
+    const starts = block === startBlockDefinition;
+    return isJapanese(this.scratch)
+      ? ['関数', starts ? 'を開始する' : 'を呼び出す']
+      : [this.scratch.translate(starts ? 'start' : 'call'), ''];
+  }
+
   private toCallBlock(block: BlockDefinition, shape: CallShape): Record<string, unknown> {
     return {
       opcode: block.opcode,
       blockType: this.scratch.BlockType[block.blockType],
       isDynamic: true,
       disableMonitor: true,
-      text: isJapanese(this.scratch)
-        ? callBlockText(shape, '関数', 'を呼び出す')
-        : callBlockText(shape, this.scratch.translate('call')),
+      text: callBlockText(shape, ...this.callWords(block)),
       arguments: Object.fromEntries(
         shape.parameters.map(({input, type}) => [
           input,
@@ -1390,7 +1457,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     const scratchBlock: Record<string, unknown> = {
       opcode: block.opcode,
       blockType: this.scratch.BlockType[block.blockType],
-      text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : undefined) ?? this.scratch.translate(block.text),
+      text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : undefined) ??
+        this.scratch.translate(block.text),
       arguments: Object.fromEntries(
         Object.entries(block.arguments).map(([name, argument]) => [
           name,

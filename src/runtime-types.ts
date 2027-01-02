@@ -17,6 +17,8 @@ export interface SerializedBlock {
   shadow?: boolean;
   /** Id of the next block in the same stack, as the VM serializes a script. */
   next?: string | null;
+  /** Id of the block above in the same stack, or else of the block that this one is inside. */
+  parent?: string | null;
   inputs?: Record<string, SerializedInput>;
   fields?: Record<string, SerializedField>;
   mutation?: unknown;
@@ -101,4 +103,6 @@ export interface BlockUtilityLike {
   /** State of this block that lasts while the blocks inside it run. */
   stackFrame?: Record<string, unknown>;
   startBranch?(branch: number, isLoop: boolean): void;
+  /** Of the interpreter. Runs a script inside the block that the thread is at. */
+  sequencer?: {stepToBranch(thread: RuntimeThread, branch: number, isLoop: boolean): void};
 }

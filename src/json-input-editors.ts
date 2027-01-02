@@ -126,7 +126,7 @@ export function jsonInputEditorDefinitions(functions: FunctionLookup): SchemaBun
   return [
     callArguments('call-arguments', ['callFunction', 'startFunction'], 'NAME'),
     callArguments('call-arguments-from-menu', ['callFunctionFromMenu'], 'FUNCTION'),
-    {...common, editorId: 'promise-reference', opcodes: [id('awaitResult'), id('isSettled')], argument: 'PROMISE', schemaBundle: bundle('promise')},
+    {...common, editorId: 'promise-reference', opcodes: [id('awaitResult'), id('awaitBranches'), id('isSettled')], argument: 'PROMISE', schemaBundle: bundle('promise')},
     {...common, editorId: 'promise-references', opcodes: [id('awaitAll')], argument: 'PROMISES', schemaBundle: bundle('promises')}
   ];
 }

@@ -311,15 +311,23 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item, scope } = asRecord$1(value) ?? {};
+	const { args, item, awaited, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
 	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop || variables ? {
+	const settled = readAwaited(awaited);
+	return named || loop || settled || variables ? {
 		...named ? { args: named } : {},
 		...loop ? { item: loop } : {},
+		...settled ? { awaited: settled } : {},
 		...variables ? { scope: variables } : {}
 	} : void 0;
+}
+function readAwaited(value) {
+	const record = asRecord$1(value);
+	if (!record) return void 0;
+	if (typeof record.error === "string") return { error: record.error };
+	return Object.hasOwn(record, "value") ? { value: record.value } : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
 function resolveFunctionRef(functions, ref, caller) {

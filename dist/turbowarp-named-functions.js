@@ -3,7 +3,7 @@
 // Description: Named JSON functions that scripts can call by name, synchronously or asynchronously.
 // By: Hiroya Kubo
 // License: MPL-2.0
-// Version: 0.34.0
+// Version: 0.35.0
 // Package: @kubohiroya/turbowarp-named-functions
 // Repository: https://github.com/kubohiroya/turbowarp-named-functions
 
@@ -1075,15 +1075,23 @@ function readFunctionRef(value) {
 	};
 }
 function readCaptured(value) {
-	const { args, item, scope } = asRecord$1(value) ?? {};
+	const { args, item, awaited, scope } = asRecord$1(value) ?? {};
 	const named = asRecord$1(args);
 	const variables = asRecord$1(scope);
 	const loop = Array.isArray(item) && typeof item[1] === "number" ? [item[0], item[1]] : void 0;
-	return named || loop || variables ? {
+	const settled = readAwaited(awaited);
+	return named || loop || settled || variables ? {
 		...named ? { args: named } : {},
 		...loop ? { item: loop } : {},
+		...settled ? { awaited: settled } : {},
 		...variables ? { scope: variables } : {}
 	} : void 0;
+}
+function readAwaited(value) {
+	const record = asRecord$1(value);
+	if (!record) return void 0;
+	if (typeof record.error === "string") return { error: record.error };
+	return Object.hasOwn(record, "value") ? { value: record.value } : void 0;
 }
 /** As `resolveFunction`, for a reference: it never finds another sprite's function of the same name. */
 function resolveFunctionRef(functions, ref, caller) {
@@ -1450,7 +1458,7 @@ function mustInterpret(runtime, thread) {
 	return blocks !== void 0 && areWatched(runtime, blocks);
 }
 /** `Thread.STATUS_RUNNING` of the VM. */
-var RUNNING$1 = 0;
+var RUNNING$2 = 0;
 /** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
 var MICROTASKS_TO_WAKE = 10;
 function outcomeToPromise(outcome) {
@@ -1636,7 +1644,7 @@ var FunctionDispatcher = class {
 	/** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
 	wakeCaller(waitingCaller) {
 		if (!this.port || !waitingCaller || this.byThread.get(waitingCaller)?.runMode !== "instant") return;
-		if (waitingCaller.status === RUNNING$1) return;
+		if (waitingCaller.status === RUNNING$2) return;
 		this.resumable.push(waitingCaller);
 		if (!this.resuming) this.resumeCallers(this.port);
 	}
@@ -1648,9 +1656,9 @@ var FunctionDispatcher = class {
 		this.resuming = true;
 		const start = this.now();
 		for (let thread = this.resumable.shift(); thread; thread = this.resumable.shift()) {
-			for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING$1; i++) await Promise.resolve();
+			for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING$2; i++) await Promise.resolve();
 			const invocation = this.byThread.get(thread);
-			if (!invocation || thread.status !== RUNNING$1 || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
+			if (!invocation || thread.status !== RUNNING$2 || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
 			try {
 				if (this.runOnStack(port, thread, false) === "done") this.endWithoutReturn(invocation);
 			} catch (error) {
@@ -2915,7 +2923,10 @@ var PALETTE = [
 		label: "Call and wait later",
 		labelJa: "始めて、あとで待つ",
 		opcodes: [
-			"startFunction",
+			"startFunctionWithInputs",
+			"awaitBranches",
+			"awaitedResult",
+			"awaitedError",
 			"awaitResult",
 			"awaitAll",
 			"isSettled"
@@ -2929,6 +2940,7 @@ var PALETTE = [
 			"defineFunction",
 			"callFunction",
 			"callFunctionFromMenu",
+			"startFunction",
 			"functionArgument",
 			"functionArgumentsJson",
 			"isDefined"
@@ -3262,7 +3274,6 @@ var functionTexts = (japanese) => japanese ? {
 	taken: (name) => `「${name}」は、ここにもう定義されています。`,
 	emptyParameter: "引数の名前を入れてください。",
 	takenParameter: (name) => `引数「${name}」が2つあります。`,
-	call: ["関数", "を呼び出す"],
 	define: ["関数", "引数"],
 	stage: "ステージ",
 	within: (owner, name) => `${owner}：${name}`,
@@ -3301,7 +3312,6 @@ var functionTexts = (japanese) => japanese ? {
 	taken: (name) => `"${name}" is already defined here.`,
 	emptyParameter: "Enter a name for the argument.",
 	takenParameter: (name) => `There are two arguments "${name}".`,
-	call: ["call", ""],
 	define: ["function", "arguments"],
 	stage: "Stage",
 	within: (owner, name) => `${owner}: ${name}`,
@@ -3553,6 +3563,7 @@ function installFunctionEditor(blockly, host, document) {
 	const editor = blockly;
 	const { Blocks, Events, Xml, FieldDropdown, FieldImage } = editor;
 	const { opcodes } = host;
+	const isCall = (opcode) => opcodes.calls.includes(opcode);
 	/** The sprite whose blocks the workspace has. */
 	const shownTarget = () => host.editedTarget();
 	let lastGroup = "";
@@ -3708,7 +3719,7 @@ function installFunctionEditor(blockly, host, document) {
 		if (JSON.stringify(shape) === JSON.stringify(old)) return showLabel(block);
 		const kept = new Set(shape.parameters.map(({ input }) => input));
 		empty(block, old.parameters.flatMap(({ input }) => kept.has(input) ? [] : [input]));
-		change(block, host.callInfo(shape), showCall);
+		change(block, host.callInfo(block.type, shape), showCall);
 		for (const parameter of shape.parameters) if (!old.parameters.some(({ input }) => input === parameter.input)) fill(block, parameter.input, shadowOf(parameter));
 	};
 	const choose = (block, value) => {
@@ -3854,7 +3865,7 @@ function installFunctionEditor(blockly, host, document) {
 		const target = shownTarget();
 		const workspace = editor.getMainWorkspace();
 		for (const block of workspace.getAllBlocks()) {
-			if (block.type === opcodes.call && block.functionShown) {
+			if (isCall(block.type) && block.functionShown) {
 				const old = shapeOf(block);
 				const definition = byId.get(old?.id ?? "");
 				const shape = definition && callShapeOf(definition);
@@ -3871,7 +3882,7 @@ function installFunctionEditor(blockly, host, document) {
 			let changed = false;
 			const blocks = other.blocks._blocks;
 			for (const block of Object.values(blocks)) {
-				if (block.opcode === opcodes.call) {
+				if (isCall(block.opcode)) {
 					const old = readCallShape({ mutation: block.mutation }, void 0);
 					const definition = byId.get(old?.id ?? "");
 					const wanted = definition && callShapeOf(definition);
@@ -3939,8 +3950,8 @@ function installFunctionEditor(blockly, host, document) {
 			withItsCreation(shown, () => {
 				change(shown, host.definitionBlock(copy).info, showHat);
 				for (const inside of shown.getDescendants(false)) {
-					const shape = inside.type === opcodes.call ? shapeOf(inside) : null;
-					if (shape?.id === id) change(inside, host.callInfo({
+					const shape = isCall(inside.type) ? shapeOf(inside) : null;
+					if (shape?.id === id) change(inside, host.callInfo(inside.type, {
 						...shape,
 						id: copy.id,
 						name
@@ -3958,10 +3969,10 @@ function installFunctionEditor(blockly, host, document) {
 			blockInfo: host.definitionBlock(copy).info
 		};
 		for (const inside of everywhere ? Object.values(blocks) : descendantsOf(blocks, block)) {
-			const shape = inside.opcode === opcodes.call ? readCallShape({ mutation: inside.mutation }, void 0) : null;
+			const shape = isCall(inside.opcode) ? readCallShape({ mutation: inside.mutation }, void 0) : null;
 			if (shape?.id === id) inside.mutation = {
 				...inside.mutation,
-				blockInfo: host.callInfo({
+				blockInfo: host.callInfo(inside.opcode, {
 					...shape,
 					id: copy.id,
 					name
@@ -3982,10 +3993,10 @@ function installFunctionEditor(blockly, host, document) {
 		...given,
 		...wrap(given)
 	}));
-	extend(opcodes.call, (given) => ({ domToMutation(mutation) {
+	for (const opcode of opcodes.calls) extend(opcode, (given) => ({ domToMutation(mutation) {
 		if (!this.functionShown && !hasId(mutation, "namedFunction")) return given.domToMutation.call(this, mutation);
 		layOut(given, this, mutation, () => {
-			const { call: [before, after] } = host.texts();
+			const [before, after] = host.callWords(opcode);
 			const head = this.appendDummyInput(HEAD);
 			if (before) head.appendField(before);
 			head.appendField(chooser(this), FIELD);
@@ -4014,7 +4025,7 @@ function installFunctionEditor(blockly, host, document) {
 	} }));
 	const removeMenus = installCascadingMenus(blockly, (opcode, field) => {
 		const target = shownTarget();
-		return (opcode === opcodes.call && field === FIELD || host.menus.some((menu) => menu.opcode === opcode && menu.field === field)) && target ? functionGroups(host, target) : void 0;
+		return (isCall(opcode) && field === FIELD || host.menus.some((menu) => menu.opcode === opcode && menu.field === field)) && target ? functionGroups(host, target) : void 0;
 	});
 	const removeCopying = letArgumentsBeCopied(blockly, opcodes);
 	const note = (event) => {
@@ -4089,7 +4100,7 @@ function alignHidden(blocks, block, old, shape, host, removed) {
 	if (JSON.stringify(old) === JSON.stringify(shape)) return false;
 	block.mutation = {
 		...block.mutation,
-		blockInfo: host.callInfo(shape)
+		blockInfo: host.callInfo(block.opcode, shape)
 	};
 	const place = ({ name, type }, { id }) => JSON.stringify([
 		block.id,
@@ -4314,6 +4325,9 @@ var japaneseLabels = {
 	listAsArray: "リスト [NAME] の配列",
 	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
 	awaitResult: "[PROMISE] の結果を待つ",
+	awaitBranches: "[PROMISE] の結果を待ち、届いたら\n失敗したら",
+	awaitedResult: "待った結果",
+	awaitedError: "失敗の理由",
 	awaitAll: "[PROMISES] のすべての結果を待つ",
 	isSettled: "[PROMISE] が終わった",
 	isDefined: "関数 [NAME] が定義されている",
@@ -4749,7 +4763,11 @@ function jsonInputEditorDefinitions(functions) {
 		{
 			...common,
 			editorId: "promise-reference",
-			opcodes: [id("awaitResult"), id("isSettled")],
+			opcodes: [
+				id("awaitResult"),
+				id("awaitBranches"),
+				id("isSettled")
+			],
 			argument: "PROMISE",
 			schemaBundle: bundle("promise")
 		},
@@ -5631,6 +5649,24 @@ var block_definitions_default = {
 			} }
 		},
 		{
+			"opcode": "startFunctionWithInputs",
+			"blockType": "REPORTER",
+			"dynamic": true,
+			"text": "start add a [ARG1] b [ARG2]",
+			"description": "Starts a function without waiting, with one input per argument, and reports a promise reference for `await … then`, `await`, and `await all`. The palette shows one such block for each function that has a `call` block with inputs; `add` with `a` and `b` is an example. It follows changes of a function with a unique id as that block does. For a function without an id, replace placed blocks with new ones from the palette when its name or arguments change. Otherwise the same as `start function`.",
+			"descriptionJa": "引数ごとの差し込み口を持つ、関数を待たずに開始するブロックです。`await … then`、`await`、`await all`に渡すPromiseへの参照を返します。差し込み口を持つ`call`ブロックと同じ関数が、1つずつパレットに並びます（`add` と `a`、`b` は例です）。固有IDを持つ関数の変更には、`call`ブロックと同じように合わせて変わります。IDのない関数の名前や引数を変えたときは、パレットから新しいブロックを出して置き換えてください。それ以外は`start function`と同じです。",
+			"arguments": {
+				"ARG1": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				},
+				"ARG2": {
+					"type": "NUMBER",
+					"defaultValue": "0"
+				}
+			}
+		},
+		{
 			"opcode": "startFunction",
 			"blockType": "REPORTER",
 			"text": "start function [NAME] with [ARGS]",
@@ -5646,6 +5682,36 @@ var block_definitions_default = {
 					"defaultValue": "{\"a\":1,\"b\":2}"
 				}
 			}
+		},
+		{
+			"opcode": "awaitBranches",
+			"blockType": "CONDITIONAL",
+			"branchCount": 2,
+			"text": "await [PROMISE], then\nif it fails",
+			"description": "Waits for a promise reference from `start function`, then runs the first script inside it, or the second one when the call failed. Inside them, `awaited result` and `reason of the failure` tell the outcome. The blocks below go on after that script. Put `start function` itself into PROMISE, or a variable that holds its reference; the result of `call function` is not a reference, and runs the second script.",
+			"descriptionJa": "`start function`が返したPromiseへの参照を待ち、結果が届いたら上の枠を、呼び出しが失敗したら下の枠を実行します。枠の中では、`awaited result`で結果を、`reason of the failure`で失敗の理由を取り出せます。下に続くブロックは、枠の実行が終わってから動きます。PROMISEには、`start function`を直接差し込むか、参照を入れた変数を使います。`call function`の結果は参照ではないので、下の枠を実行します。",
+			"arguments": { "PROMISE": {
+				"type": "STRING",
+				"defaultValue": "{\"$promise\":\"p_1\"}"
+			} }
+		},
+		{
+			"opcode": "awaitedResult",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"text": "awaited result",
+			"description": "The result that the `await … then` around this block waited for; with one inside another, that of the innermost one. An object or an array is reported as JSON text. Empty in the script for a failure, and outside the block. A custom block or a named function called from there does not have it, so give it the result as an argument.",
+			"descriptionJa": "このブロックを囲む`await … then`が待った結果を返します。入れ子では、いちばん内側の結果です。オブジェクトと配列はJSON文字列で返します。失敗したときの枠の中と、`await … then`の外では空です。中から呼び出したブロック定義や名前付き関数では読めないので、結果は引数で渡してください。",
+			"arguments": {}
+		},
+		{
+			"opcode": "awaitedError",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"text": "reason of the failure",
+			"description": "Why the call that the `await … then` around this block waited for failed, such as the message of `throw error`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.",
+			"descriptionJa": "このブロックを囲む`await … then`が待った呼び出しの、失敗の理由を返します。`throw error`で終わった関数なら、投げたエラーのメッセージです。失敗していないときと、`await … then`の外では空です。`last function error`と違い、ほかのスクリプトに書き換えられません。",
+			"arguments": {}
 		},
 		{
 			"opcode": "awaitResult",
@@ -6590,6 +6656,62 @@ function offerBlockNotes(runtime, port) {
 		if (holder[BLOCK_NOTES_PORT] === port) delete holder[BLOCK_NOTES_PORT];
 	};
 }
+var BRANCH_INPUTS = /* @__PURE__ */ new Set([ANONYMOUS_BODY, `${ANONYMOUS_BODY}2`]);
+var isBranchInput = (name) => BRANCH_INPUTS.has(name);
+/** `Thread.STATUS_RUNNING` and `Thread.STATUS_PROMISE_WAIT` of the VM. */
+var RUNNING$1 = 0;
+var PROMISE_WAIT$1 = 1;
+/**
+* Gives the VM what makes it wait, and then run the script with the number that `branch` resolves to.
+*
+* Compiled code takes the promise of the number. The interpreter does not: it would go on after the first
+* block of the script, as it takes the promise for that of a command. So it gets a thenable that starts the
+* script itself, and tells the VM only when there is none, which then goes on after the block.
+*/
+function waitForBranch(util, branch) {
+	const { thread, sequencer } = util;
+	if (!thread || thread.isCompiled || !sequencer) return branch;
+	const running = thread.peekStack?.();
+	const resume = (number, goOn) => {
+		if (thread.status !== PROMISE_WAIT$1) return;
+		if (!(running ? thread.target?.blocks._blocks[running] : void 0)?.inputs?.[number === 1 ? "SUBSTACK" : `SUBSTACK${number}`]?.block) {
+			goOn(void 0);
+			return;
+		}
+		sequencer.stepToBranch(thread, number, false);
+		thread.status = RUNNING$1;
+	};
+	return { then: (goOn) => branch.then((number) => resume(number, goOn)) };
+}
+/** What each script has awaited, by the block that did. */
+var AwaitedResults = class {
+	constructor(isAwait, isAnonymousFunction) {
+		this.isAwait = isAwait;
+		this.isAnonymousFunction = isAnonymousFunction;
+		this.byThread = /* @__PURE__ */ new WeakMap();
+	}
+	keep(thread, blockId, awaited) {
+		const results = this.byThread.get(thread) ?? /* @__PURE__ */ new Map();
+		this.byThread.set(thread, results.set(blockId, awaited));
+	}
+	/**
+	* Of the innermost `await` that the running block is inside. Undefined when there is none in its function:
+	* a function without a name has that in what it captured.
+	*/
+	around(thread) {
+		const blocks = thread?.target?.blocks._blocks;
+		let id = thread?.peekStack?.();
+		while (blocks && id) {
+			const parentId = blocks[id]?.parent;
+			const parent = parentId ? blocks[parentId] : void 0;
+			if (!parent) return void 0;
+			const inBranch = Object.entries(parent.inputs ?? {}).some(([name, input]) => isBranchInput(name) && input.block === id);
+			if (inBranch && this.isAnonymousFunction(parent.opcode)) return void 0;
+			if (inBranch && this.isAwait(parent.opcode)) return this.byThread.get(thread)?.get(parent.id);
+			id = parent.id;
+		}
+	}
+};
 //#endregion
 //#region src/block-warnings.ts
 /** Keeps the warnings of this extension apart from those of others on the same block. */
@@ -6687,8 +6809,8 @@ function makeReadable(icon) {
 * What a function without a name keeps from the script around it.
 *
 * An anonymous function runs as a script of its own, later and maybe in another sprite. So its value
-* carries a copy of what its blocks read from outside: the arguments of the functions around it, and
-* `current item`. No block can change those, so a copy cannot be told from the original. With Named Values,
+* carries a copy of what its blocks read from outside: the arguments of the functions around it,
+* `current item`, and what an `await` around it gave. No block can change those, so a copy cannot be told from the original. With Named Values,
 * it also has the variables of the scopes around it, as they were when the block ran; see `closures-port.ts`.
 * The value is still JSON text, and nothing has to be freed.
 *
@@ -6700,7 +6822,8 @@ function freeReads(block, blocks, opcodes) {
 	const names = /* @__PURE__ */ new Set();
 	let any = false;
 	let item = false;
-	const visit = (id, bound, inLoop) => {
+	let awaited = false;
+	const visit = (id, bound, inLoop, inAwait) => {
 		for (let at = id ? blocks[id] : void 0; at; at = at.next ? blocks[at.next] : void 0) {
 			const { opcode } = at;
 			if (opcode === opcodes.argumentPath || opcode === opcodes.argumentNamed) {
@@ -6708,22 +6831,24 @@ function freeReads(block, blocks, opcodes) {
 				if (name === void 0) any = true;
 				else if (name !== "" && !bound.has(name)) names.add(name);
 			} else if (!inLoop && opcodes.currentItem.has(opcode)) item = true;
+			else if (!inAwait && opcodes.awaited.has(opcode)) awaited = true;
 			const inner = opcode === opcodes.anonymousFunction ? /* @__PURE__ */ new Set([...bound, ...parametersOf(at, blocks)]) : bound;
 			for (const [name, input] of Object.entries(at.inputs ?? {})) {
 				const body = name === ANONYMOUS_BODY;
-				visit(input.block, body ? inner : bound, inLoop || body && opcodes.forEachItem.has(opcode));
+				visit(input.block, body ? inner : bound, inLoop || body && opcodes.forEachItem.has(opcode), inAwait || isBranchInput(name) && opcode === opcodes.awaitBranches);
 			}
 		}
 	};
-	visit(block.inputs?.[ANONYMOUS_BODY]?.block, new Set(parametersOf(block, blocks)), false);
+	visit(block.inputs?.[ANONYMOUS_BODY]?.block, new Set(parametersOf(block, blocks)), false, false);
 	return {
 		names,
 		any,
-		item
+		item,
+		awaited
 	};
 }
 /** Picks what is read out of what is there. Undefined when that is nothing. */
-function capture({ names, any, item }, around) {
+function capture({ names, any, item, awaited }, around) {
 	const outer = asRecord(around.captured?.args);
 	const own = asRecord(around.args);
 	const args = [...any ? /* @__PURE__ */ new Set([
@@ -6736,10 +6861,12 @@ function capture({ names, any, item }, around) {
 		return value === void 0 ? [] : [[name, readFunctionRef(value) ?? value]];
 	});
 	const loop = item ? around.item ?? around.captured?.item : void 0;
-	if (args.length === 0 && !loop) return void 0;
+	const settled = awaited ? around.awaited ?? around.captured?.awaited : void 0;
+	if (args.length === 0 && !loop && !settled) return void 0;
 	return {
 		...args.length > 0 ? { args: Object.fromEntries(args) } : {},
-		...loop ? { item: [loop[0] ?? null, loop[1]] } : {}
+		...loop ? { item: [loop[0] ?? null, loop[1]] } : {},
+		...settled ? { awaited: "error" in settled ? settled : { value: readFunctionRef(settled.value) ?? settled.value ?? null } } : {}
 	};
 }
 /** Reads an argument of the function, or one it captured. Its own ones hide the others. */
@@ -6874,6 +7001,8 @@ var DEFINE_FUNCTION_OPCODE = `${extensionConfig.id}_defineFunction`;
 var DEFINE_SCHEMA_OPCODE = `${extensionConfig.id}_defineSchema`;
 /** Opcode of the call blocks with one input per argument. */
 var CALL_WITH_INPUTS_OPCODE = `${extensionConfig.id}_callFunctionWithInputs`;
+/** Opcode of the blocks that start a function, with one input per argument. */
+var START_WITH_INPUTS_OPCODE = `${extensionConfig.id}_startFunctionWithInputs`;
 /** Opcode of the hat that shows the arguments of its function as blocks. */
 var DEFINE_WITH_ARGUMENTS_OPCODE = `${extensionConfig.id}_defineFunctionWithArguments`;
 /** Opcode of the blocks that stand for one argument, in that hat and in the script under it. */
@@ -6882,9 +7011,12 @@ var NAMED_ARGUMENT_OPCODE = `${extensionConfig.id}_namedArgument`;
 var FUNCTION_REFERENCE_OPCODE = `${extensionConfig.id}_functionReference`;
 /** Opcode of the block that holds a function without a name and reports it as a value. */
 var ANONYMOUS_FUNCTION_OPCODE = `${extensionConfig.id}_anonymousFunction`;
+/** Opcode of the block that waits for a call and runs one of its two scripts. */
+var AWAIT_BRANCHES_OPCODE = `${extensionConfig.id}_awaitBranches`;
 /** Every hat that defines a function. */
 var FUNCTION_HAT_OPCODES = [DEFINE_FUNCTION_OPCODE, DEFINE_WITH_ARGUMENTS_OPCODE];
 var callBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "callFunctionWithInputs");
+var startBlockDefinition = blockDefinitions.find(({ opcode }) => opcode === "startFunctionWithInputs");
 /** What the hat in the palette defines. */
 var NO_ARGUMENTS = JSON.stringify({
 	type: "object",
@@ -6956,6 +7088,7 @@ var NamedFunctionsExtension = class {
 	constructor({ scratch, ...deps }) {
 		this.error = { last: "" };
 		this.itemLoops = /* @__PURE__ */ new WeakMap();
+		this.awaited = new AwaitedResults((opcode) => opcode === this.inProject(AWAIT_BRANCHES_OPCODE), (opcode) => opcode === this.inProject(ANONYMOUS_FUNCTION_OPCODE));
 		this.passedOn = /* @__PURE__ */ new WeakMap();
 		this.inProject = (opcode) => projectOpcode(opcode, this.scratch);
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
@@ -7010,7 +7143,7 @@ var NamedFunctionsExtension = class {
 		this.makeEditorHost = () => ({
 			opcodes: {
 				hat: this.inProject(DEFINE_WITH_ARGUMENTS_OPCODE),
-				call: this.inProject(CALL_WITH_INPUTS_OPCODE),
+				calls: [this.inProject(CALL_WITH_INPUTS_OPCODE), this.inProject(START_WITH_INPUTS_OPCODE)],
 				argument: this.inProject(NAMED_ARGUMENT_OPCODE)
 			},
 			menus: [...blockDefinitions.flatMap(({ opcode, arguments: given }) => Object.entries(given).flatMap(([field, { menu }]) => menu !== void 0 && menuDefinitions[menu]?.items === "functionMenu" && !menuDefinitions[menu].acceptReporters ? [{
@@ -7031,7 +7164,8 @@ var NamedFunctionsExtension = class {
 					return [];
 				}
 			},
-			callInfo: (shape) => this.toCallBlock(callBlockDefinition, shape),
+			callInfo: (opcode, shape) => this.toCallBlock(this.withInputs(opcode), shape),
+			callWords: (opcode) => this.callWords(this.withInputs(opcode)),
 			definitionBlock: (values) => this.definitionBlock(values)
 		});
 		this.givenScratch = scratch;
@@ -7221,7 +7355,7 @@ var NamedFunctionsExtension = class {
 			const block = blockDefinitions.find((one) => one.opcode === opcode);
 			if (INTERPRETED_OPCODES.has(opcode)) return this.withoutCompiler(this.toScratchBlock(block));
 			if (!block.dynamic) return [this.toScratchBlock(block)];
-			return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
+			return block === callBlockDefinition || block === startBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
 		};
 		const heading = (text, textJa) => LABEL ? [{
 			blockType: LABEL,
@@ -7405,11 +7539,20 @@ var NamedFunctionsExtension = class {
 	}
 	/** One block per function, with an input for each argument. See `call-inputs.ts`. */
 	callFunctionWithInputs(args, util) {
-		return this.settleCall(util, () => {
-			const shape = readCallShape(args, util);
-			if (!shape) throw new Error("This call block does not say which function it calls.");
-			return this.functions.callNow(functionKey(shape), collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)), util?.thread ? { caller: util.thread } : {});
-		});
+		return this.settleCall(util, () => this.functions.callNow(...this.callWithInputs(args, util)));
+	}
+	/** As `startFunction`, with an input for each argument. */
+	startFunctionWithInputs(args, util) {
+		return this.guard("", () => JSON.stringify(this.functions.start(...this.callWithInputs(args, util))));
+	}
+	callWithInputs(args, util) {
+		const shape = readCallShape(args, util);
+		if (!shape) throw new Error("This call block does not say which function it calls.");
+		return [
+			functionKey(shape),
+			collectArguments(shape, args, this.scratch.Cast, (name) => this.functions.reference(name, util?.thread?.target)),
+			util?.thread ? { caller: util.thread } : {}
+		];
 	}
 	/** Applies a function to every item of an array. See `array-functions.ts`. */
 	mapList(args, util) {
@@ -7555,7 +7698,8 @@ var NamedFunctionsExtension = class {
 			const around = {
 				args: this.argumentsAround(thread),
 				captured: this.functions.capturedFor(thread),
-				item: this.itemAround(thread)
+				item: this.itemAround(thread),
+				awaited: this.awaited.around(thread)
 			};
 			const own = capture(freeReads(block, target.blocks._blocks, this.closureOpcodes()), around);
 			const scope = captureScopes(this.runtime, block.id, thread);
@@ -7581,7 +7725,9 @@ var NamedFunctionsExtension = class {
 			argumentPath: own("functionArgument"),
 			argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
 			forEachItem: this.itemOpcodes("forEachItem"),
-			currentItem: /* @__PURE__ */ new Set([...this.itemOpcodes("currentItem"), ...this.itemOpcodes("currentItemNumber")])
+			currentItem: /* @__PURE__ */ new Set([...this.itemOpcodes("currentItem"), ...this.itemOpcodes("currentItemNumber")]),
+			awaitBranches: this.inProject(AWAIT_BRANCHES_OPCODE),
+			awaited: /* @__PURE__ */ new Set([own("awaitedResult"), own("awaitedError")])
 		};
 	}
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
@@ -7627,6 +7773,32 @@ var NamedFunctionsExtension = class {
 		} catch (error) {
 			return this.failed(thread, error, true);
 		}
+	}
+	/** Waits for a call, then runs the first script in the block, or the second when it failed. See `await-branches.ts`. */
+	awaitBranches(args, util) {
+		const { thread } = util;
+		const blockId = thread?.peekStack?.();
+		if (!thread || !blockId) return void 0;
+		const text = this.scratch.Cast.toString(args.PROMISE);
+		const unstarted = text.trim() === "" ? this.error.last : "";
+		const settle = (awaited) => {
+			this.awaited.keep(thread, blockId, awaited);
+			const failed = "error" in awaited;
+			if (!thread.isKilled) this.error.last = failed ? awaited.error : "";
+			return failed ? 2 : 1;
+		};
+		return waitForBranch(util, (unstarted ? Promise.reject(new Error(unstarted)) : this.functions.await(parseJsonOrText(text))).then((value) => settle({ value }), (error) => settle({ error: messageOf(error) })));
+	}
+	awaitedResult(_args, util) {
+		const awaited = this.awaitedAround(util?.thread);
+		return awaited && "value" in awaited ? toScratchValue(awaited.value) : "";
+	}
+	awaitedError(_args, util) {
+		const awaited = this.awaitedAround(util?.thread);
+		return awaited && "error" in awaited ? awaited.error : "";
+	}
+	awaitedAround(thread) {
+		return this.awaited.around(thread) ?? this.functions.capturedFor(thread)?.awaited;
 	}
 	async awaitAll(args, util) {
 		const thread = util?.thread;
@@ -7839,13 +8011,22 @@ var NamedFunctionsExtension = class {
 			hideFromPalette: true
 		}, ...shapes.map((shape) => this.toCallBlock(block, shape))];
 	}
+	/** The definition of a block with one input per argument, by its opcode in the project. */
+	withInputs(opcode) {
+		return opcode === this.inProject(START_WITH_INPUTS_OPCODE) ? startBlockDefinition : callBlockDefinition;
+	}
+	/** What such a block says before and after the name of its function. */
+	callWords(block) {
+		const starts = block === startBlockDefinition;
+		return isJapanese(this.scratch) ? ["関数", starts ? "を開始する" : "を呼び出す"] : [this.scratch.translate(starts ? "start" : "call"), ""];
+	}
 	toCallBlock(block, shape) {
 		return {
 			opcode: block.opcode,
 			blockType: this.scratch.BlockType[block.blockType],
 			isDynamic: true,
 			disableMonitor: true,
-			text: isJapanese(this.scratch) ? callBlockText(shape, "関数", "を呼び出す") : callBlockText(shape, this.scratch.translate("call")),
+			text: callBlockText(shape, ...this.callWords(block)),
 			arguments: Object.fromEntries(shape.parameters.map(({ input, type }) => [input, type === "boolean" ? { type: this.scratch.ArgumentType.BOOLEAN } : type === "string" || type === "function" ? {
 				type: this.scratch.ArgumentType.STRING,
 				defaultValue: ""

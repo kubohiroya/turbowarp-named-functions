@@ -139,6 +139,14 @@ describe('the palette', () => {
     });
   });
 
+  it('has a block that starts each of these functions too', () => {
+    const {runtime, extension} = setup();
+    runtime.editing = runtime.targets[1];
+    const starts = (extension.getInfo().blocks as CallBlock[]).filter(({opcode}) => opcode === 'startFunctionWithInputs');
+    expect(starts.map(({text, hideFromPalette}) => [text, hideFromPalette])).toEqual([['start ', true], ['start add a [ARG1] ok [ARG2]', undefined]]);
+    expect({...starts[1], opcode: OPCODE, text: ''}).toEqual({...callBlocks(extension)[1], text: ''});
+  });
+
   it('tells an editor the blocks of every sprite, whichever is edited, until it is disposed', () => {
     const {runtime, extension} = setup();
     runtime.editing = runtime.targets[1];
@@ -164,7 +172,7 @@ describe('the palette', () => {
     expect(add?.text).toBe('関数 add を呼び出す a [ARG1] ok [ARG2]');
     const example = callShapeOf({name: 'add', parameters: objectOf({a: {type: 'number'}, b: {type: 'number'}})})!;
     const readme = readFileSync(new URL('../README.ja.md', import.meta.url), 'utf8');
-    expect(readme).toContain('`' + callBlockText(example, '関数', 'を呼び出す') + '`');
+    for (const word of ['を呼び出す', 'を開始する']) expect(readme).toContain('`' + callBlockText(example, '関数', word) + '`');
   });
 
   it('always declares the opcode, hidden, so saved blocks load without a matching function', () => {
