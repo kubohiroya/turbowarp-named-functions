@@ -23,9 +23,9 @@ export interface ClosureOpcodes {
   anonymousFunction: string;
   argumentPath: string;
   argumentNamed: string;
-  forEachItem: string;
-  currentItem: string;
-  currentItemNumber: string;
+  /** Each can be a block of several extensions. */
+  forEachItem: ReadonlySet<string>;
+  currentItem: ReadonlySet<string>;
 }
 
 interface FreeReads {
@@ -50,13 +50,13 @@ export function freeReads(block: SerializedBlock, blocks: Blocks, opcodes: Closu
         if (name === undefined) any = true;
         // Without a name, the block reads the arguments of the function it is in, as one object.
         else if (name !== '' && !bound.has(name)) names.add(name);
-      } else if (!inLoop && (opcode === opcodes.currentItem || opcode === opcodes.currentItemNumber)) {
+      } else if (!inLoop && opcodes.currentItem.has(opcode)) {
         item = true;
       }
       const inner = opcode === opcodes.anonymousFunction ? new Set([...bound, ...parametersOf(at, blocks)]) : bound;
       for (const [name, input] of Object.entries(at.inputs ?? {})) {
         const body = name === ANONYMOUS_BODY;
-        visit(input.block, body ? inner : bound, inLoop || (body && opcode === opcodes.forEachItem));
+        visit(input.block, body ? inner : bound, inLoop || (body && opcodes.forEachItem.has(opcode)));
       }
     }
   };

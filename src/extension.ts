@@ -22,6 +22,8 @@ import {deepEqual, readItem, shallowEqual} from './equality.js';
 import {offerDefinitionBlocks, type DefinitionBlock} from './definition-block-port.js';
 import {offerFunctionCalls, readArgumentBlock} from './function-calls-port.js';
 import {offerFunctionValues} from './function-value-port.js';
+import {offerItemBlocks} from './item-blocks-port.js';
+import {ITEM_BLOCKS, PALETTE} from './palette.js';
 import {offerSchemas} from './schema-port.js';
 import {functionTexts} from './function-dialog.js';
 import {functionLabel, installFunctionEditor, type FunctionEditor, type FunctionEditorHost} from './function-editor.js';
@@ -143,6 +145,8 @@ const ITEM_CALLS: Record<string, {operation?: ArrayOperation; test?: boolean}> =
   arrayForEach: {operation: 'forEach'}
 };
 
+const ITEM_OPCODES: ReadonlySet<string> = new Set(ITEM_BLOCKS);
+
 const PALETTE_REFRESH_DELAY_MS = 100;
 const FOLLOW_DELAY_MS = 150;
 /** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
@@ -225,6 +229,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
   private readonly withdrawClosures: () => void;
   private readonly withdrawBlockNotes: () => void;
   private readonly withdrawCompiledCalls: (() => void) | undefined;
+  private readonly withdrawItemBlocks: () => void;
+  /** Other extensions whose blocks for arrays run here: the saved opcode of each block. */
+  private readonly adopted = new Set<(opcode: string) => string>();
+  private showsMore = false;
   /** Absent where the editor has no editors for block inputs. */
   private readonly inputEditors: BlockEditorRegistration | undefined;
   /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
@@ -336,6 +344,31 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         })) : [];
       }
     });
+    const each = Object.fromEntries(Object.entries(ITEM_CALLS).map(([name, call]) => [this.inProject(`${extensionConfig.id}_${name}`), call]));
+    const commands = new Set([this.inProject(`${extensionConfig.id}_arrayForEach`)]);
+    const moreMenus = new Set<string>();
+    this.withdrawItemBlocks = offerItemBlocks(this.runtime, {
+      run: (opcode, args, util) => ITEM_OPCODES.has(opcode)
+        ? (this as unknown as Record<string, (args: Args, util?: Util) => unknown>)[opcode]!(args, util as Util | undefined) : '',
+      menu: (name, targetId) => name === 'listNames' ? this.listMenu(targetId) : this.functionMenu(targetId),
+      adopt: (opcodeOf) => {
+        const menu = {opcode: opcodeOf('menu_functionValues'), field: 'functionValues'};
+        for (const [name, call] of Object.entries(ITEM_CALLS)) each[opcodeOf(name)] = call;
+        commands.add(opcodeOf('arrayForEach'));
+        moreMenus.add(menu.opcode);
+        this.editorHost.menus.push(menu);
+        this.adopted.add(opcodeOf);
+        this.refreshPalette();
+        return () => {
+          for (const name of Object.keys(ITEM_CALLS)) delete each[opcodeOf(name)];
+          commands.delete(opcodeOf('arrayForEach'));
+          moreMenus.delete(menu.opcode);
+          this.editorHost.menus.splice(this.editorHost.menus.indexOf(menu), 1);
+          this.adopted.delete(opcodeOf);
+          this.refreshPalette();
+        };
+      }
+    });
     this.withdrawCompiledCalls = deps.compiler && offerCompiledCalls({
       runtime: this.runtime,
       parts: deps.compiler,
@@ -346,9 +379,10 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
         functionReference: this.inProject(FUNCTION_REFERENCE_OPCODE),
         anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
-        each: Object.fromEntries(Object.entries(ITEM_CALLS).map(([name, call]) => [this.inProject(`${extensionConfig.id}_${name}`), call]))
+        each
       },
-      commands: new Set([this.inProject(`${extensionConfig.id}_arrayForEach`)]),
+      commands,
+      moreMenus,
       functionMenu: {opcode: this.inProject(`${extensionConfig.id}_menu_functionValues`), field: 'functionValues'},
       resolve: (name, caller) => this.functions.resolve(name, caller),
       error: this.error
@@ -372,6 +406,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
     this.withdrawClosures();
     this.withdrawBlockNotes();
     this.withdrawCompiledCalls?.();
+    this.withdrawItemBlocks();
     this.runtime.off?.('PROJECT_LOADED', this.upgradeHats);
     this.runtime.off?.('PROJECT_CHANGED', this.upgradeHats);
     this.runtime.off?.('PROJECT_LOADED', this.schedulePaletteRefresh);
@@ -401,13 +436,7 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       name: this.scratch.translate(definitions.extensionName),
       docsURI: extensionConfig.docsURI,
       blockIconURI: extensionConfig.blockIconURI,
-      blocks: blockDefinitions.flatMap((block) =>
-        !block.dynamic
-          ? [this.toScratchBlock(block)]
-          : block === callBlockDefinition
-            ? this.toCallBlocks(block, shapes)
-            : this.toDefinitionBlocks(block, editedArguments)
-      ),
+      blocks: this.paletteBlocks(shapes, editedArguments),
       menus: Object.fromEntries(
         Object.entries(menuDefinitions).map(([id, menu]) => [
           id,
@@ -423,6 +452,33 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
         ])
       )
     };
+  }
+
+  /** Sections with headings. A block left out is declared hidden: the VM learns the blocks of saved projects from here. */
+  private paletteBlocks(shapes: readonly CallShape[], editedArguments: readonly Pick<ShownArgument, 'name' | 'boolean'>[]): Record<string, unknown>[] {
+    const {LABEL, BUTTON} = this.scratch.BlockType;
+    const japanese = isJapanese(this.scratch);
+    const made = (opcode: string): Record<string, unknown>[] => {
+      const block = blockDefinitions.find((one) => one.opcode === opcode)!;
+      if (!block.dynamic) return [this.toScratchBlock(block)];
+      return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
+    };
+    const heading = (text: string, textJa: string): Record<string, unknown>[] =>
+      LABEL ? [{blockType: LABEL, text: japanese ? textJa : this.scratch.translate(text)}] : ['---' as unknown as Record<string, unknown>];
+    const sections = [...PALETTE];
+    // Without the extension for them, the blocks for arrays are still here.
+    if (this.adopted.size === 0) sections.push({label: 'Arrays', labelJa: '配列', opcodes: ITEM_BLOCKS, more: true});
+    const shown = sections.filter(({more}) => !more || this.showsMore || !BUTTON);
+    const used = new Set(shown.flatMap(({opcodes}) => opcodes));
+    const button = BUTTON ? [{blockType: BUTTON, func: 'toggleMoreBlocks', text: this.showsMore
+      ? (japanese ? '詳しいブロックを隠す' : 'Hide more blocks') : (japanese ? '詳しいブロックを表示' : 'Show more blocks')}] : [];
+    const list = (more: boolean) => shown.filter((section) => Boolean(section.more) === more)
+      .flatMap(({label: text, labelJa, opcodes}) => [...heading(text, labelJa), ...opcodes.flatMap(made)]);
+    return [
+      ...list(false), ...button, ...list(true),
+      ...blockDefinitions.filter(({opcode}) => !used.has(opcode)).flatMap(({opcode}) => made(opcode))
+        .filter((block) => 'opcode' in block).map((block) => ({...block, hideFromPalette: true}))
+    ];
   }
 
   // ---- definition ---------------------------------------------------------------------------
@@ -751,9 +807,8 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
       argumentPath: own('functionArgument'),
       argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
-      forEachItem: own('forEachItem'),
-      currentItem: own('currentItem'),
-      currentItemNumber: own('currentItemNumber')
+      forEachItem: this.itemOpcodes('forEachItem'),
+      currentItem: new Set([...this.itemOpcodes('currentItem'), ...this.itemOpcodes('currentItemNumber')])
     };
   }
 
@@ -977,6 +1032,20 @@ export class NamedFunctionsExtension implements TurboWarpExtension {
       previousError: this.error.last,
       ...((operation === 'reduce' || operation === 'reduceRight') && 'INITIAL' in args ? {initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL))} : {})
     }));
+  }
+
+  private itemOpcodes(name: string): Set<string> {
+    return new Set([this.inProject(`${extensionConfig.id}_${name}`), ...[...this.adopted].map((opcodeOf) => opcodeOf(name))]);
+  }
+
+  private refreshPalette(): void {
+    this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => undefined);
+  }
+
+  /** The button under the blocks. */
+  public toggleMoreBlocks(): void {
+    this.showsMore = !this.showsMore;
+    this.refreshPalette();
   }
 
   /** Runs a block that calls the function in its input FUNCTION once or more. */

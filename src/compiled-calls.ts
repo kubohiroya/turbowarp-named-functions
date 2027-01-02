@@ -186,9 +186,11 @@ export interface CompiledCallsOptions {
     each: Record<string, {operation?: ArrayOperation; test?: boolean}>;
   };
   /** Which of them are commands. */
-  commands: ReadonlySet<string>;
+  commands: Set<string>;
   /** The menu of functions, as a block in the input it is in. */
   functionMenu: {opcode: string; field: string};
+  /** The same menu in the blocks of other extensions. */
+  moreMenus: Set<string>;
   resolve(name: string, caller: RuntimeTarget): ResolvedFunction | undefined;
   error: {last: string};
 }
@@ -412,7 +414,7 @@ class CompiledCalls {
 
   /** The function a block calls, by its name, or as `#` and the id of an anonymous function block. */
   private calleeOf(block: SerializedBlock, blocks: Blocks): string | null {
-    const {functionMenu: menu, opcodes} = this.options;
+    const {functionMenu: menu, moreMenus, opcodes} = this.options;
     if (block.opcode === opcodes.callWithInputs) {
       const shape = readCallShape({mutation: block.mutation}, undefined);
       return shape && functionKey(shape);
@@ -426,7 +428,7 @@ class CompiledCalls {
     const given = id ? blocks[id] : undefined;
     if (given?.opcode === opcodes.anonymousFunction) return `#${given.id}`;
     if (given?.opcode === opcodes.functionReference) return named(given, 'FUNCTION');
-    return given?.opcode === menu.opcode ? named(given, menu.field) : null;
+    return given && (given.opcode === menu.opcode || moreMenus.has(given.opcode)) ? named(given, menu.field) : null;
   }
 
   private plans(): Map<string, Plan> {

@@ -14,7 +14,7 @@ export interface FunctionEditorHost {
         argument: string;
     };
     /** The menus that hold a function: the block and its field. */
-    menus: readonly {
+    menus: {
         opcode: string;
         field: string;
     }[];

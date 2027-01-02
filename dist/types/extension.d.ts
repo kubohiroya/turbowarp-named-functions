@@ -58,6 +58,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private readonly withdrawClosures;
     private readonly withdrawBlockNotes;
     private readonly withdrawCompiledCalls;
+    private readonly withdrawItemBlocks;
+    /** Other extensions whose blocks for arrays run here: the saved opcode of each block. */
+    private readonly adopted;
+    private showsMore;
     /** Absent where the editor has no editors for block inputs. */
     private readonly inputEditors;
     /** Whether the registered forms are in Japanese; their labels are fixed when they are registered. */
@@ -78,6 +82,8 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     constructor({ scratch, ...deps }: NamedFunctionsExtensionDependencies);
     dispose(): void;
     getInfo(): Record<string, unknown>;
+    /** Sections with headings. A block left out is declared hidden: the VM learns the blocks of saved projects from here. */
+    private paletteBlocks;
     defineFunction(args: Args, util?: Util): boolean;
     /** The hat that shows its arguments. What it defines is in its mutation; see `definition-block.ts`. */
     defineFunctionWithArguments(args: Args, util?: Util): boolean;
@@ -179,6 +185,10 @@ export declare class NamedFunctionsExtension implements TurboWarpExtension {
     private registerInputEditors;
     private callByName;
     private applyFunction;
+    private itemOpcodes;
+    private refreshPalette;
+    /** The button under the blocks. */
+    toggleMoreBlocks(): void;
     /** Runs a block that calls the function in its input FUNCTION once or more. */
     private withFunction;
     private nextFrame;

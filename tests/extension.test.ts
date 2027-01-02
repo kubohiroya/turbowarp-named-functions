@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import definitions from '../src/block-definitions.json';
 import {DEFINE_FUNCTION_OPCODE, NamedFunctionsExtension, SCHEMA_BLOCK_OPCODES} from '../src/extension.js';
+import {ITEM_BLOCKS_PORT, type ItemBlocksPort} from '../src/item-blocks-port.js';
 import {FakeRuntime, targetWithFunctions, targetWithSchemas} from './helpers/fake-runtime.js';
 
 beforeEach(() => {
@@ -107,15 +108,34 @@ describe('NamedFunctionsExtension', () => {
     const {extension} = setup();
     const info = extension.getInfo() as {id: string; blocks: Array<{opcode: string; blockType: string; isEdgeActivated?: boolean}>};
     expect(info.id).toBe('kubohiroyanamedfunctions');
-    // The call block with one input per argument is there once per function, and once hidden.
-    const blocks = info.blocks.filter((block) => block.blockType !== 'xml');
-    expect([...new Set(blocks.map((block) => block.opcode))]).toEqual(definitions.blocks.map((block) => block.opcode));
-    expect(blocks).toHaveLength(definitions.blocks.length + 1);
-    expect(info.blocks).toHaveLength(blocks.length + 1);
+    // Headings and buttons are not blocks. Every block is declared, also those the palette does not show.
+    const blocks = info.blocks.filter((block) => block.opcode !== undefined);
+    expect(new Set(blocks.map((block) => block.opcode))).toEqual(new Set(definitions.blocks.map((block) => block.opcode)));
     for (const block of blocks) {
       expect(typeof (extension as unknown as Record<string, unknown>)[block.opcode]).toBe('function');
       if (block.blockType === 'hat') expect(block.isEdgeActivated).toBe(false);
     }
+  });
+
+  it('shows the blocks for arrays only until another extension offers them', () => {
+    vi.stubGlobal('Scratch', {...Scratch, BlockType: {...Scratch.BlockType, LABEL: 'label', BUTTON: 'button'}});
+    const {extension, runtime} = setup();
+    const shown = () => (extension.getInfo() as {blocks: Array<{opcode?: string; hideFromPalette?: boolean}>}).blocks
+      .flatMap(({opcode, hideFromPalette}) => (opcode && !hideFromPalette ? [opcode] : []));
+    expect(shown()).toContain('returnValue');
+    expect(shown()).not.toContain('defineSchema');
+    expect(shown()).not.toContain('arraySlice');
+    extension.toggleMoreBlocks();
+    expect(shown()).toEqual(expect.arrayContaining(['defineSchema', 'callFunction', 'arraySlice']));
+
+    const port = (runtime as unknown as Record<symbol, ItemBlocksPort>)[ITEM_BLOCKS_PORT]!;
+    const withdraw = port.adopt((opcode) => `other_${opcode}`);
+    expect(shown()).toContain('defineSchema');
+    expect(shown()).not.toContain('arraySlice');
+    expect(port.run('arraySlice', {LIST: '[1,2,3]', START: '1', END: ''})).toBe('[2,3]');
+    expect(port.run('dispose', {})).toBe('');
+    withdraw();
+    expect(shown()).toContain('arraySlice');
   });
 
   it('calls a function through the blocks', async () => {

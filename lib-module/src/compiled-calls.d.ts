@@ -123,12 +123,14 @@ export interface CompiledCallsOptions {
         }>;
     };
     /** Which of them are commands. */
-    commands: ReadonlySet<string>;
+    commands: Set<string>;
     /** The menu of functions, as a block in the input it is in. */
     functionMenu: {
         opcode: string;
         field: string;
     };
+    /** The same menu in the blocks of other extensions. */
+    moreMenus: Set<string>;
     resolve(name: string, caller: RuntimeTarget): ResolvedFunction | undefined;
     error: {
         last: string;
