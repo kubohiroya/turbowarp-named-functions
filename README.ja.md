@@ -1195,7 +1195,14 @@ pnpm run test:browser
 本物のTurboWarp VMをブラウザなしで動かす結合テストも実行する場合：
 
 ```bash
-SCRATCH_VM_PATH=/path/to/TurboWarp/scratch-vm pnpm test
+SCRATCH_VM_PATH=/path/to/scratch-vm/src/index.js pnpm test
+```
+
+TurboWarp Plusと同じ条件で試すには、Plus Editorが使うscratch-vm（[kubohiroya/scratch-vm](https://github.com/kubohiroya/scratch-vm)）と、それに実行ポートを付ける、ビルド済みの`@kubohiroya/turbowarp-extension-loader`を指定します。ポートがないと、ポートの要るテストは実行されません。
+
+```bash
+SCRATCH_VM_PATH=/path/to/scratch-vm/src/index.js \
+EXTENSION_LOADER_PATH=/path/to/turbowarp-extension-loader pnpm test
 ```
 
 ## ライセンス

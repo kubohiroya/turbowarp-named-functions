@@ -38,6 +38,13 @@ const available = (() => {
   vm.quit();
   return found;
 })();
+const offersPort = (() => {
+  if (!vmPath) return false;
+  const vm = createVM();
+  const found = typeof vm.runtime.getThreadExecutionPort === 'function';
+  vm.quit();
+  return found;
+})();
 
 interface Node {
   opcode: string;
@@ -480,7 +487,8 @@ describe.runIf(available)('compiled calls on a real VM', () => {
       expect(ran()).toEqual([false, false]);
     });
 
-    it('compiles functions of a project that does not use the compiler, unless they are watched', async () => {
+    // Only a function that runs inside the calling block is compiled on demand, which needs the port.
+    it.runIf(offersPort)('compiles functions of a project that does not use the compiler, unless they are watched', async () => {
       const {vm, run, sprite} = await open(true, {f: onStage.f!}, caller);
       const ran = threadsOf(vm);
       vm.runtime.compilerOptions!.enabled = false;
