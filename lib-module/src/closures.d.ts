@@ -6,9 +6,9 @@ export interface ClosureOpcodes {
     anonymousFunction: string;
     argumentPath: string;
     argumentNamed: string;
-    forEachItem: string;
-    currentItem: string;
-    currentItemNumber: string;
+    /** Each can be a block of several extensions. */
+    forEachItem: ReadonlySet<string>;
+    currentItem: ReadonlySet<string>;
 }
 interface FreeReads {
     /** Names of the arguments that are read, but belong to a function further out. */

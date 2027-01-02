@@ -102,7 +102,7 @@ interface BlocklyLike extends EditingBlockly<BlockSvg> {
 export interface FunctionEditorHost {
   opcodes: {hat: string; call: string; argument: string};
   /** The menus that hold a function: the block and its field. */
-  menus: readonly {opcode: string; field: string}[];
+  menus: {opcode: string; field: string}[];
   icon: string;
   texts(): FunctionTexts;
   targets(): readonly RuntimeTarget[];

@@ -2038,7 +2038,7 @@ var CompiledCalls = class {
 	}
 	/** The function a block calls, by its name, or as `#` and the id of an anonymous function block. */
 	calleeOf(block, blocks) {
-		const { functionMenu: menu, opcodes } = this.options;
+		const { functionMenu: menu, moreMenus, opcodes } = this.options;
 		if (block.opcode === opcodes.callWithInputs) {
 			const shape = readCallShape({ mutation: block.mutation }, void 0);
 			return shape && functionKey(shape);
@@ -2052,7 +2052,7 @@ var CompiledCalls = class {
 		const given = id ? blocks[id] : void 0;
 		if (given?.opcode === opcodes.anonymousFunction) return `#${given.id}`;
 		if (given?.opcode === opcodes.functionReference) return named(given, "FUNCTION");
-		return given?.opcode === menu.opcode ? named(given, menu.field) : null;
+		return given && (given.opcode === menu.opcode || moreMenus.has(given.opcode)) ? named(given, menu.field) : null;
 	}
 	plans() {
 		const versions = this.options.runtime.targets.flatMap((target) => target.isOriginal === false ? [] : [
@@ -2694,6 +2694,107 @@ function offerFunctionValues(runtime, port) {
 		if (holder[FUNCTION_VALUES_PORT] === port) delete holder[FUNCTION_VALUES_PORT];
 	};
 }
+//#endregion
+//#region src/item-blocks-port.ts
+var ITEM_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/item-blocks/v1");
+function offerItemBlocks(runtime, port) {
+	const holder = runtime;
+	holder[ITEM_BLOCKS_PORT] = port;
+	return () => {
+		if (holder[ITEM_BLOCKS_PORT] === port) delete holder[ITEM_BLOCKS_PORT];
+	};
+}
+//#endregion
+//#region src/palette.ts
+/** Blocks for arrays and comparing. They leave this palette once an extension of their own offers them. */
+var ITEM_BLOCKS = [
+	"mapList",
+	"filterList",
+	"reduceList",
+	"forEachItem",
+	"currentItem",
+	"currentItemNumber",
+	"arrayWithFunction",
+	"arrayTest",
+	"arrayReduce",
+	"arrayForEach",
+	"arrayPlain",
+	"arrayWithValue",
+	"arrayIncludes",
+	"arraySlice",
+	"arraySplice",
+	"arrayReplace",
+	"arraySearchFrom",
+	"arrayFill",
+	"arrayCopyWithin",
+	"arrayFromValue",
+	"arrayIsArray",
+	"listAsArray",
+	"shallowEquals",
+	"deepEquals",
+	"equalsWithFunction"
+];
+var PALETTE = [
+	{
+		label: "Make",
+		labelJa: "作る",
+		opcodes: [
+			"defineFunctionWithArguments",
+			"namedArgument",
+			"returnValue"
+		]
+	},
+	{
+		label: "Call",
+		labelJa: "呼び出す",
+		opcodes: [
+			"callFunctionWithInputs",
+			"functionReference",
+			"anonymousFunction",
+			"lastError"
+		]
+	},
+	{
+		label: "Call and wait later",
+		labelJa: "始めて、あとで待つ",
+		opcodes: [
+			"startFunction",
+			"awaitResult",
+			"awaitAll",
+			"isSettled"
+		]
+	},
+	{
+		label: "With JSON",
+		labelJa: "JSON で書く",
+		more: true,
+		opcodes: [
+			"defineFunction",
+			"callFunction",
+			"callFunctionFromMenu",
+			"functionArgument",
+			"functionArgumentsJson",
+			"isDefined"
+		]
+	},
+	{
+		label: "Declare a schema",
+		labelJa: "Schema を宣言する",
+		more: true,
+		opcodes: [
+			"defineSchema",
+			"schemaProperty",
+			"schemaPropertySchema",
+			"schemaPropertyArraySchema",
+			"schemaPropertyFunction",
+			"schemaConstraint",
+			"schemaAllowedValues",
+			"schemaAdditionalProperties",
+			"schemaJson",
+			"isSchemaDefined"
+		]
+	}
+];
 //#endregion
 //#region src/schema-port.ts
 /**
@@ -6366,11 +6467,11 @@ function freeReads(block, blocks, opcodes) {
 				const name = opcode === opcodes.argumentNamed ? shownName(at) : literalName(at, blocks);
 				if (name === void 0) any = true;
 				else if (name !== "" && !bound.has(name)) names.add(name);
-			} else if (!inLoop && (opcode === opcodes.currentItem || opcode === opcodes.currentItemNumber)) item = true;
+			} else if (!inLoop && opcodes.currentItem.has(opcode)) item = true;
 			const inner = opcode === opcodes.anonymousFunction ? /* @__PURE__ */ new Set([...bound, ...parametersOf(at, blocks)]) : bound;
 			for (const [name, input] of Object.entries(at.inputs ?? {})) {
 				const body = name === ANONYMOUS_BODY;
-				visit(input.block, body ? inner : bound, inLoop || body && opcode === opcodes.forEachItem);
+				visit(input.block, body ? inner : bound, inLoop || body && opcodes.forEachItem.has(opcode));
 			}
 		}
 	};
@@ -6578,6 +6679,7 @@ var ITEM_CALLS = {
 	arrayReduce: {},
 	arrayForEach: { operation: "forEach" }
 };
+var ITEM_OPCODES = new Set(ITEM_BLOCKS);
 var PALETTE_REFRESH_DELAY_MS = 100;
 var FOLLOW_DELAY_MS = 150;
 /** `Scratch.BlockShape.SQUARE`, which hosts other than TurboWarp may lack. */
@@ -6622,6 +6724,8 @@ var NamedFunctionsExtension = class {
 			}, PALETTE_REFRESH_DELAY_MS);
 		};
 		this.disposed = false;
+		this.adopted = /* @__PURE__ */ new Set();
+		this.showsMore = false;
 		this.argumentRenames = new ArgumentRenames();
 		this.formsInJapanese = false;
 		this.settling = false;
@@ -6751,6 +6855,33 @@ var NamedFunctionsExtension = class {
 				level: isClosureError(issue) ? "problem" : "caution"
 			})) : [];
 		} });
+		const each = Object.fromEntries(Object.entries(ITEM_CALLS).map(([name, call]) => [this.inProject(`${extensionConfig.id}_${name}`), call]));
+		const commands = /* @__PURE__ */ new Set([this.inProject(`${extensionConfig.id}_arrayForEach`)]);
+		const moreMenus = /* @__PURE__ */ new Set();
+		this.withdrawItemBlocks = offerItemBlocks(this.runtime, {
+			run: (opcode, args, util) => ITEM_OPCODES.has(opcode) ? this[opcode](args, util) : "",
+			menu: (name, targetId) => name === "listNames" ? this.listMenu(targetId) : this.functionMenu(targetId),
+			adopt: (opcodeOf) => {
+				const menu = {
+					opcode: opcodeOf("menu_functionValues"),
+					field: "functionValues"
+				};
+				for (const [name, call] of Object.entries(ITEM_CALLS)) each[opcodeOf(name)] = call;
+				commands.add(opcodeOf("arrayForEach"));
+				moreMenus.add(menu.opcode);
+				this.editorHost.menus.push(menu);
+				this.adopted.add(opcodeOf);
+				this.refreshPalette();
+				return () => {
+					for (const name of Object.keys(ITEM_CALLS)) delete each[opcodeOf(name)];
+					commands.delete(opcodeOf("arrayForEach"));
+					moreMenus.delete(menu.opcode);
+					this.editorHost.menus.splice(this.editorHost.menus.indexOf(menu), 1);
+					this.adopted.delete(opcodeOf);
+					this.refreshPalette();
+				};
+			}
+		});
 		this.withdrawCompiledCalls = deps.compiler && offerCompiledCalls({
 			runtime: this.runtime,
 			parts: deps.compiler,
@@ -6761,9 +6892,10 @@ var NamedFunctionsExtension = class {
 				argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
 				functionReference: this.inProject(FUNCTION_REFERENCE_OPCODE),
 				anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
-				each: Object.fromEntries(Object.entries(ITEM_CALLS).map(([name, call]) => [this.inProject(`${extensionConfig.id}_${name}`), call]))
+				each
 			},
-			commands: /* @__PURE__ */ new Set([this.inProject(`${extensionConfig.id}_arrayForEach`)]),
+			commands,
+			moreMenus,
 			functionMenu: {
 				opcode: this.inProject(`${extensionConfig.id}_menu_functionValues`),
 				field: "functionValues"
@@ -6789,6 +6921,7 @@ var NamedFunctionsExtension = class {
 		this.withdrawClosures();
 		this.withdrawBlockNotes();
 		this.withdrawCompiledCalls?.();
+		this.withdrawItemBlocks();
 		this.runtime.off?.("PROJECT_LOADED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_CHANGED", this.upgradeHats);
 		this.runtime.off?.("PROJECT_LOADED", this.schedulePaletteRefresh);
@@ -6817,7 +6950,7 @@ var NamedFunctionsExtension = class {
 			name: this.scratch.translate(block_definitions_default.extensionName),
 			docsURI: extensionConfig.docsURI,
 			blockIconURI: extensionConfig.blockIconURI,
-			blocks: blockDefinitions.flatMap((block) => !block.dynamic ? [this.toScratchBlock(block)] : block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments)),
+			blocks: this.paletteBlocks(shapes, editedArguments),
 			menus: Object.fromEntries(Object.entries(menuDefinitions).map(([id, menu]) => [id, {
 				acceptReporters: menu.acceptReporters,
 				items: typeof menu.items === "string" ? menu.items : menu.items.map((item) => typeof item === "string" ? item : {
@@ -6826,6 +6959,44 @@ var NamedFunctionsExtension = class {
 				})
 			}]))
 		};
+	}
+	/** Sections with headings. A block left out is declared hidden: the VM learns the blocks of saved projects from here. */
+	paletteBlocks(shapes, editedArguments) {
+		const { LABEL, BUTTON } = this.scratch.BlockType;
+		const japanese = isJapanese(this.scratch);
+		const made = (opcode) => {
+			const block = blockDefinitions.find((one) => one.opcode === opcode);
+			if (!block.dynamic) return [this.toScratchBlock(block)];
+			return block === callBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
+		};
+		const heading = (text, textJa) => LABEL ? [{
+			blockType: LABEL,
+			text: japanese ? textJa : this.scratch.translate(text)
+		}] : ["---"];
+		const sections = [...PALETTE];
+		if (this.adopted.size === 0) sections.push({
+			label: "Arrays",
+			labelJa: "配列",
+			opcodes: ITEM_BLOCKS,
+			more: true
+		});
+		const shown = sections.filter(({ more }) => !more || this.showsMore || !BUTTON);
+		const used = new Set(shown.flatMap(({ opcodes }) => opcodes));
+		const button = BUTTON ? [{
+			blockType: BUTTON,
+			func: "toggleMoreBlocks",
+			text: this.showsMore ? japanese ? "詳しいブロックを隠す" : "Hide more blocks" : japanese ? "詳しいブロックを表示" : "Show more blocks"
+		}] : [];
+		const list = (more) => shown.filter((section) => Boolean(section.more) === more).flatMap(({ label: text, labelJa, opcodes }) => [...heading(text, labelJa), ...opcodes.flatMap(made)]);
+		return [
+			...list(false),
+			...button,
+			...list(true),
+			...blockDefinitions.filter(({ opcode }) => !used.has(opcode)).flatMap(({ opcode }) => made(opcode)).filter((block) => "opcode" in block).map((block) => ({
+				...block,
+				hideFromPalette: true
+			}))
+		];
 	}
 	defineFunction(args, util) {
 		return this.functions.matchHat(this.scratch.Cast.toString(args.NAME), util?.thread);
@@ -7082,9 +7253,8 @@ var NamedFunctionsExtension = class {
 			anonymousFunction: this.inProject(ANONYMOUS_FUNCTION_OPCODE),
 			argumentPath: own("functionArgument"),
 			argumentNamed: this.inProject(NAMED_ARGUMENT_OPCODE),
-			forEachItem: own("forEachItem"),
-			currentItem: own("currentItem"),
-			currentItemNumber: own("currentItemNumber")
+			forEachItem: this.itemOpcodes("forEachItem"),
+			currentItem: /* @__PURE__ */ new Set([...this.itemOpcodes("currentItem"), ...this.itemOpcodes("currentItemNumber")])
 		};
 	}
 	/** Lists the functions the edited sprite can call, for `call [FUNCTION] with [ARGS]`. */
@@ -7254,6 +7424,17 @@ var NamedFunctionsExtension = class {
 			previousError: this.error.last,
 			...(operation === "reduce" || operation === "reduceRight") && "INITIAL" in args ? { initial: parseJsonOrText(this.scratch.Cast.toString(args.INITIAL)) } : {}
 		}));
+	}
+	itemOpcodes(name) {
+		return /* @__PURE__ */ new Set([this.inProject(`${extensionConfig.id}_${name}`), ...[...this.adopted].map((opcodeOf) => opcodeOf(name))]);
+	}
+	refreshPalette() {
+		this.runtime.extensionManager?.refreshBlocks?.(extensionConfig.id)?.catch(() => void 0);
+	}
+	/** The button under the blocks. */
+	toggleMoreBlocks() {
+		this.showsMore = !this.showsMore;
+		this.refreshPalette();
 	}
 	/** Runs a block that calls the function in its input FUNCTION once or more. */
 	withFunction(args, util, start) {

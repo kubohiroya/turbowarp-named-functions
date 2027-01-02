@@ -64,7 +64,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.31.4
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.32.0
 ```
 
 Standalone bundle:
@@ -78,6 +78,8 @@ node_modules/@kubohiroya/turbowarp-named-functions/dist/turbowarp-named-function
 1. Press "Make a function" in the palette, enter a name (`add`) and arguments (`a` and `b`), and press OK.
 2. Under the new hat `function add arguments a b`, put `return ((a) + (b))`. Drag `a` and `b` out of the hat.
 3. Use the `call add a ( ) b ( )` block that is now in the palette.
+
+The palette starts with the blocks used most. "Show more blocks" under them adds those that take JSON, declare a schema, and work with arrays.
 
 See [Making a function](#making-a-function). A name and a schema can also be written as text:
 
@@ -1192,6 +1194,7 @@ The palette shows a `call` block for each function the edited sprite can call, w
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). For a [function with an id](#making-a-function), this extension makes the calls follow its name and arguments in both editors. When the arguments of a function without an id change, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. For a function without an id, on stock TurboWarp and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
 - An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
 - Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (a block of the function threw), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
+- Another extension can offer the blocks for arrays as its own through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]`. `run(opcode, args, util)` runs a block here, `menu(name, targetId)` lists functions or lists, and `adopt(opcodeOf)` makes calls in its blocks compile, follow renamed functions, and keep the item of a loop. It returns a function that undoes this. While an extension has adopted them, this palette leaves these blocks out.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 
 ## Fixed-input editing form
