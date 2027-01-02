@@ -6,6 +6,7 @@ import {API_MANIFEST, DISTRIBUTION_DESCRIPTOR, createExtensionDistribution} from
 import {turboWarpExtension} from '@kubohiroya/vite-plugin-turbowarp-extension';
 import definitions from './src/block-definitions.json' with {type: 'json'};
 import {extensionConfig} from './src/config.js';
+import {manifestMetadata} from './src/manifest-metadata.js';
 import packageJson from './package.json' with {type: 'json'};
 
 /** A project can hold the code itself, with no address. Then only this header tells an editor the version, and where a newer one is. */
@@ -60,7 +61,9 @@ export default defineConfig({
     }),
     extensionManifestPlugin({
       id: extensionConfig.id,
-      definitions
+      definitions,
+      formatVersion: 2,
+      blockMetadata: manifestMetadata(definitions.blocks)
     }),
     distributionDescriptor()
   ]

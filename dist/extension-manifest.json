@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "kubohiroyanamedfunctions",
   "blocks": [
     {
@@ -10,7 +10,14 @@
           "id": "PARAMETERS",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayCopyWithin",
@@ -32,7 +39,14 @@
           "id": "TARGET",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayFill",
@@ -54,7 +68,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayForEach",
@@ -69,7 +90,14 @@
           "id": "LIST",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayFromValue",
@@ -79,7 +107,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayIncludes",
@@ -93,7 +128,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayIsArray",
@@ -103,7 +145,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayPlain",
@@ -118,7 +167,14 @@
           "type": "STRING",
           "menu": "arrayPlainMethods"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayReduce",
@@ -142,7 +198,14 @@
           "type": "STRING",
           "menu": "arrayReduceMethods"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayReplace",
@@ -160,7 +223,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arraySearchFrom",
@@ -183,7 +253,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arraySlice",
@@ -201,7 +278,14 @@
           "id": "START",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arraySplice",
@@ -223,7 +307,14 @@
           "id": "START",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayTest",
@@ -243,7 +334,14 @@
           "type": "STRING",
           "menu": "arrayTestMethods"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayWithFunction",
@@ -263,7 +361,14 @@
           "type": "STRING",
           "menu": "arrayFunctionMethods"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "arrayWithValue",
@@ -282,7 +387,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "awaitAll",
@@ -292,7 +404,14 @@
           "id": "PROMISES",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "awaitBranches",
@@ -302,7 +421,14 @@
           "id": "PROMISE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "awaitResult",
@@ -312,22 +438,50 @@
           "id": "PROMISE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "awaitedError",
       "blockType": "REPORTER",
-      "arguments": []
+      "arguments": [],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "awaitedResult",
       "blockType": "REPORTER",
-      "arguments": []
+      "arguments": [],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "breakLoop",
       "blockType": "COMMAND",
-      "arguments": []
+      "arguments": [],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "callFunction",
@@ -341,7 +495,14 @@
           "id": "NAME",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "callFunctionFromMenu",
@@ -356,7 +517,14 @@
           "type": "STRING",
           "menu": "functionNames"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "callFunctionWithInputs",
@@ -370,7 +538,14 @@
           "id": "ARG2",
           "type": "NUMBER"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "caughtError",
@@ -381,22 +556,51 @@
           "type": "STRING",
           "menu": "errorParts"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "pure",
+      "immutable": true,
+      "errors": [],
+      "server": {
+        "supported": true,
+        "irOperation": "namedFunctions.caughtError"
+      }
     },
     {
       "opcode": "continueLoop",
       "blockType": "COMMAND",
-      "arguments": []
+      "arguments": [],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "currentItem",
       "blockType": "REPORTER",
-      "arguments": []
+      "arguments": [],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "currentItemNumber",
       "blockType": "REPORTER",
-      "arguments": []
+      "arguments": [],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "deepEquals",
@@ -410,7 +614,14 @@
           "id": "B",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "defineFunction",
@@ -447,7 +658,14 @@
           "type": "STRING",
           "menu": "functionScopes"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "defineFunctionWithArguments",
@@ -461,7 +679,14 @@
           "id": "ARG2",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "defineSchema",
@@ -475,7 +700,14 @@
           "id": "VERSION",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "equalsWithFunction",
@@ -494,7 +726,14 @@
           "type": "STRING",
           "menu": "functionValues"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "filterList",
@@ -509,7 +748,14 @@
           "id": "LIST",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "forEachItem",
@@ -519,7 +765,14 @@
           "id": "LIST",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "functionArgument",
@@ -529,12 +782,26 @@
           "id": "PATH",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "functionArgumentsJson",
       "blockType": "REPORTER",
-      "arguments": []
+      "arguments": [],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "functionReference",
@@ -545,7 +812,14 @@
           "type": "STRING",
           "menu": "functionNames"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "isDefined",
@@ -555,7 +829,14 @@
           "id": "NAME",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "isSchemaDefined",
@@ -565,7 +846,14 @@
           "id": "NAME",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "isSettled",
@@ -575,12 +863,26 @@
           "id": "PROMISE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "lastError",
       "blockType": "REPORTER",
-      "arguments": []
+      "arguments": [],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "listAsArray",
@@ -591,7 +893,14 @@
           "type": "STRING",
           "menu": "listNames"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "mapList",
@@ -606,12 +915,26 @@
           "id": "LIST",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "namedArgument",
       "blockType": "REPORTER",
-      "arguments": []
+      "arguments": [],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "reduceList",
@@ -630,7 +953,14 @@
           "id": "LIST",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "returnValue",
@@ -640,7 +970,14 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaAdditionalProperties",
@@ -651,7 +988,14 @@
           "type": "STRING",
           "menu": "allowModes"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaAllowedValues",
@@ -661,7 +1005,14 @@
           "id": "VALUES",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaConstraint",
@@ -676,7 +1027,14 @@
           "id": "VALUE",
           "type": "NUMBER"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaJson",
@@ -686,7 +1044,14 @@
           "id": "NAME",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaProperty",
@@ -706,7 +1071,14 @@
           "type": "STRING",
           "menu": "propertyTypes"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaPropertyArraySchema",
@@ -725,7 +1097,14 @@
           "id": "SCHEMA",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaPropertyFunction",
@@ -748,7 +1127,14 @@
           "id": "RETURNS",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "schemaPropertySchema",
@@ -767,7 +1153,14 @@
           "id": "SCHEMA",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "shallowEquals",
@@ -781,7 +1174,14 @@
           "id": "B",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "boolean",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "startFunction",
@@ -795,7 +1195,14 @@
           "id": "NAME",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "startFunctionWithInputs",
@@ -809,7 +1216,14 @@
           "id": "ARG2",
           "type": "NUMBER"
         }
-      ]
+      ],
+      "resultType": "string",
+      "effect": "state",
+      "immutable": false,
+      "errors": [],
+      "server": {
+        "supported": false
+      }
     },
     {
       "opcode": "throwError",
@@ -819,12 +1233,28 @@
           "id": "VALUE",
           "type": "STRING"
         }
-      ]
+      ],
+      "resultType": "void",
+      "effect": "control",
+      "immutable": true,
+      "errors": [],
+      "server": {
+        "supported": true,
+        "irOperation": "namedFunctions.throw"
+      }
     },
     {
       "opcode": "tryCatch",
       "blockType": "CONDITIONAL",
-      "arguments": []
+      "arguments": [],
+      "resultType": "void",
+      "effect": "control",
+      "immutable": true,
+      "errors": [],
+      "server": {
+        "supported": true,
+        "irOperation": "namedFunctions.try"
+      }
     }
   ],
   "menus": [

@@ -19,6 +19,14 @@ export const log = (ITEM: string | Block): Block => ({op: 'data_addtolist', inpu
 export const wait: Block = {op: 'control_wait', inputs: {DURATION: '0'}};
 export const join = (STRING1: string | Block, STRING2: string | Block): Block => ({op: 'operator_join', inputs: {STRING1, STRING2}});
 
+/** Whether the VM offers its compiler, so that `break`, `continue` and `try` are compiled. */
+export const compilesJumps = (): boolean => {
+  if (!vmPath) return false;
+  const vm = new (createRequire(import.meta.url)(vmPath) as new () => {quit(): void})();
+  vm.quit();
+  return compilerOf(vm).compiler !== undefined;
+};
+
 interface Options {
   compiler: boolean;
   /** Without it, the VM has no thread execution port, as stock TurboWarp. */

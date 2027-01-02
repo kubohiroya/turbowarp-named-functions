@@ -1768,6 +1768,202 @@ function parseJsonOrText(text) {
 	}
 }
 //#endregion
+//#region src/compiled-control.ts
+/** The loops of Control. */
+var LOOPS$1 = /* @__PURE__ */ new Set([
+	"control_repeat",
+	"control_repeat_until",
+	"control_while",
+	"control_for_each",
+	"control_forever"
+]);
+var SCOPE$1 = "kubohiroyanamedvalues_scope";
+function extendControl(parts, { override, use, controlsOf }) {
+	const { ScriptTreeGenerator, JSGenerator, IntermediateInput, IntermediateStackBlock, InputOpcode, StackOpcode, InputType } = parts;
+	const made = /* @__PURE__ */ new WeakMap();
+	const forget = () => new IntermediateStackBlock(StackOpcode.PROCEDURE_CALL, {
+		named: { kind: "forget" },
+		arguments: []
+	});
+	const around = /* @__PURE__ */ new WeakMap();
+	const inside = (self, place, action) => {
+		const places = around.get(self) ?? [];
+		around.set(self, places);
+		places.push(place);
+		try {
+			return action();
+		} finally {
+			places.pop();
+		}
+	};
+	/** The loop that a block leaves. An error makes the VM run the script without the compiler. */
+	const loopAround = (self) => {
+		const found = around.get(self)?.filter(({ kind }) => kind !== "scope").at(-1);
+		if (found?.kind !== "loop") throw new Error("This block has no loop to leave, which the interpreter reports.");
+		return found;
+	};
+	override(ScriptTreeGenerator, {
+		descendInput(self, original, block, preserveStrings) {
+			const control = controlsOf(self.runtime).find(({ opcodes }) => opcodes.caughtError === block.opcode);
+			if (!control) return original(block, preserveStrings);
+			return new IntermediateInput(InputOpcode.PROCEDURE_CALL, InputType.ANY, {
+				named: {
+					kind: "caught",
+					control,
+					part: String(block.fields?.PART?.value ?? "")
+				},
+				arguments: [original(block, preserveStrings)]
+			}, true);
+		},
+		descendStackedBlock(self, original, block) {
+			const controls = controlsOf(self.runtime);
+			for (const control of controls) {
+				const { opcodes } = control;
+				if (block.opcode === opcodes.breakLoop || block.opcode === opcodes.continueLoop) {
+					const loop = loopAround(self);
+					const how = block.opcode === opcodes.breakLoop ? "break" : "continue";
+					loop[`${how}s`] = true;
+					return new IntermediateStackBlock(StackOpcode.PROCEDURE_CALL, {
+						named: {
+							kind: "jump",
+							how,
+							loop
+						},
+						arguments: []
+					});
+				}
+				if (block.opcode === opcodes.tryCatch) {
+					const substacks = {};
+					for (const [at, name] of [[1, "SUBSTACK"], [2, "SUBSTACK2"]]) {
+						if (!block.inputs?.[name]?.block) continue;
+						const stack = self.descendSubstack(block, name);
+						stack.blocks.push(forget());
+						substacks[at] = stack;
+					}
+					return new IntermediateStackBlock(StackOpcode.COMPATIBILITY_LAYER, {
+						named: {
+							kind: "try",
+							control
+						},
+						blockType: "conditional",
+						inputs: {},
+						fields: {},
+						substacks
+					}, true);
+				}
+			}
+			const items = controls.find((control) => control.itemLoops().has(block.opcode));
+			if (items || LOOPS$1.has(block.opcode)) {
+				const loop = {
+					kind: "loop",
+					breaks: false,
+					continues: false,
+					...items ? { items } : {}
+				};
+				const node = inside(self, loop, () => original(block));
+				const body = node.inputs.do ?? node.inputs.substacks?.[1];
+				if (body && (loop.breaks || loop.continues)) {
+					body.blocks.push(forget());
+					made.set(node, loop);
+				}
+				return node;
+			}
+			if (block.opcode.endsWith(SCOPE$1)) {
+				const scope = {
+					kind: "scope",
+					id: block.id,
+					opcode: block.opcode
+				};
+				const node = inside(self, scope, () => original(block));
+				made.set(node, scope);
+				return node;
+			}
+			return self.getBlockInfo(block.opcode)?.info.blockType === "loop" ? inside(self, { kind: "closed" }, () => original(block)) : original(block);
+		}
+	});
+	const states = /* @__PURE__ */ new WeakMap();
+	const stateOf = (self) => {
+		let state = states.get(self);
+		if (!state) states.set(self, state = {
+			names: 0,
+			bodies: /* @__PURE__ */ new Map(),
+			errors: [],
+			open: []
+		});
+		return state;
+	};
+	const isForget = ({ inputs }) => inputs.named?.kind === "forget";
+	const attempt = (self, { control }, substacks) => {
+		const state = stateOf(self);
+		const number = state.names++;
+		const [entered, error] = [`namedTry${number}`, `namedError${number}`];
+		const frame = () => new self.currentFrame.constructor(false);
+		self.source += `{\nconst ${entered} = ${use(self, control.enter)}(globalState.thread);\nlet ${error} = null;\ntry {\n`;
+		if (substacks[1]) self.descendStack(substacks[1], frame());
+		self.source += `} catch (reason) {\n${error} = ${use(self, control.caught)}(${entered}, reason);\n} finally {\n${use(self, control.leave)}(${entered});\n}\n`;
+		if (substacks[2]) {
+			self.source += `if (${error}) {\n`;
+			state.errors.push(error);
+			self.descendStack(substacks[2], frame());
+			state.errors.pop();
+			self.source += "}\n";
+		}
+		self.source += "}\n";
+	};
+	override(JSGenerator, {
+		descendInput(self, original, input) {
+			const { named } = input.inputs;
+			if (named?.kind !== "caught") return original(input);
+			const error = stateOf(self).errors.at(-1);
+			return error ? `${use(self, named.control.partOf)}(${error}, ${JSON.stringify(named.part)})` : self.descendInput(input.inputs.arguments[0]);
+		},
+		descendStackedBlock(self, original, block) {
+			const { named } = block.inputs;
+			if (named?.kind === "forget") return;
+			if (named?.kind === "try") return attempt(self, named, block.inputs.substacks ?? {});
+			if (named?.kind === "jump") {
+				const { how, loop } = named;
+				if (how === "break" && loop.items) self.source += `${use(self, loop.items.endItemLoops)}(globalState.thread, [${loop.frame}.stackFrame]);\n`;
+				self.source += `break ${loop.name}_${how};\n`;
+				return;
+			}
+			const place = made.get(block);
+			if (!place) return original(block);
+			const state = stateOf(self);
+			const body = block.inputs.do ?? block.inputs.substacks?.[1];
+			if (body) state.bodies.set(body, place);
+			state.open.push(place);
+			if (place.kind === "loop") {
+				place.name = `named${state.names++}`;
+				if (place.breaks) self.source += `${place.name}_break: {\n`;
+			}
+			original(block);
+			if (place.kind === "loop" && place.breaks) self.source += "}\n";
+			state.open.pop();
+		},
+		generateCompatibilityLayerCall(self, original, node, setFlags, frameName) {
+			const place = frameName ? stateOf(self).open.at(-1) : void 0;
+			if (place && !place.frame) place.frame = frameName;
+			return original(node, setFlags, frameName);
+		},
+		descendStack(self, original, stack, frame) {
+			const state = stateOf(self);
+			const place = state.bodies.get(stack);
+			if (stack.blocks.some(isForget)) stack.blocks = stack.blocks.filter((block) => !isForget(block));
+			if (place?.kind === "loop" && place.continues) {
+				self.source += `${place.name}_continue: {\n`;
+				original(stack, frame);
+				self.source += "}\n";
+			} else if (place?.kind === "scope") {
+				const ended = `namedEnded${state.names++}`;
+				self.source += `let ${ended} = false;\ntry {\n`;
+				original(stack, frame);
+				self.source += `${ended} = true;\n} finally {\nif (!${ended}) {\nglobalState.blockUtility.init(globalState.thread, ${JSON.stringify(place.id)}, ${place.frame}.stackFrame);\nruntime.getOpcodeFunction(${JSON.stringify(place.opcode)})({}, globalState.blockUtility);\n}\n}\n`;
+			} else original(stack, frame);
+		}
+	});
+}
+//#endregion
 //#region src/compiled-calls.ts
 /**
 * Calls a function the way the compiler calls a custom block: its script becomes a JavaScript function, and
@@ -1780,7 +1976,7 @@ function parseJsonOrText(text) {
 * A function is called this way when the block names it, or holds it as an anonymous function, and when, for
 * itself and for every function it can reach:
 * - it runs `instant`, and takes no function as an argument;
-* - its script holds only the blocks in `PLAIN_BLOCKS` and calls of other such functions. None of them waits,
+* - its script holds only the blocks in `PLAIN_BLOCKS`, `break` and `continue` in loops, and calls of other such functions. None of them waits,
 *   uses the thread, or belongs to another extension;
 * - no debugger watches the blocks of its sprite.
 *
@@ -1862,8 +2058,6 @@ var Call = class {
 		this.args = args;
 	}
 };
-/** What the VM throws, and ignores, to end a compiled script. */
-var RETIRE = 1;
 var PREFIX = "Wnamed2:";
 /** Not a procedure: something the generated code uses, by its number. */
 var CONSTANT = "named2!";
@@ -1939,7 +2133,7 @@ var each = function* (runtime, fn, { how, name, error, operation, places, hasIni
 		}
 		return step.value;
 	} catch (reason) {
-		if (!(reason instanceof Error)) throw reason;
+		if (!(reason instanceof Error) || reason instanceof CallFailure) throw reason;
 		return new Failure(where ? `${where}: ${reason.message}` : reason.message);
 	}
 };
@@ -1973,7 +2167,7 @@ var CompiledCalls = class {
 		this.finish = (value, thread) => {
 			const { error } = this.options;
 			if (value instanceof Failure) {
-				if (this.options.passOn(thread, new CallFailure(value.code, value.message))) throw RETIRE;
+				if (this.options.passOn(thread, new CallFailure(value.code, value.message))) throw 1;
 				error.last = value.message;
 				return "";
 			}
@@ -2160,8 +2354,10 @@ var CompiledCalls = class {
 		const blocks = definition.target.blocks._blocks;
 		const { opcodes } = this.options;
 		const callees = [];
-		const visit = (id) => {
+		const { breakLoop, continueLoop } = this.options.control.opcodes;
+		const visit = (id, inLoop) => {
 			for (let block = id ? blocks[id] : void 0; block; block = block.next ? blocks[block.next] : void 0) {
+				if (inLoop && (block.opcode === breakLoop || block.opcode === continueLoop)) continue;
 				const argument = this.argumentOf(block, blocks);
 				if (argument !== void 0) {
 					if (argument === null || !parameters.includes(argument.name)) callees.push(null);
@@ -2170,10 +2366,10 @@ var CompiledCalls = class {
 				const calls = block.opcode === opcodes.callWithInputs || Object.hasOwn(opcodes.each, block.opcode);
 				if (calls) callees.push(this.calleeOf(block, blocks));
 				else if (block.opcode !== opcodes.returnValue && !PLAIN_BLOCKS.has(block.opcode)) callees.push(null);
-				for (const [name, input] of Object.entries(block.inputs ?? {})) if (!calls || name !== "FUNCTION") visit(input.block);
+				for (const [name, input] of Object.entries(block.inputs ?? {})) if (!calls || name !== "FUNCTION") visit(input.block, name === "SUBSTACK" && LOOPS$1.has(block.opcode) || inLoop);
 			}
 		};
-		visit(firstBlockOf(definition));
+		visit(firstBlockOf(definition), false);
 		return callees;
 	}
 	/** A change in another sprite can give a name, or a schema given by its name, another meaning. */
@@ -2271,6 +2467,11 @@ function extendCompiler(parts) {
 	extendTree(parts);
 	extendDependencies(parts);
 	extendCode(parts);
+	extendControl(parts, {
+		override,
+		use,
+		controlsOf: (runtime) => linksOf(runtime).map(({ options }) => options.control)
+	});
 }
 /** Replaces methods; each new one gets the one it replaces. */
 function override(type, methods) {
@@ -2405,16 +2606,16 @@ function markRecursive(procedures) {
 		procedures[start].yields = true;
 	}
 }
+/** What the code of each script uses. It asks for them as it asks for a procedure, once for each sprite and clone. */
+var constants = /* @__PURE__ */ new WeakMap();
+var use = (self, value) => {
+	let values = constants.get(self);
+	if (!values) constants.set(self, values = []);
+	if (!values.includes(value)) values.push(value);
+	return self.evaluateOnce(`getProcedure("${CONSTANT}${values.indexOf(value)}")`);
+};
 /** Tree → JavaScript. */
 function extendCode({ JSGenerator }) {
-	/** What the code of each script uses. It asks for them as it asks for a procedure, once for each sprite and clone. */
-	const constants = /* @__PURE__ */ new WeakMap();
-	const use = (self, value) => {
-		let values = constants.get(self);
-		if (!values) constants.set(self, values = []);
-		if (!values.includes(value)) values.push(value);
-		return self.evaluateOnce(`getProcedure("${CONSTANT}${values.indexOf(value)}")`);
-	};
 	const planned = (self) => findPlan(self.script.procedureVariant, runtimeOf(self.target));
 	const call = (self, named, inputs) => {
 		const { calls, plan } = findPlan(named.variant, runtimeOf(self.target));
@@ -2448,7 +2649,7 @@ function extendCode({ JSGenerator }) {
 	override(JSGenerator, {
 		descendInput(self, original, input) {
 			const { named } = input.inputs;
-			if (!named) return original(input);
+			if (named?.kind !== "argument" && named?.kind !== "call") return original(input);
 			return named.kind === "argument" ? `${use(self, readArgument)}(p${named.index}, ${JSON.stringify(named.path)})` : call(self, named, input.inputs.arguments);
 		},
 		descendStackedBlock(self, original, block) {
@@ -2655,8 +2856,10 @@ function findLoop(thread, how, itemLoops) {
 //#endregion
 //#region src/try-catch.ts
 /**
-* `try` and the errors it catches. A script that holds `try` runs without the compiler, so its stack can be
-* taken back to the `try`, which the VM then runs again, for its other blocks.
+* `try` and the errors it catches.
+*
+* In the interpreter, the stack is taken back to the `try`, which the VM then runs again, for its other blocks.
+* In compiled code (`compiled-control.ts`), `try` is the one of JavaScript, and an error is thrown to it.
 */
 /** In the state of a running `try`. */
 var TRY = "namedFunctionsTry";
@@ -2695,6 +2898,25 @@ function catchError(thread, at, error) {
 	while (thread.stack.length > at + 1) thread.popStack();
 	return left;
 }
+/** How many `try` the code of a compiled script is in, with its custom blocks. */
+var compiledTries = /* @__PURE__ */ new WeakMap();
+var enterCompiledTry = (thread) => {
+	const outer = compiledTries.get(thread) ?? 0;
+	compiledTries.set(thread, outer + 1);
+	return outer;
+};
+var leaveCompiledTry = (thread, outer) => void compiledTries.set(thread, outer);
+/** Whether an error now would be caught in this script. */
+var isTrying = (thread) => thread.isCompiled ? (compiledTries.get(thread) ?? 0) > 0 : findTry(thread) >= 0;
+/** Lets compiled code that waits for a promise go on with an error, which the VM itself cannot do. */
+function resumeWithError(thread, error) {
+	const { generator } = thread;
+	if (!generator) return;
+	thread.generator = { next: () => {
+		thread.generator = generator;
+		return generator.throw(error);
+	} };
+}
 /** One part of the error that the blocks around the running one handle. */
 function caughtPart(thread, part) {
 	const blocks = thread?.blockContainer?._blocks ?? thread?.target?.blocks._blocks ?? {};
@@ -2708,7 +2930,7 @@ function caughtPart(thread, part) {
 }
 function readPart(error, part) {
 	const message = error instanceof Error ? error.message : String(error);
-	const own = error instanceof CallFailure ? error.code : "CALL_FAILED";
+	const own = ownCode(error) ?? "CALL_FAILED";
 	const code = error instanceof ThrownError ? partOf(error.value, "code") ?? own : own;
 	if (part === "message") return message;
 	if (part === "code") return code;
@@ -2716,6 +2938,11 @@ function readPart(error, part) {
 		code,
 		message
 	};
+}
+/** Errors of other extensions often have a code such as `INVALID_JSON`. */
+function ownCode(error) {
+	const code = error instanceof Error ? error.code : void 0;
+	return typeof code === "string" && code !== "" ? code : void 0;
 }
 function partOf(value, name) {
 	const part = typeof value === "object" && value !== null && Object.hasOwn(value, name) ? value[name] : void 0;
@@ -2948,6 +3175,52 @@ var PALETTE = [
 		]
 	}
 ];
+//#endregion
+//#region src/errors-port.ts
+var ERRORS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/errors/v1");
+/** Offers the port, and watches the blocks of every extension but the one with this prefix. */
+function catchErrors(runtime, ownPrefix, catcher) {
+	const holder = runtime;
+	const port = { catches: (thread) => catcher.catches(thread) };
+	holder[ERRORS_PORT] = port;
+	const original = holder.getOpcodeFunction;
+	const watched = /* @__PURE__ */ new WeakMap();
+	let active = true;
+	const watch = (primitive) => {
+		let found = watched.get(primitive);
+		if (found) return found;
+		found = function(args, util) {
+			const thread = util?.thread;
+			let result;
+			try {
+				result = primitive.call(this, args, util);
+			} catch (error) {
+				if (!active || !thread || !catcher.catches(thread)) throw error;
+				return catcher.fail(thread, error, false);
+			}
+			if (!isThenable(result) || !active || !thread || !catcher.catches(thread)) return result;
+			const waiting = result;
+			return { then: (done, failed) => waiting.then(done, (error) => active && catcher.catches(thread) ? catcher.fail(thread, error, true) : failed(error)) };
+		};
+		watched.set(primitive, found);
+		return found;
+	};
+	const replacement = function(opcode) {
+		const primitive = original.call(this, opcode);
+		return primitive && isOfExtension(runtime, opcode) && !opcode.startsWith(ownPrefix) ? watch(primitive) : primitive;
+	};
+	if (original) holder.getOpcodeFunction = replacement;
+	return () => {
+		active = false;
+		if (holder[ERRORS_PORT] === port) delete holder[ERRORS_PORT];
+		if (holder.getOpcodeFunction === replacement) holder.getOpcodeFunction = original;
+	};
+}
+/** The blocks of the VM itself do not fail. */
+function isOfExtension(runtime, opcode) {
+	return (runtime._blockInfo ?? []).some(({ id }) => opcode.startsWith(`${id}_`));
+}
+var isThenable = (value) => typeof value === "object" && value !== null && typeof value.then === "function";
 //#endregion
 //#region src/schema-port.ts
 /**
@@ -5041,8 +5314,8 @@ var block_definitions_default = {
 			"opcode": "breakLoop",
 			"blockType": "COMMAND",
 			"text": "break out of loop",
-			"description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.",
-			"descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+			"description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. TurboWarp Plus compiles a script that holds this block. In stock TurboWarp it runs without the compiler, so it is slower.",
+			"descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。TurboWarp Plusでは、このブロックを含むスクリプトもコンパイルします。通常のTurboWarpではコンパイラを使わずに動くため、遅くなります。",
 			"arguments": {}
 		},
 		{
@@ -5058,8 +5331,8 @@ var block_definitions_default = {
 			"blockType": "CONDITIONAL",
 			"branchCount": 2,
 			"text": "try\nif it fails",
-			"description": "Runs the upper blocks. As soon as `throw error` runs in them, or a block of this extension that calls a function or awaits a result fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. Failures of other blocks, and of other extensions, are not caught. A script that holds this block runs without the compiler, so it is slower.",
-			"descriptionJa": "上のブロックを実行します。その中で`throw error`が実行されるか、関数を呼び出すブロックや結果を待つブロック（この拡張のもの）が失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。そのほかのブロックや、ほかの拡張の失敗は受け取りません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+			"description": "Runs the upper blocks. As soon as `throw error` runs in them, or a block fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. A block of this extension fails when its call, or the result it awaits, fails. A block of another extension fails when it throws an error or its promise is rejected. One that handles its failures itself, and for example only keeps them for a `last error` block, is not caught unless that extension supports `try`. TurboWarp Plus compiles a script that holds this block. In stock TurboWarp it runs without the compiler, so it is slower.",
+			"descriptionJa": "上のブロックを実行します。その中で`throw error`が実行されるか、ブロックが失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。この拡張のブロックは、関数の呼び出しや、待っている結果が失敗したときに失敗します。ほかの拡張のブロックは、エラーを投げるか、Promiseが失敗したときに失敗します。失敗を自分で処理し、`last error`のようなブロックに残すだけの拡張の失敗は、その拡張が`try`に対応しているときだけ受け取ります。TurboWarp Plusでは、このブロックを含むスクリプトもコンパイルします。通常のTurboWarpではコンパイラを使わずに動くため、遅くなります。",
 			"arguments": {}
 		},
 		{
@@ -5078,8 +5351,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"disableMonitor": true,
 			"text": "caught error [PART]",
-			"description": "In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.",
-			"descriptionJa": "`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。",
+			"description": "In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. For a block of another extension it is the code of its error, or `CALL_FAILED`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.",
+			"descriptionJa": "`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。ほかの拡張の失敗では、そのエラーのコードか`CALL_FAILED`です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。",
 			"arguments": { "PART": {
 				"type": "STRING",
 				"defaultValue": "message",
@@ -7215,6 +7488,10 @@ var NamedFunctionsExtension = class {
 		});
 		this.withdrawSchemas = offerSchemas(this.runtime, { schema: (text) => this.withSchemas((resolveSchema) => parseSchema(text, "schema", false, { resolveSchema })) });
 		this.withdrawFunctionCalls = this.offerCalls();
+		this.stopCatching = catchErrors(this.runtime, this.inProject(`${extensionConfig.id}_`), {
+			catches: (thread) => thread !== void 0 && this.isCaught(thread),
+			fail: (thread, error, waited) => this.failed(thread, error, waited)
+		});
 		this.withdrawClosures = offerClosures(this.runtime, { scopeVariables: (thread) => readScopes(this.functions.capturedFor(thread)?.scope) });
 		this.withdrawBlockNotes = offerBlockNotes(this.runtime, { notes: (targetId, locale) => {
 			const target = this.runtime.getTargetById?.(targetId);
@@ -7272,7 +7549,22 @@ var NamedFunctionsExtension = class {
 			},
 			resolve: (name, caller) => this.functions.resolve(name, caller),
 			error: this.error,
-			passOn: (thread, error) => thread !== void 0 && this.passOn(thread, error)
+			control: {
+				opcodes: {
+					breakLoop: this.inProject(`${extensionConfig.id}_breakLoop`),
+					continueLoop: this.inProject(`${extensionConfig.id}_continueLoop`),
+					tryCatch: this.inProject(`${extensionConfig.id}_tryCatch`),
+					caughtError: this.inProject(`${extensionConfig.id}_caughtError`)
+				},
+				itemLoops: () => this.itemOpcodes("forEachItem"),
+				endItemLoops: (thread, states) => this.endItemLoops(thread, states),
+				...this.compiledTry()
+			},
+			passOn: (thread, error) => {
+				if (!thread) return false;
+				if (isTrying(thread)) throw error;
+				return this.passOn(thread, error);
+			}
 		});
 		this.upgradeHats();
 		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
@@ -7284,6 +7576,7 @@ var NamedFunctionsExtension = class {
 	}
 	dispose() {
 		this.disposed = true;
+		this.stopCatching();
 		this.withdrawCallBlocks();
 		this.withdrawDefinitionBlocks();
 		this.withdrawFunctionValues();
@@ -7460,10 +7753,34 @@ var NamedFunctionsExtension = class {
 	tryCatch(_args, util) {
 		if (util.stackFrame) util.startBranch?.(enterTry(util.stackFrame), false);
 	}
+	/** What the code of a compiled `try` calls. */
+	compiledTry() {
+		return {
+			enter: (thread) => ({
+				thread,
+				outer: enterCompiledTry(thread),
+				itemLoops: this.itemLoops.get(thread)?.length ?? 0
+			}),
+			leave: (entered) => {
+				const { thread, outer } = entered;
+				leaveCompiledTry(thread, outer);
+			},
+			caught: (entered, error) => {
+				const { thread, itemLoops } = entered;
+				if (error === 1) throw error;
+				const running = this.itemLoops.get(thread);
+				if (running) running.length = Math.min(running.length, itemLoops);
+				this.error.last = "";
+				return { error };
+			},
+			partOf: (caught, part) => this.guard("", () => toScratchValue(readPart(caught.error, part)))
+		};
+	}
 	throwError(args, util) {
 		const thread = util?.thread;
 		const error = new ThrownError(parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
 		if (!thread) return;
+		if (thread.isCompiled && isTrying(thread)) throw error;
 		const at = findTry(thread);
 		if (at >= 0) this.catchAt(thread, at, error);
 		else if (!this.passOn(thread, error) && !this.functions.failFrom(thread, error)) this.error.last = error.message;
@@ -7475,15 +7792,16 @@ var NamedFunctionsExtension = class {
 		this.endItemLoops(thread, catchError(thread, at, error));
 		this.error.last = "";
 	}
+	/** Whether this script, or one that waits for it, is in a `try`. */
+	isCaught(thread) {
+		for (let one = thread; one; one = this.functions.callerOf(one)) if (isTrying(one)) return true;
+		return false;
+	}
 	/** When a script that waits for this one has a `try`, ends this one with the error. */
 	passOn(thread, error) {
 		const next = this.functions.callerOf(thread);
 		if (!next) return false;
-		if (this.passedOn.get(error) !== thread) {
-			let caller = next;
-			while (caller && findTry(caller) < 0) caller = this.functions.callerOf(caller);
-			if (!caller) return false;
-		}
+		if (this.passedOn.get(error) !== thread && !this.isCaught(next)) return false;
 		this.passedOn.set(error, next);
 		return this.functions.failFrom(thread, error);
 	}
@@ -7494,6 +7812,14 @@ var NamedFunctionsExtension = class {
 	failed(thread, reason, waited) {
 		const error = reason instanceof Error ? reason : new Error(String(reason));
 		if (thread && !thread.isKilled) {
+			if (thread.isCompiled && isTrying(thread)) {
+				if (!waited) throw error;
+				if (thread.status === PROMISE_WAIT) {
+					resumeWithError(thread, error);
+					thread.status = RUNNING;
+				}
+				return never();
+			}
 			if (findTry(thread) >= 0) {
 				const goOn = () => {
 					const at = findTry(thread);
@@ -8149,9 +8475,10 @@ var NamedFunctionsExtension = class {
 		return scratchBlock;
 	}
 	/**
-	* The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
-	* its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
-	* commands. The editor takes the last, which is the real one.
+	* Where the VM offers its compiler (TurboWarp Plus), `compiled-control.ts` compiles these blocks. Elsewhere the loops of
+	* a compiled script are loops in JavaScript, which a block cannot leave. That compiler looks a block up by its opcode,
+	* takes the first it finds, and leaves a script to the interpreter when a value block stands among its commands. The
+	* editor takes the last, which is the real one.
 	*/
 	withoutCompiler(block) {
 		return [{

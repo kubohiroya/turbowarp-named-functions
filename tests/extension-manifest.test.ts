@@ -5,6 +5,7 @@ import {
 import {describe, expect, it} from 'vitest';
 import definitions from '../src/block-definitions.json';
 import {extensionConfig} from '../src/config.js';
+import {manifestMetadata} from '../src/manifest-metadata.js';
 
 describe('extension API manifest', () => {
   it('serializes the canonical block definitions deterministically', () => {
@@ -19,6 +20,13 @@ describe('extension API manifest', () => {
     expect(manifest.blocks.map((block) => block.opcode)).toEqual(
       definitions.blocks.map((block) => block.opcode).sort()
     );
+  });
+
+  it('offers a server the blocks about errors, and no other', () => {
+    const manifest = createExtensionManifest(extensionConfig.id, definitions, {formatVersion: 2, blockMetadata: manifestMetadata(definitions.blocks)});
+    expect(manifest.blocks.filter(({server}) => server?.supported).map(({opcode, server}) => [opcode, server?.irOperation])).toEqual([
+      ['caughtError', 'namedFunctions.caughtError'], ['throwError', 'namedFunctions.throw'], ['tryCatch', 'namedFunctions.try']
+    ]);
   });
 
   it('declares every menu a block argument references', () => {

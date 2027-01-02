@@ -287,8 +287,8 @@
       "opcode": "breakLoop",
       "blockType": "COMMAND",
       "text": "break out of loop",
-      "description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.",
-      "descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+      "description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. TurboWarp Plus compiles a script that holds this block. In stock TurboWarp it runs without the compiler, so it is slower.",
+      "descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。TurboWarp Plusでは、このブロックを含むスクリプトもコンパイルします。通常のTurboWarpではコンパイラを使わずに動くため、遅くなります。",
       "arguments": {}
     },
     {
@@ -304,8 +304,8 @@
       "blockType": "CONDITIONAL",
       "branchCount": 2,
       "text": "try\nif it fails",
-      "description": "Runs the upper blocks. As soon as `throw error` runs in them, or a block of this extension that calls a function or awaits a result fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. Failures of other blocks, and of other extensions, are not caught. A script that holds this block runs without the compiler, so it is slower.",
-      "descriptionJa": "上のブロックを実行します。その中で`throw error`が実行されるか、関数を呼び出すブロックや結果を待つブロック（この拡張のもの）が失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。そのほかのブロックや、ほかの拡張の失敗は受け取りません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+      "description": "Runs the upper blocks. As soon as `throw error` runs in them, or a block fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. A block of this extension fails when its call, or the result it awaits, fails. A block of another extension fails when it throws an error or its promise is rejected. One that handles its failures itself, and for example only keeps them for a `last error` block, is not caught unless that extension supports `try`. TurboWarp Plus compiles a script that holds this block. In stock TurboWarp it runs without the compiler, so it is slower.",
+      "descriptionJa": "上のブロックを実行します。その中で`throw error`が実行されるか、ブロックが失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。この拡張のブロックは、関数の呼び出しや、待っている結果が失敗したときに失敗します。ほかの拡張のブロックは、エラーを投げるか、Promiseが失敗したときに失敗します。失敗を自分で処理し、`last error`のようなブロックに残すだけの拡張の失敗は、その拡張が`try`に対応しているときだけ受け取ります。TurboWarp Plusでは、このブロックを含むスクリプトもコンパイルします。通常のTurboWarpではコンパイラを使わずに動くため、遅くなります。",
       "arguments": {}
     },
     {
@@ -326,8 +326,8 @@
       "blockType": "REPORTER",
       "disableMonitor": true,
       "text": "caught error [PART]",
-      "description": "In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.",
-      "descriptionJa": "`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。",
+      "description": "In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. For a block of another extension it is the code of its error, or `CALL_FAILED`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.",
+      "descriptionJa": "`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。ほかの拡張の失敗では、そのエラーのコードか`CALL_FAILED`です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。",
       "arguments": {
         "PART": {
           "type": "STRING",

@@ -1,6 +1,7 @@
 import { type ArrayOperation } from './array-functions.js';
 import type { ResolvedFunction } from './function-registry.js';
 import type { RuntimeLike, RuntimeTarget, RuntimeThread, SerializedBlock } from './runtime-types.js';
+import { type ControlNode, type ControlOptions } from './compiled-control.js';
 /** The VM's `Blocks`: the blocks of a sprite and its clones, with the code compiled from them. */
 type BlockTable = RuntimeTarget['blocks'] & {
     resetCache?(): void;
@@ -17,7 +18,7 @@ interface Script {
     warpTimer: boolean;
     yields: boolean;
 }
-interface ScriptGenerator {
+export interface ScriptGenerator {
     script: Script;
     target: RuntimeTarget;
     blocks: RuntimeTarget['blocks'] & {
@@ -27,6 +28,12 @@ interface ScriptGenerator {
     descendInputOfBlock(block: SerializedBlock, input: string, preserveStrings?: boolean): unknown;
     descendInput(block: SerializedBlock, preserveStrings?: boolean): unknown;
     descendStackedBlock(block: SerializedBlock): unknown;
+    descendSubstack(block: SerializedBlock, input: string): Stack;
+    getBlockInfo(opcode: string): {
+        info: {
+            blockType: string;
+        };
+    } | null;
     setProcedureVariant(variant: string): void;
     generate(topBlockId: string): Script;
     walkStack(blockId: string): unknown;
@@ -41,12 +48,21 @@ interface IRGenerator {
 }
 type Node = {
     inputs: {
-        named?: CallNode | ArgumentNode;
+        named?: CallNode | ArgumentNode | ControlNode;
         arguments?: Node[];
     };
 };
+interface Stack {
+    blocks: StackNode[];
+}
+export interface StackNode {
+    inputs: Node['inputs'] & {
+        do?: Stack;
+        substacks?: Record<number, Stack>;
+    };
+}
 type Factory = (target: RuntimeTarget, getProcedure: (variant: string) => unknown, setFunction: (fn: unknown) => void) => void;
-interface JSGenerator {
+export interface JSGenerator {
     script: Script;
     ir: {
         procedures: Record<string, Script>;
@@ -56,7 +72,12 @@ interface JSGenerator {
     };
     source: string;
     descendInput(input: Node): string;
-    descendStackedBlock(block: Node): void;
+    descendStackedBlock(block: StackNode): void;
+    currentFrame: {
+        isLoop: boolean;
+    } | null;
+    descendStack(stack: Stack, frame: NonNullable<JSGenerator['currentFrame']>): void;
+    generateCompatibilityLayerCall(node: object, setFlags: boolean, frameName?: string | null): string;
     evaluateOnce(source: string): string;
     stopScript(): void;
     stopScriptAndReturn(value: string): void;
@@ -79,6 +100,7 @@ export interface CompilerParts {
     StackOpcode: {
         PROCEDURE_CALL: string;
         PROCEDURE_RETURN: string;
+        COMPATIBILITY_LAYER: string;
     };
     InputType: {
         ANY: number;
@@ -132,12 +154,23 @@ export interface CompiledCallsOptions {
     /** The same menu in the blocks of other extensions. */
     moreMenus: Set<string>;
     resolve(name: string, caller: RuntimeTarget): ResolvedFunction | undefined;
+    /** `break`, `continue` and `try`. */
+    control: ControlOptions;
     error: {
         last: string;
     };
-    /** Ends the running script when a script that waits for it catches the error. */
+    /** Ends the running script when a script that waits for it catches the error. Throws the error when the script itself does. */
     passOn(thread: RuntimeThread | undefined, error: Error): boolean;
 }
+/** What the VM throws, and ignores, to end a compiled script. */
+export declare const RETIRE = 1;
 /** Offers compiled calls to the scripts of a runtime. The returned function withdraws them. */
 export declare function offerCompiledCalls(options: CompiledCallsOptions): () => void;
+export interface GeneratorOf {
+    override: typeof override;
+}
+/** Replaces methods; each new one gets the one it replaces. */
+declare function override<T extends object>(type: Class<T>, methods: {
+    [K in keyof T]?: T[K] extends (...args: infer A) => infer R ? (self: T, original: (...args: A) => R, ...args: A) => R : never;
+}): void;
 export {};

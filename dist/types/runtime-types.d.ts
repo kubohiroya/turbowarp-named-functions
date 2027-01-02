@@ -60,6 +60,11 @@ export interface RuntimeThread {
     status?: number;
     /** Whether the compiler runs the thread. The VM sets it on every thread; false means the interpreter. */
     isCompiled?: boolean;
+    /** The running code of a compiled script that can wait. */
+    generator?: {
+        next(): unknown;
+        throw?(error: unknown): unknown;
+    } | null;
     /** Whether the VM already tried to compile the thread, successfully or not. */
     triedToCompile?: boolean;
     /** The VM stopped the thread before its script ended, such as when its clone was deleted. */
