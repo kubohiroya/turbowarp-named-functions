@@ -476,11 +476,12 @@
       "blockType": "COMMAND",
       "arguments": [],
       "resultType": "void",
-      "effect": "state",
-      "immutable": false,
+      "effect": "control",
+      "immutable": true,
       "errors": [],
       "server": {
-        "supported": false
+        "supported": true,
+        "irOperation": "namedFunctions.break"
       }
     },
     {
@@ -571,11 +572,12 @@
       "blockType": "COMMAND",
       "arguments": [],
       "resultType": "void",
-      "effect": "state",
-      "immutable": false,
+      "effect": "control",
+      "immutable": true,
       "errors": [],
       "server": {
-        "supported": false
+        "supported": true,
+        "irOperation": "namedFunctions.continue"
       }
     },
     {

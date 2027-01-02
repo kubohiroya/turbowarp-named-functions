@@ -3,7 +3,7 @@
 // Description: Named JSON functions that scripts can call by name, synchronously or asynchronously.
 // By: Hiroya Kubo
 // License: MPL-2.0
-// Version: 0.36.1
+// Version: 0.36.2
 // Package: @kubohiroya/turbowarp-named-functions
 // Repository: https://github.com/kubohiroya/turbowarp-named-functions
 

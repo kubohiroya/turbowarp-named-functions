@@ -1,10 +1,12 @@
 /**
  * What the API manifest says for a compiler that turns a project into a server (`turbowarp-http-server`).
- * Only the build reads it, so it stays out of the extension. Error handling runs on a server; functions do not yet.
+ * Only the build reads it, so it stays out of the extension. Leaving loops and error handling run on a server; functions do not yet.
  */
 import type {ExtensionManifestBlockMetadata} from '@kubohiroya/turbowarp-extension-manifest';
 
 const SERVER_OPERATIONS: Readonly<Record<string, Pick<ExtensionManifestBlockMetadata, 'effect'> & {irOperation: string}>> = {
+  breakLoop: {irOperation: 'namedFunctions.break', effect: 'control'},
+  continueLoop: {irOperation: 'namedFunctions.continue', effect: 'control'},
   tryCatch: {irOperation: 'namedFunctions.try', effect: 'control'},
   throwError: {irOperation: 'namedFunctions.throw', effect: 'control'},
   caughtError: {irOperation: 'namedFunctions.caughtError', effect: 'pure'}
