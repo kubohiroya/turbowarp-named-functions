@@ -1,10 +1,3 @@
-/**
- * The methods of a JavaScript array that take a function, with a named function as the callback.
- *
- * Items are never handled at the same time, so a function that changes a variable gives the same
- * result on every VM. While the calls settle at once, so does the whole array, unless that takes longer
- * than `SLICE_MS`; the rest then runs on later frames. The number of items is not limited.
- */
 import type { FunctionDefinition } from './function-registry.js';
 import type { CallOutcome } from './function-dispatcher.js';
 /**

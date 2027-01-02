@@ -1,6 +1,6 @@
 import { type ArrayOperation } from './array-functions.js';
 import type { ResolvedFunction } from './function-registry.js';
-import type { RuntimeLike, RuntimeTarget, SerializedBlock } from './runtime-types.js';
+import type { RuntimeLike, RuntimeTarget, RuntimeThread, SerializedBlock } from './runtime-types.js';
 /** The VM's `Blocks`: the blocks of a sprite and its clones, with the code compiled from them. */
 type BlockTable = RuntimeTarget['blocks'] & {
     resetCache?(): void;
@@ -135,6 +135,8 @@ export interface CompiledCallsOptions {
     error: {
         last: string;
     };
+    /** Ends the running script when a script that waits for it catches the error. */
+    passOn(thread: RuntimeThread | undefined, error: Error): boolean;
 }
 /** Offers compiled calls to the scripts of a runtime. The returned function withdraws them. */
 export declare function offerCompiledCalls(options: CompiledCallsOptions): () => void;

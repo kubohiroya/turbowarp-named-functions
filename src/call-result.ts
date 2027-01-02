@@ -1,7 +1,7 @@
 /**
  * Why a call has no result. `CALL_FAILED` is an error that a block of the function threw; `CANCELLED` is a call that was
  * stopped, by its signal or with its script, before the function returned or ended. It also is one whose script was
- * deleted meanwhile, unless it was compiled and returned a value.
+ * deleted meanwhile, unless it was compiled and returned a value. `THROWN` is an error of the block `throw`.
  */
 export type CallProblem =
   | 'NO_TARGET'
@@ -11,6 +11,7 @@ export type CallProblem =
   | 'INVALID_ARGUMENTS'
   | 'INVALID_RETURN'
   | 'CALL_FAILED'
+  | 'THROWN'
   | 'CANCELLED'
   | 'TIMEOUT';
 
