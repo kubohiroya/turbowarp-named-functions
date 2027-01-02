@@ -1417,6 +1417,21 @@ async function resultOf(call) {
 		};
 	}
 }
+//#endregion
+//#region src/watched-blocks-port.ts
+var WATCHED_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/watched-blocks/v1");
+function areWatched(runtime, blocks) {
+	return runtime[WATCHED_BLOCKS_PORT]?.watches(blocks) === true;
+}
+/**
+* Whether the host keeps a new thread of a function in the interpreter on purpose. One that cannot use the port turns
+* the compiler off only while the VM starts the thread: the setting says on, and yet the VM has not tried.
+*/
+function mustInterpret(runtime, thread) {
+	if (runtime.compilerOptions?.enabled === true && thread.isCompiled === false && !thread.triedToCompile) return true;
+	const blocks = thread.blockContainer ?? thread.target?.blocks;
+	return blocks !== void 0 && areWatched(runtime, blocks);
+}
 /** `Thread.STATUS_RUNNING` of the VM. */
 var RUNNING = 0;
 /** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
@@ -1571,7 +1586,7 @@ var FunctionDispatcher = class {
 	}
 	/** Runs the thread now, or returns null and leaves it to the sequencer when running it now is unsafe. */
 	runInsideCall(port, thread, caller) {
-		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile) thread.tryCompile?.();
+		if (this.options.compileFunctions !== false && thread.isCompiled === false && !thread.triedToCompile && !mustInterpret(this.runtime, thread)) thread.tryCompile?.();
 		const interpretedCaller = caller?.isCompiled === false;
 		if (thread.isCompiled !== true && (interpretedCaller || this.interpretedCallers > 0)) return null;
 		return this.runOnStack(port, thread, interpretedCaller);
@@ -1742,7 +1757,8 @@ function parseJsonOrText(text) {
 * itself and for every function it can reach:
 * - it runs `instant`, and takes no function as an argument;
 * - its script holds only the blocks in `PLAIN_BLOCKS` and calls of other such functions. None of them waits,
-*   uses the thread, or belongs to another extension.
+*   uses the thread, or belongs to another extension;
+* - no debugger watches the blocks of its sprite.
 *
 * Recursion does not use the JavaScript stack. A function that can call itself compiles to a generator that
 * hands each call to `drive`, which keeps the waiting ones in an array. So the depth has no limit but memory,
@@ -2042,7 +2058,8 @@ var CompiledCalls = class {
 		const versions = this.options.runtime.targets.flatMap((target) => target.isOriginal === false ? [] : [
 			target,
 			target.getName?.(),
-			target.blocks._cache?.scripts
+			target.blocks._cache?.scripts,
+			areWatched(this.options.runtime, target.blocks)
 		]);
 		if (!this.kept || this.kept.versions.length !== versions.length || versions.some((version, at) => version !== this.kept.versions[at])) this.kept = {
 			versions,
@@ -2057,7 +2074,7 @@ var CompiledCalls = class {
 		const found = /* @__PURE__ */ new Map();
 		const visit = (callee, from) => {
 			const definition = this.find(callee, from);
-			if (!definition?.target.id) return null;
+			if (!definition?.target.id || areWatched(this.options.runtime, definition.target.blocks)) return null;
 			const variant = variantOf(definition, callee);
 			const known = plans.get(variant) ?? found.get(variant);
 			if (known) return known;

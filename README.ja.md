@@ -60,7 +60,7 @@ JSONの引数を受け取りJSONの結果を返す「名前を持つ関数」を
 npm packageとして使う場合は、検証済みのversionをexact pinします。
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.31.3
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.31.4
 ```
 
 ## クイックスタート
@@ -752,6 +752,8 @@ TurboWarp Plusのランタイム（コンパイラーを拡張に渡す版）で
 - 関数を「一気に」実行し、関数を引数に取らない
 - 関数の中のブロックが、演算、変数、リスト、条件、繰り返し、この拡張の引数・`return`・上の呼び出しだけ
 
+TurboWarp Plus Editorでスプライトにブレークポイントを付けている間、そのスプライトの関数は、途中で止まれるように、これまでの方式で1ブロックずつ動きます。
+
 別のスプライトにある、すべてのスプライト用の関数も対象です。呼ばれる関数も、すべて同じ条件を満たす必要があります。満たさない呼び出しは、これまでの方式で動きます。
 
 再帰の深さに制限はありません。終わらない再帰や繰り返しの間も画面は動き、停止ボタンで止められます。
@@ -1022,6 +1024,7 @@ Composition APIをimportしても、単独のTurboWarp機能拡張は登録さ�
 
 - `createNamedFunctions` のオプション `compileFunctions`（既定は `true`）。コンパイラを使わない設定でも、「一気に」実行する関数をコンパイルし、呼び出したブロックの中で動かします。単独の拡張では、ページのURLに `named_functions_nocompile` を付けると無効になります。[一緒にコンパイルする呼び出し](#一緒にコンパイルする呼び出し)も使わなくなります。不具合の原因がコンパイラか作品かを切り分けるためのものです。
 - `createNamedFunctions` のオプション `timeoutMs`（この時間で終わらない呼び出しを失敗にする。既定では制限なし）、`maxInFlight`（同時に動く `start` の数。既定8。関数の中で始めたものは数えない）、`maxRetainedPromises`（`await` 用に残す完了済み結果の数。既定256）、`setTimer` / `clearTimer`（タイマー関数の差し替え。テスト用）。
+- デバッガーは、関数をコンパイルせずに動かすよう指定できます。ランタイムの `Symbol.for('@kubohiroya/turbowarp-named-functions/watched-blocks/v1')` に `{watches(blocks)}` を置きます。`blocks` はスプライトのVMの `Blocks` です。そのブロックのスレッドは `runtime.compilerOptions` を無効にして始め、答えが変わったときは `runtime.resetAllCaches()` を呼びます。すべてのスクリプトをコンパイルせずに動かすホストなら、スレッドを始める間だけ設定を無効にすれば、この口は要りません。
 - 定義は、作品が変わったときだけ読み直します。このため、作品のブロックが増えても、呼び出しの時間は延びません。VMを通した編集は、すべて変更として扱います。`blocks._blocks` を直接書き換えるツールは、VM自身のキャッシュのためと同じく、その後に `blocks.resetCache()` か `runtime.emitProjectChanged()` を呼んでください。`scan`、`schemas`、`tools`、`visible`、`resolve` が返すのは複製です。
 - `callNow(name, args, options)` は関数を呼び、すぐ `CallOutcome` を返します。`{state: 'fulfilled', value}`・`{state: 'rejected', error}`・`{state: 'pending', promise}` のいずれかです。TurboWarp Plus のVMでは、待たない関数は返った時点で完了しています。
 - `runsSynchronously` は、呼び出しがそのブロックの中で動けるとき（TurboWarp Plus のVM）に `true` です。再帰は、`false` のときもできます。画面を更新しながら実行する関数と、コンパイルできない関数をコンパイルされていないスクリプトから呼んだときは、このときも後のフレームで結果が返ります。

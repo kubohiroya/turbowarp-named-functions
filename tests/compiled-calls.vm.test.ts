@@ -4,7 +4,8 @@ import {createRequire} from 'node:module';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {compilerOf} from './helpers/compiled-calls.js';
 import {NamedFunctionsExtension} from '../src/extension.js';
-import type {RuntimeLike} from '../src/runtime-types.js';
+import type {RuntimeLike, RuntimeThread} from '../src/runtime-types.js';
+import {WATCHED_BLOCKS_PORT, type WatchedBlocksPort} from '../src/watched-blocks-port.js';
 
 const vmPath = process.env.SCRATCH_VM_PATH;
 const ID = 'kubohiroyanamedfunctions';
@@ -406,6 +407,88 @@ describe.runIf(available)('compiled calls on a real VM', () => {
       results.push(same(await run()));
     }
     expect(results[1]).toEqual(results[0]);
+  });
+
+  describe('while a debugger watches', () => {
+    const caller = [set('r', call1('f', '4'))];
+    const onStage: Record<string, Fn> = {f: {scope: 'global', body: [give(add(arg('n'), '1'))]}};
+    /** Whether each thread of a function that ran was compiled, in the order they started. */
+    const threadsOf = (vm: VM) => {
+      const threads: RuntimeThread[] = [];
+      const push = vm.runtime._pushThread!;
+      vm.runtime._pushThread = (...args) => {
+        const thread = push.call(vm.runtime, ...args);
+        if (args[1].blocks._blocks[args[0]]?.opcode === `${ID}_defineFunction`) threads.push(thread);
+        return thread;
+      };
+      return () => threads.splice(0).map((thread) => thread.isCompiled === true);
+    };
+    /** The VM starts a thread with the compiler off, as the debuggers of Plus Editor do. */
+    const startUncompiled = ({runtime}: VM, when: (blocks: object) => boolean) => {
+      const push = runtime._pushThread!;
+      runtime._pushThread = (...args) => {
+        const options = runtime.compilerOptions!;
+        if (when(args[1].blocks)) runtime.compilerOptions = {...options, enabled: false};
+        try {
+          return push(...args);
+        } finally {
+          runtime.compilerOptions = options;
+        }
+      };
+    };
+    const watch = (vm: VM, watched: Set<object>) => {
+      const watches = (blocks: object) => watched.has(blocks);
+      (vm.runtime as unknown as Record<symbol, WatchedBlocksPort>)[WATCHED_BLOCKS_PORT] = {watches};
+      startUncompiled(vm, watches);
+    };
+    const clearCaches = (vm: VM) => (vm.runtime as unknown as {resetAllCaches(): void}).resetAllCaches();
+
+    it.each([['the same sprite', {f: onStage.f!}, {}], ['another sprite', {}, onStage]])('interprets a function of %s', async (_where, own, stage) => {
+      const {vm, run, started, sprite} = await open(true, own, caller, stage);
+      const ran = threadsOf(vm);
+      await run();
+      expect(started).toHaveBeenCalledTimes(1);
+
+      const blocks = Object.hasOwn(own, 'f') ? sprite.blocks : vm.runtime.targets.find(({isStage}) => isStage)!.blocks;
+      const watched = new Set<object>([blocks]);
+      watch(vm, watched);
+      clearCaches(vm);
+      expect(await run()).toMatchObject({r: 5, error: '', done: 'finished', problems: []});
+      expect(ran()).toEqual([false]);
+
+      // The fast way is back once nothing is watched.
+      watched.clear();
+      clearCaches(vm);
+      started.mockClear();
+      expect(await run()).toMatchObject({r: 5, done: 'finished'});
+      expect(started).toHaveBeenCalledTimes(1);
+    });
+
+    it('compiles a function that calls one of a watched sprite without it', async () => {
+      const {vm, run} = await open(true, {g: {body: [give(call1('f', arg('n')))]}}, [set('r', call1('g', '4'))], onStage);
+      const ran = threadsOf(vm);
+      watch(vm, new Set([vm.runtime.targets.find(({isStage}) => isStage)!.blocks]));
+      expect(await run()).toMatchObject({r: 5, error: '', done: 'finished'});
+      expect(ran()).toEqual([true, false]);
+    });
+
+    it('interprets functions when the host turns the compiler off for each new thread', async () => {
+      const {vm, run} = await open(true, {f: onStage.f!, g: {body: [give(call1('f', arg('n')))]}}, [set('r', call1('g', '4'))]);
+      const ran = threadsOf(vm);
+      startUncompiled(vm, () => true);
+      expect(await run()).toMatchObject({r: 5, error: '', done: 'finished'});
+      expect(ran()).toEqual([false, false]);
+    });
+
+    it('compiles functions of a project that does not use the compiler, unless they are watched', async () => {
+      const {vm, run, sprite} = await open(true, {f: onStage.f!}, caller);
+      const ran = threadsOf(vm);
+      vm.runtime.compilerOptions!.enabled = false;
+      await run();
+      watch(vm, new Set([sprite.blocks]));
+      expect(await run()).toMatchObject({r: 5, done: 'finished'});
+      expect(ran()).toEqual([true, false]);
+    });
   });
 
   it('leaves no trace when the extension goes away', async () => {
