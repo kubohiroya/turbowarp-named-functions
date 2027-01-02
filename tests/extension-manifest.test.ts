@@ -22,10 +22,11 @@ describe('extension API manifest', () => {
     );
   });
 
-  it('offers a server the blocks about errors, and no other', () => {
+  it('offers a server the blocks about loops and errors, and no other', () => {
     const manifest = createExtensionManifest(extensionConfig.id, definitions, {formatVersion: 2, blockMetadata: manifestMetadata(definitions.blocks)});
     expect(manifest.blocks.filter(({server}) => server?.supported).map(({opcode, server}) => [opcode, server?.irOperation])).toEqual([
-      ['caughtError', 'namedFunctions.caughtError'], ['throwError', 'namedFunctions.throw'], ['tryCatch', 'namedFunctions.try']
+      ['breakLoop', 'namedFunctions.break'], ['caughtError', 'namedFunctions.caughtError'],
+      ['continueLoop', 'namedFunctions.continue'], ['throwError', 'namedFunctions.throw'], ['tryCatch', 'namedFunctions.try']
     ]);
   });
 
