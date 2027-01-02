@@ -7,7 +7,7 @@ import {FakeRuntime, targetWithFunctions, targetWithSchemas} from './helpers/fak
 
 beforeEach(() => {
   vi.stubGlobal('Scratch', {
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop', XML: 'xml'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop', CONDITIONAL: 'conditional', XML: 'xml'},
     ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean', IMAGE: 'image'},
     Cast: {toString: (value: unknown) => String(value), toNumber: (value: unknown) => Number(value)},
     translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
@@ -79,6 +79,7 @@ describe('Japanese labels', () => {
     const readme = readFileSync(new URL('../README.ja.md', import.meta.url), 'utf8');
     // The hat that shows its arguments is XML in the palette; see definition-block.test.ts.
     for (const block of extensionIn('ja').info.blocks.filter(({hideFromPalette, text}) => !hideFromPalette && text)) {
+      // A block with several branches has a text for each.
       const text = [block.text].flat().join(' / ');
       expect(text).toMatch(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u);
       expect([...text.matchAll(/\[(\w+)\]/gu)].map((match) => match[1]).sort())
@@ -96,7 +97,10 @@ describe('Japanese labels', () => {
     expect(info.menus.runModes?.items).toEqual([
       {text: '一気に', value: 'instant'}, {text: '画面を更新しながら', value: 'frames'}
     ]);
-    const separate = {functionScopes: null, runModes: null};
+    expect(info.menus.errorParts?.items).toEqual([
+      {text: 'メッセージ', value: 'message'}, {text: 'コード', value: 'code'}, {text: '値', value: 'value'}
+    ]);
+    const separate = {functionScopes: null, runModes: null, errorParts: null};
     expect({...info.menus, ...separate}).toEqual({...english.menus, ...separate});
     expect(english.blocks.map((block) => block.text)).toContain('return [VALUE]');
     vi.stubGlobal('Scratch', {...Scratch, translate: Object.assign((text: string) => text, {language: 'ja'})});

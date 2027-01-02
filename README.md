@@ -32,7 +32,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 - Defines functions with a `define function` hat: a name, a scope (this sprite only, or all sprites), a description, and a JSON Schema for the arguments.
 - Calls a function by typing its name, or by choosing it from the functions the sprite can call.
 - Calls a function by name and waits for its result (`call function`), or starts it and awaits it later (`start function`, `await`, `await all`).
-- Runs different blocks when the result arrives and when the call failed (`await … then`, `fail with`). See [the example](#telling-success-from-failure).
+- Runs different blocks when the result arrives and when the call failed (`await … then`, `throw error`). See [the example](#telling-success-from-failure).
 - Keep functions in variables as values, and pass them to other functions
 - Write a function without a name where it is used, such as inside the block that applies it to a list
 - Use the array methods of JavaScript, such as `map`, `find`, `sort`, `groupBy`, and `includes`, on JSON arrays
@@ -65,7 +65,7 @@ Run `pnpm run samples:build` after source/bundle changes and `pnpm run samples:c
 ### npm package
 
 ```bash
-pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.32.1
+pnpm add --save-exact @kubohiroya/turbowarp-named-functions@0.35.0
 ```
 
 Standalone bundle:
@@ -276,15 +276,52 @@ Inside a function, returns a value and ends the script. JSON text is returned as
 | Opcode | `returnValue` |
 | `VALUE` | String, default: `0` |
 
-### `fail with [REASON]`
+### `break out of loop`
 
-Inside a function, ends the script without a result. The call fails with REASON: `await … then` runs its second script, `await all` has {"$error": REASON} in its place, and the blocks that call and wait report empty text, with REASON in `last function error`.
+Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.
 
 | Property | Value |
 |---|---|
 | Type | Command |
-| Opcode | `failFunction` |
-| `REASON` | String, default: `not found` |
+| Opcode | `breakLoop` |
+
+### `continue with next round of loop`
+
+Skips the rest of the blocks in the innermost loop around this block and goes on with its next round, if there is one. Otherwise the same as `break out of loop`.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `continueLoop` |
+
+### `try / if it fails`
+
+Runs the upper blocks. As soon as `throw error` runs in them, or a block of this extension that calls a function or awaits a result fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. Failures of other blocks, and of other extensions, are not caught. A script that holds this block runs without the compiler, so it is slower.
+
+| Property | Value |
+|---|---|
+| Type | Block with several branches |
+| Opcode | `tryCatch` |
+
+### `throw error [VALUE]`
+
+Skips everything up to the `try` around it, also one in a script that waits for this function. VALUE is text or JSON. An object can have a `message` and a `code`, as in {"code":"EMPTY","message":"The box is empty"}. When no `try` is around it, this script ends, and `last function error` has the message; in a function, the call then reports empty text, and its script goes on. To throw a caught error again, give this block the `value` of `caught error`.
+
+| Property | Value |
+|---|---|
+| Type | Command |
+| Opcode | `throwError` |
+| `VALUE` | String, default: `Something went wrong` |
+
+### `caught error [PART]`
+
+In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.
+
+| Property | Value |
+|---|---|
+| Type | Reporter |
+| Opcode | `caughtError` |
+| `PART` | String, default: `message`, choices: `message` (message), `code` (code), `value` (value) |
 
 ### `function [FUNCTION]`
 
@@ -651,7 +688,7 @@ Waits for a promise reference from `start function`, then runs the first script 
 
 | Property | Value |
 |---|---|
-| Type | Conditional |
+| Type | Block with several branches |
 | Opcode | `awaitBranches` |
 | `PROMISE` | String, default: `{"$promise":"p_1"}` |
 
@@ -666,7 +703,7 @@ The result that the `await … then` around this block waited for; with one insi
 
 ### `reason of the failure`
 
-Why the call that the `await … then` around this block waited for failed, such as the REASON of `fail with`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.
+Why the call that the `await … then` around this block waited for failed, such as the message of `throw error`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.
 
 | Property | Value |
 |---|---|
@@ -743,6 +780,7 @@ Reports the most recent function error, or an empty string.
 | A return value does not match RETURNS | The call fails; `last function error` reports the expected type and JSON path. Ending without `return` is checked as `null`. |
 | The script ends without `return` | The result is empty (`null`). |
 | Something stops the script of a function before it ends, such as `stop other scripts in sprite` | The call fails: the result is empty, and `last function error` says `Function f was stopped.` The functions that it waits for go on. |
+| `throw error` runs in a function without a `try` around it | The function ends there and the call fails. If a script that waits for it has a `try` around its call, the error goes there, and the functions in between end. Otherwise the result is empty, `last function error` has the message, and the calling script goes on. |
 | A clone is deleted while it waits for a function | The function stops too, also one for all sprites, with the functions that it waits for. Functions that were only started go on. |
 | A function never finishes, such as one that calls itself without an end | It goes on, without a time limit, until the project is stopped. The stage keeps being redrawn and the stop button works. |
 | More than 8 started calls at once | Further `start function` calls wait for a free slot. Calls started inside a function are not counted, so a function can start others and await them. |
@@ -751,12 +789,12 @@ Reports the most recent function error, or an empty string.
 
 ### Telling success from failure
 
-A function can end without a result, as failed, with `fail with`. `await … then` runs its first script when the result arrives, and the second when the call failed.
+A function ends without a result, as failed, with `throw error`. `await … then` runs its first script when the result arrives, and the second when the call failed.
 
 ```text
 define load [url]
   if <(url) = []> then
-    fail with [no URL]
+    throw error [no URL]
   return (...)
 
 await (start load url []), then
@@ -768,7 +806,8 @@ if it fails
 - The function is started once. Neither the wait nor the end of the script runs `start function` again.
 - `awaited result` and `reason of the failure` belong to the `await … then` around them, so an inner one does not change those of the outer one. An anonymous function inside can read them too, as they were when its block ran.
 - When a custom block calls itself and waits in the same `await … then` again, `awaited result` is that of the inner call afterwards. Keep it in a variable first. Recursion of a named function does not have this problem.
-- The VM turns a failure of another extension's reporter into text, so by itself it does not reach the second script. Check the value in the function, and end it with `fail with`.
+- The VM turns a failure of another extension's reporter into text, so by itself it does not reach the second script. Check the value in the function, and end it with `throw error`.
+- A failure that `await … then` takes does not go to a `try` around it. `throw error` inside one of its scripts does. Unlike `try`, the block does not keep a script from being compiled.
 
 ### Compiled calls
 
@@ -1084,7 +1123,6 @@ const functions = createNamedFunctions({
 //   defineFunction(args, util)   -> functions.matchHat(args.NAME, util.thread)
 //   functionArgument(args, util) -> functions.argumentsFor(util.thread)
 //   returnValue(args, util)      -> functions.returnFrom(util.thread, value)
-//   failFunction(args, util)     -> functions.failFrom(util.thread, reason)
 
 const tools = functions.tools(); // functions exported as tools, OpenAI function-calling shape
 const result = await functions.call('get_score', {}, {exportedOnly: true});
@@ -1267,7 +1305,7 @@ The same functions have a block that starts them without waiting, `start add a [
 - Values are converted to the argument's type and then checked against the args schema, as with `call function`. A value that does not fit is reported by `last function error`. An empty Boolean input means false.
 - The function name and the arguments are saved in the block (`mutation.blockInfo.namedFunction`). For a [function with an id](#making-a-function), this extension makes the calls follow its name and arguments in both editors. When the arguments of a function without an id change, TurboWarp Plus Editor (code-views with `./named-call-alignment`) makes the placed blocks of every sprite again: arguments of the same name keep their contents, and a block plugged into a removed argument is left beside the call. For a function without an id, on stock TurboWarp and after renaming the function, placed blocks stay as they are: a call that no longer fits reports an error, and has to be replaced with a new one from the palette.
 - An editor reads the current blocks from the runtime: `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/call-blocks/v1')]` has the saved `opcode` and `callBlocks(targetId)`, the `blockInfo` of a new block for each function that sprite can call. `renamedArguments(functionName, before, after)` returns the old and new name of each argument renamed when the list of names changed from `before` to `after`.
-- Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (it ended with `fail with`, or one of its blocks threw), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
+- Another extension reads and calls functions through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/function-calls/v1')]`. `resolve(callee, targetId)` tells where the script of a function is and what it takes, `argumentName(block, blocks)` and `returnOpcode` tell its argument and return blocks apart, `callResult(callee, args, targetId, {signal, onThread})` calls it as a script of that sprite would even when none is running, and `adopt(promise)` makes a reference that `await` takes. `callResult` gives `{ok: true, value}` or `{ok: false, code, message}`, where `code` is `NO_TARGET`, `NOT_FOUND`, `AMBIGUOUS_NAME`, `OUT_OF_SCOPE`, `INVALID_ARGUMENTS`, `INVALID_RETURN`, `CALL_FAILED` (one of its blocks threw), `THROWN` (it ended with `throw error`), `CANCELLED` (it was stopped) or `TIMEOUT`. `signal` stops the call with the functions that it waits for, and `onThread` is told of the thread that runs the function, before its first block. It replaces `call` of 0.29.1 and before.
 - Another extension can offer the blocks for arrays as its own through `runtime[Symbol.for('@kubohiroya/turbowarp-named-functions/item-blocks/v1')]`. `run(opcode, args, util)` runs a block here, `menu(name, targetId)` lists functions or lists, and `adopt(opcodeOf)` makes calls in its blocks compile, follow renamed functions, and keep the item of a loop. It returns a function that undoes this. While an extension has adopted them, this palette leaves these blocks out.
 - The block uses the VM's dynamic blocks, so it also works on stock TurboWarp. In both editors it is drawn without the extension's icon.
 

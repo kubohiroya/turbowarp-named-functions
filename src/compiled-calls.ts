@@ -21,6 +21,7 @@
  * of a sprite when one of its blocks changes; `Blocks.resetCache` is extended to drop it in the sprites that
  * call its functions as well.
  */
+import {CallFailure, type CallProblem} from './call-result.js';
 import {functionKey} from './function-id.js';
 import {hasFunctionType} from './function-reference.js';
 import {readCallShape, type CallShape} from './call-inputs.js';
@@ -29,7 +30,7 @@ import {argumentNames, methodFor, parseList, type ArrayOperation} from './array-
 import {readLiteralInput} from './block-literals.js';
 import {parseJsonOrText, readArgumentPath, toScratchValue} from './function-dispatcher.js';
 import type {FunctionDefinition, ResolvedFunction} from './function-registry.js';
-import type {RuntimeLike, RuntimeTarget, SerializedBlock} from './runtime-types.js';
+import type {RuntimeLike, RuntimeTarget, RuntimeThread, SerializedBlock} from './runtime-types.js';
 import {validateAgainstSchema} from './schema-validator.js';
 import {areWatched} from './watched-blocks-port.js';
 
@@ -161,7 +162,7 @@ interface Plan {
 
 /** The reason a call has no result. Returned, not thrown: the script that made the call goes on. */
 class Failure {
-  public constructor(public readonly message: string) {}
+  public constructor(public readonly message: string, public readonly code: CallProblem = 'CALL_FAILED') {}
 }
 
 type Compiled = (...args: unknown[]) => unknown;
@@ -193,7 +194,12 @@ export interface CompiledCallsOptions {
   moreMenus: Set<string>;
   resolve(name: string, caller: RuntimeTarget): ResolvedFunction | undefined;
   error: {last: string};
+  /** Ends the running script when a script that waits for it catches the error. */
+  passOn(thread: RuntimeThread | undefined, error: Error): boolean;
 }
+
+/** What the VM throws, and ignores, to end a compiled script. */
+const RETIRE = 1;
 
 const PREFIX = 'Wnamed2:';
 /** Not a procedure: something the generated code uses, by its number. */
@@ -342,9 +348,10 @@ class CompiledCalls {
     this.used.clear();
   }
 
-  public readonly finish = (value: unknown): Value => {
+  public readonly finish = (value: unknown, thread?: RuntimeThread): Value => {
     const {error} = this.options;
     if (value instanceof Failure) {
+      if (this.options.passOn(thread, new CallFailure(value.code, value.message))) throw RETIRE;
       error.last = value.message;
       return '';
     }
@@ -485,7 +492,7 @@ class CompiledCalls {
     const names = entries.map(([key]) => key);
     const check = (value: unknown): unknown => {
       const errors = returns ? validateAgainstSchema(value, returns) : [];
-      return errors.length === 0 ? value : new Failure(`Invalid return value for ${name}: ${errors.join('; ')}`);
+      return errors.length === 0 ? value : new Failure(`Invalid return value for ${name}: ${errors.join('; ')}`, 'INVALID_RETURN');
     };
     return {
       definition,
@@ -496,7 +503,7 @@ class CompiledCalls {
         valid: entries.map(([key, rule]) => validator(rule, required.includes(key))),
         invalid: (values) => {
           const given = Object.fromEntries(names.flatMap((key, at) => (values[at] === undefined ? [] : [[key, values[at]]])));
-          return new Failure(`Invalid arguments for ${name}: ${validateAgainstSchema(given, parameters).join('; ')}`);
+          return new Failure(`Invalid arguments for ${name}: ${validateAgainstSchema(given, parameters).join('; ')}`, 'INVALID_ARGUMENTS');
         },
         give: (value) => {
           // Every value goes through text, as in the block itself: -0 becomes 0, and NaN the text "NaN".
@@ -795,7 +802,7 @@ function extendCode({JSGenerator}: CompilerParts): void {
       if (deep) source = nested ? `(yield new ${use(self, Call)}(${fn}, [${values}]))` : `(yield* ${use(self, drive)}(runtime, ${fn}, [${values}]))`;
       else source = callee.yields ? `(yield* ${fn}(${values}))` : `${fn}(${values})`;
     }
-    return named.test ? `(${finish}(${source}) === true)` : `${finish}(${source})`;
+    return named.test ? `(${finish}(${source}, globalState.thread) === true)` : `${finish}(${source}, globalState.thread)`;
   };
 
   override(JSGenerator, {

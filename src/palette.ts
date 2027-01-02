@@ -16,8 +16,10 @@ export const ITEM_BLOCKS = [
 ] as const;
 
 export const PALETTE: readonly PaletteSection[] = [
-  {label: 'Make', labelJa: '作る', opcodes: ['defineFunctionWithArguments', 'namedArgument', 'returnValue', 'failFunction']},
+  {label: 'Make', labelJa: '作る', opcodes: ['defineFunctionWithArguments', 'namedArgument', 'returnValue']},
   {label: 'Call', labelJa: '呼び出す', opcodes: ['callFunctionWithInputs', 'functionReference', 'anonymousFunction', 'lastError']},
+  {label: 'Loops', labelJa: '繰り返し', opcodes: ['breakLoop', 'continueLoop']},
+  {label: 'Errors', labelJa: 'エラー', opcodes: ['tryCatch', 'throwError', 'caughtError']},
   {label: 'Call and wait later', labelJa: '始めて、あとで待つ',
     opcodes: ['startFunctionWithInputs', 'awaitBranches', 'awaitedResult', 'awaitedError', 'awaitResult', 'awaitAll', 'isSettled']},
   {label: 'With JSON', labelJa: 'JSON で書く', more: true,

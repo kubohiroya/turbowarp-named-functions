@@ -153,6 +153,30 @@ function registerBlockEditors(scratch, runtime, definitions) {
 	};
 }
 //#endregion
+//#region src/call-result.ts
+/** What a call rejects with. */
+var CallFailure = class extends Error {
+	constructor(code, message, options) {
+		super(message, options);
+		this.code = code;
+		this.name = "CallFailure";
+	}
+};
+async function resultOf(call) {
+	try {
+		return {
+			ok: true,
+			value: await call()
+		};
+	} catch (error) {
+		return {
+			ok: false,
+			code: error instanceof CallFailure ? error.code : "CALL_FAILED",
+			message: error instanceof Error ? error.message : String(error)
+		};
+	}
+}
+//#endregion
 //#region src/function-id.ts
 var KEY = /^([0-9a-f]{32}):(.*)$/su;
 var isFunctionId = (value) => typeof value === "string" && /^[0-9a-f]{32}$/u.test(value);
@@ -1330,6 +1354,7 @@ function run(method, call, { nextFrame, isCallerRunning }) {
 		step = method.next(value);
 	};
 	const fail = (error) => {
+		if (error instanceof CallFailure && error.code === "THROWN") throw error;
 		const message = error instanceof Error ? error.message : String(error);
 		throw new Error(where ? `${where}: ${message}` : message);
 	};
@@ -1402,30 +1427,6 @@ function argumentNames(operation, { name, parameters }) {
 	return names.slice(0, 2);
 }
 //#endregion
-//#region src/call-result.ts
-/** What a call rejects with. */
-var CallFailure = class extends Error {
-	constructor(code, message, options) {
-		super(message, options);
-		this.code = code;
-		this.name = "CallFailure";
-	}
-};
-async function resultOf(call) {
-	try {
-		return {
-			ok: true,
-			value: await call()
-		};
-	} catch (error) {
-		return {
-			ok: false,
-			code: error instanceof CallFailure ? error.code : "CALL_FAILED",
-			message: error instanceof Error ? error.message : String(error)
-		};
-	}
-}
-//#endregion
 //#region src/watched-blocks-port.ts
 var WATCHED_BLOCKS_PORT = Symbol.for("@kubohiroya/turbowarp-named-functions/watched-blocks/v1");
 function areWatched(runtime, blocks) {
@@ -1441,7 +1442,7 @@ function mustInterpret(runtime, thread) {
 	return blocks !== void 0 && areWatched(runtime, blocks);
 }
 /** `Thread.STATUS_RUNNING` of the VM. */
-var RUNNING$1 = 0;
+var RUNNING$2 = 0;
 /** The VM sees a settled promise after a few microtasks: one for each promise that wraps the first. */
 var MICROTASKS_TO_WAKE = 10;
 function outcomeToPromise(outcome) {
@@ -1525,11 +1526,20 @@ var FunctionDispatcher = class {
 		if (!invocation) throw new Error("return can only be used inside a running function.");
 		this.settleWithValue(invocation, value);
 	}
-	/** Ends the call without a result. */
-	failFrom(thread, reason) {
-		const invocation = thread ? this.byThread.get(thread) : void 0;
-		if (!invocation) throw new Error("fail can only be used inside a running function.");
-		this.settle(invocation, new CallFailure("CALL_FAILED", reason.trim() === "" ? `Function ${invocation.name} failed.` : reason));
+	/** The script that waits for the function that this thread runs. */
+	callerOf(thread) {
+		return this.byThread.get(thread)?.blockedCaller;
+	}
+	/** Ends the script with an error, which its call reports. False when no call waits for it. */
+	failFrom(thread, error) {
+		const invocation = this.byThread.get(thread);
+		if (invocation) this.settle(invocation, error);
+		if (!thread.isKilled) this.runtime._stopThread?.(thread);
+		return invocation !== void 0;
+	}
+	/** Lets a function go on in this frame, which does so as soon as its thread is no longer waiting. */
+	wake(thread) {
+		this.wakeCaller(thread);
 	}
 	cancelAll(reason) {
 		this.nextFrame = [];
@@ -1616,9 +1626,9 @@ var FunctionDispatcher = class {
 		}
 	}
 	/** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
-	wakeCaller({ waitingCaller }) {
+	wakeCaller(waitingCaller) {
 		if (!this.port || !waitingCaller || this.byThread.get(waitingCaller)?.runMode !== "instant") return;
-		if (waitingCaller.status === RUNNING$1) return;
+		if (waitingCaller.status === RUNNING$2) return;
 		this.resumable.push(waitingCaller);
 		if (!this.resuming) this.resumeCallers(this.port);
 	}
@@ -1630,9 +1640,9 @@ var FunctionDispatcher = class {
 		this.resuming = true;
 		const start = this.now();
 		for (let thread = this.resumable.shift(); thread; thread = this.resumable.shift()) {
-			for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING$1; i++) await Promise.resolve();
+			for (let i = 0; i < MICROTASKS_TO_WAKE && thread.status !== RUNNING$2; i++) await Promise.resolve();
 			const invocation = this.byThread.get(thread);
-			if (!invocation || thread.status !== RUNNING$1 || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
+			if (!invocation || thread.status !== RUNNING$2 || !this.runtime.threads.includes(thread) || this.runtime.blockExecutionObserver?.paused || this.now() - start >= 20) continue;
 			try {
 				if (this.runOnStack(port, thread, false) === "done") this.endWithoutReturn(invocation);
 			} catch (error) {
@@ -1715,7 +1725,7 @@ var FunctionDispatcher = class {
 			};
 			invocation.resolve(value);
 		}
-		this.wakeCaller(invocation);
+		this.wakeCaller(invocation.waitingCaller);
 	}
 	settleWithValue(invocation, value) {
 		if (invocation.returnSchema !== void 0) {
@@ -1840,8 +1850,9 @@ var FREE_DEPTH = 1e5;
 var DEPTH_PER_FRAME = 2e3;
 /** The reason a call has no result. Returned, not thrown: the script that made the call goes on. */
 var Failure = class {
-	constructor(message) {
+	constructor(message, code = "CALL_FAILED") {
 		this.message = message;
+		this.code = code;
 	}
 };
 /** A call of a function that can call itself, handed to `drive`. */
@@ -1851,6 +1862,8 @@ var Call = class {
 		this.args = args;
 	}
 };
+/** What the VM throws, and ignores, to end a compiled script. */
+var RETIRE = 1;
 var PREFIX = "Wnamed2:";
 /** Not a procedure: something the generated code uses, by its number. */
 var CONSTANT = "named2!";
@@ -1957,9 +1970,10 @@ var CompiledCalls = class {
 				this.dropOutdated();
 			});
 		};
-		this.finish = (value) => {
+		this.finish = (value, thread) => {
 			const { error } = this.options;
 			if (value instanceof Failure) {
+				if (this.options.passOn(thread, new CallFailure(value.code, value.message))) throw RETIRE;
 				error.last = value.message;
 				return "";
 			}
@@ -2120,7 +2134,7 @@ var CompiledCalls = class {
 		const names = entries.map(([key]) => key);
 		const check = (value) => {
 			const errors = returns ? validateAgainstSchema(value, returns) : [];
-			return errors.length === 0 ? value : new Failure(`Invalid return value for ${name}: ${errors.join("; ")}`);
+			return errors.length === 0 ? value : new Failure(`Invalid return value for ${name}: ${errors.join("; ")}`, "INVALID_RETURN");
 		};
 		return {
 			definition,
@@ -2131,7 +2145,7 @@ var CompiledCalls = class {
 				valid: entries.map(([key, rule]) => validator(rule, required.includes(key))),
 				invalid: (values) => {
 					const given = Object.fromEntries(names.flatMap((key, at) => values[at] === void 0 ? [] : [[key, values[at]]]));
-					return new Failure(`Invalid arguments for ${name}: ${validateAgainstSchema(given, parameters).join("; ")}`);
+					return new Failure(`Invalid arguments for ${name}: ${validateAgainstSchema(given, parameters).join("; ")}`, "INVALID_ARGUMENTS");
 				},
 				give: (value) => {
 					const given = typeof value === "number" && Number.isFinite(value) ? value || 0 : parseJsonOrText(String(value));
@@ -2429,7 +2443,7 @@ function extendCode({ JSGenerator }) {
 			if (deep) source = nested ? `(yield new ${use(self, Call)}(${fn}, [${values}]))` : `(yield* ${use(self, drive)}(runtime, ${fn}, [${values}]))`;
 			else source = callee.yields ? `(yield* ${fn}(${values}))` : `${fn}(${values})`;
 		}
-		return named.test ? `(${finish}(${source}) === true)` : `${finish}(${source})`;
+		return named.test ? `(${finish}(${source}, globalState.thread) === true)` : `${finish}(${source}, globalState.thread)`;
 	};
 	override(JSGenerator, {
 		descendInput(self, original, input) {
@@ -2602,6 +2616,113 @@ function offerCallBlocks(runtime, port) {
 	};
 }
 //#endregion
+//#region src/loop-control.ts
+var LOOPS = /* @__PURE__ */ new Set([
+	"control_repeat",
+	"control_repeat_until",
+	"control_while",
+	"control_for_each",
+	"control_forever"
+]);
+/** The `scope` block of Named Values runs as a loop to end its scope. It notices by itself when it was left. */
+var SCOPE = "kubohiroyanamedvalues_scope";
+/** Returns the state of the loop that a `break` ended. Throws, and changes nothing, when there is no loop to leave. */
+function leaveLoop(thread, how, itemLoops) {
+	if (!thread?.stack || !thread.stackFrames || thread.isCompiled) throw new Error(`${how} cannot be used in a compiled script.`);
+	const at = findLoop(thread, how, itemLoops);
+	const state = thread.stackFrames[at].executionContext ?? void 0;
+	const levels = how === "break" ? at + 1 : at + 2;
+	while (thread.stack.length > levels) thread.popStack();
+	if (how === "continue") {
+		thread.reuseStackForNextBlock(null);
+		return;
+	}
+	thread.goToNextBlock();
+	return state;
+}
+/** The place of the innermost loop on the stack. */
+function findLoop(thread, how, itemLoops) {
+	const blocks = thread.blockContainer?._blocks ?? thread.target?.blocks._blocks ?? {};
+	for (let at = thread.stack.length - 2; at >= 0; at--) {
+		const opcode = blocks[thread.stack[at] ?? ""]?.opcode ?? "";
+		const frame = thread.stackFrames[at];
+		if (frame.waitingReporter || opcode === "procedures_call") break;
+		if (LOOPS.has(opcode) || itemLoops.has(opcode)) return at;
+		if (frame.isLoop && !opcode.endsWith(SCOPE)) throw new Error(`${how} cannot leave the block ${opcode} of another extension.`);
+	}
+	throw new Error(`${how} can only be used inside a loop.`);
+}
+//#endregion
+//#region src/try-catch.ts
+/**
+* `try` and the errors it catches. A script that holds `try` runs without the compiler, so its stack can be
+* taken back to the `try`, which the VM then runs again, for its other blocks.
+*/
+/** In the state of a running `try`. */
+var TRY = "namedFunctionsTry";
+/** What `throw` throws. */
+var ThrownError = class extends CallFailure {
+	constructor(value) {
+		const message = partOf(value, "message");
+		super("THROWN", message ?? String(toScratchValue(value)));
+		this.value = value;
+	}
+};
+/** The number of the blocks to run now: 1 to try, 2 after an error. The VM goes on after them by itself. */
+function enterTry(blockState) {
+	const state = blockState[TRY];
+	if (!state) {
+		blockState[TRY] = { phase: "trying" };
+		return 1;
+	}
+	state.phase = "handling";
+	return 2;
+}
+/** The place on the stack of the innermost `try` that would catch an error now, or -1. Custom blocks let errors through. */
+function findTry(thread) {
+	if (thread.isCompiled || !thread.stackFrames) return -1;
+	let at = thread.stackFrames.length - 1;
+	while (at >= 0 && stateOf(thread.stackFrames[at])?.phase !== "trying") at--;
+	return at;
+}
+/** Leaves everything inside the `try` at this place, which runs next. Returns the states of the blocks that were left. */
+function catchError(thread, at, error) {
+	const left = thread.stackFrames.slice(at + 1).flatMap(({ executionContext }) => executionContext ? [executionContext] : []);
+	Object.assign(stateOf(thread.stackFrames[at]), {
+		phase: "failed",
+		error
+	});
+	while (thread.stack.length > at + 1) thread.popStack();
+	return left;
+}
+/** One part of the error that the blocks around the running one handle. */
+function caughtPart(thread, part) {
+	const blocks = thread?.blockContainer?._blocks ?? thread?.target?.blocks._blocks ?? {};
+	for (let at = (thread?.stackFrames?.length ?? 0) - 2; at >= 0; at--) {
+		const frame = thread.stackFrames[at];
+		const state = stateOf(frame);
+		if (state?.phase === "handling") return readPart(state.error, part);
+		if (frame.waitingReporter || blocks[thread.stack[at] ?? ""]?.opcode === "procedures_call") break;
+	}
+	throw new Error("caught error can only be used after an error, in the lower part of try.");
+}
+function readPart(error, part) {
+	const message = error instanceof Error ? error.message : String(error);
+	const own = error instanceof CallFailure ? error.code : "CALL_FAILED";
+	const code = error instanceof ThrownError ? partOf(error.value, "code") ?? own : own;
+	if (part === "message") return message;
+	if (part === "code") return code;
+	return error instanceof ThrownError ? error.value : {
+		code,
+		message
+	};
+}
+function partOf(value, name) {
+	const part = typeof value === "object" && value !== null && Object.hasOwn(value, name) ? value[name] : void 0;
+	return typeof part === "string" ? part : void 0;
+}
+var stateOf = ({ executionContext }) => executionContext?.[TRY];
+//#endregion
 //#region src/equality.ts
 /**
 * Whether two values of blocks are the same.
@@ -2755,8 +2876,7 @@ var PALETTE = [
 		opcodes: [
 			"defineFunctionWithArguments",
 			"namedArgument",
-			"returnValue",
-			"failFunction"
+			"returnValue"
 		]
 	},
 	{
@@ -2767,6 +2887,20 @@ var PALETTE = [
 			"functionReference",
 			"anonymousFunction",
 			"lastError"
+		]
+	},
+	{
+		label: "Loops",
+		labelJa: "繰り返し",
+		opcodes: ["breakLoop", "continueLoop"]
+	},
+	{
+		label: "Errors",
+		labelJa: "エラー",
+		opcodes: [
+			"tryCatch",
+			"throwError",
+			"caughtError"
 		]
 	},
 	{
@@ -4139,7 +4273,11 @@ var japaneseLabels = {
 	functionArgument: "関数の引数 [PATH]",
 	functionArgumentsJson: "関数の引数の JSON",
 	returnValue: "[VALUE] を返す",
-	failFunction: "失敗 [REASON] で終える",
+	breakLoop: "繰り返しを抜ける",
+	continueLoop: "次の回へ進む",
+	tryCatch: "試す\n失敗したら",
+	throwError: "エラー [VALUE] を投げる",
+	caughtError: "受け取ったエラーの [PART]",
 	callFunction: "関数 [NAME] を引数 [ARGS] で呼び出す",
 	callFunctionFromMenu: "[FUNCTION] を引数 [ARGS] で呼び出す",
 	mapList: "[LIST] の各項目を [FUNCTION] で変換する",
@@ -4171,7 +4309,7 @@ var japaneseLabels = {
 	listAsArray: "リスト [NAME] の配列",
 	startFunction: "関数 [NAME] を引数 [ARGS] で開始する",
 	awaitResult: "[PROMISE] の結果を待つ",
-	awaitBranches: ["[PROMISE] の結果を待ち、届いたら", "失敗したら"],
+	awaitBranches: "[PROMISE] の結果を待ち、届いたら\n失敗したら",
 	awaitedResult: "待った結果",
 	awaitedError: "失敗の理由",
 	awaitAll: "[PROMISES] のすべての結果を待つ",
@@ -4185,6 +4323,9 @@ var japaneseMenuTexts = {
 	"this sprite only": "このスプライトのみ",
 	"all at once": "一気に",
 	"frame by frame": "画面を更新しながら",
+	message: "メッセージ",
+	code: "コード",
+	value: "値",
 	"(no functions)": "（関数がありません）",
 	"(no lists)": "（リストがありません）"
 };
@@ -4897,14 +5038,52 @@ var block_definitions_default = {
 			} }
 		},
 		{
-			"opcode": "failFunction",
+			"opcode": "breakLoop",
 			"blockType": "COMMAND",
-			"text": "fail with [REASON]",
-			"description": "Inside a function, ends the script without a result. The call fails with REASON: `await … then` runs its second script, `await all` has {\"$error\": REASON} in its place, and the blocks that call and wait report empty text, with REASON in `last function error`.",
-			"descriptionJa": "関数の中で、結果を返さずにスクリプトを終了します。呼び出しはREASONを理由に失敗します。`await … then`は下の枠を実行し、`await all`ではその項目が{\"$error\": REASON}になります。呼び出して待つブロックは空文字列を返し、`last function error`がREASONになります。",
-			"arguments": { "REASON": {
+			"text": "break out of loop",
+			"description": "Ends the innermost loop around this block and goes on with the block after the loop, also from inside `if`. Works in the loop blocks of Control and in `for each item of`. It does not leave a custom block or a function: outside a loop, or in a loop or wrapping block of another extension, it does nothing, and `last function error` says why. A `scope` of Named Values may be in between. A script that holds this block runs without the compiler, so it is slower.",
+			"descriptionJa": "このブロックを囲むいちばん内側の繰り返しを終え、繰り返しの次のブロックへ進みます。`もし`の中からも使えます。「制御」の繰り返しブロックと`for each item of`で使えます。カスタムブロックや関数の外へは抜けません。繰り返しの外や、ほかの拡張の繰り返し・囲むブロックの中では何もせず、`last function error`に理由を入れます。Named Valuesの`scope`は間にあってもかまいません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+			"arguments": {}
+		},
+		{
+			"opcode": "continueLoop",
+			"blockType": "COMMAND",
+			"text": "continue with next round of loop",
+			"description": "Skips the rest of the blocks in the innermost loop around this block and goes on with its next round, if there is one. Otherwise the same as `break out of loop`.",
+			"descriptionJa": "このブロックを囲むいちばん内側の繰り返しで、残りのブロックを飛ばして次の回へ進みます。次の回がなければ繰り返しを終えます。そのほかは`break out of loop`と同じです。",
+			"arguments": {}
+		},
+		{
+			"opcode": "tryCatch",
+			"blockType": "CONDITIONAL",
+			"branchCount": 2,
+			"text": "try\nif it fails",
+			"description": "Runs the upper blocks. As soon as `throw error` runs in them, or a block of this extension that calls a function or awaits a result fails, the rest of them is skipped and the lower blocks run, where `caught error` tells what happened. Errors also come from custom blocks and from the functions called inside, through every function in between, which ends there. Without an error the lower blocks are skipped. Failures of other blocks, and of other extensions, are not caught. A script that holds this block runs without the compiler, so it is slower.",
+			"descriptionJa": "上のブロックを実行します。その中で`throw error`が実行されるか、関数を呼び出すブロックや結果を待つブロック（この拡張のもの）が失敗すると、残りを飛ばして下のブロックを実行します。何が起きたかは`caught error`で分かります。中で使ったカスタムブロックや、呼び出した関数の中のエラーも受け取ります。間にある関数は、そこで終わります。エラーがなければ、下のブロックは実行しません。そのほかのブロックや、ほかの拡張の失敗は受け取りません。このブロックを含むスクリプトはコンパイラを使わずに動くため、遅くなります。",
+			"arguments": {}
+		},
+		{
+			"opcode": "throwError",
+			"blockType": "COMMAND",
+			"text": "throw error [VALUE]",
+			"description": "Skips everything up to the `try` around it, also one in a script that waits for this function. VALUE is text or JSON. An object can have a `message` and a `code`, as in {\"code\":\"EMPTY\",\"message\":\"The box is empty\"}. When no `try` is around it, this script ends, and `last function error` has the message; in a function, the call then reports empty text, and its script goes on. To throw a caught error again, give this block the `value` of `caught error`.",
+			"descriptionJa": "このブロックを囲む`try`まで、残りをすべて飛ばします。この関数を待っているスクリプトの`try`にも届きます。VALUEはテキストかJSONです。{\"code\":\"EMPTY\",\"message\":\"箱が空です\"}のように、`message`と`code`を持つオブジェクトにもできます。囲む`try`がなければ、このスクリプトを終え、`last function error`にメッセージを入れます。関数の中なら、呼び出しは空文字列を返し、呼び出したスクリプトは続きます。受け取ったエラーをもう一度投げるには、`caught error`の`value`を渡します。",
+			"arguments": { "VALUE": {
 				"type": "STRING",
-				"defaultValue": "not found"
+				"defaultValue": "Something went wrong"
+			} }
+		},
+		{
+			"opcode": "caughtError",
+			"blockType": "REPORTER",
+			"disableMonitor": true,
+			"text": "caught error [PART]",
+			"description": "In the lower blocks of `try`, tells about the error. `message` is its text. `code` is the `code` of a thrown object, `THROWN` for anything else thrown, or the reason a call failed, such as `NOT_FOUND` or `INVALID_ARGUMENTS`. `value` is what was thrown, or an object with the code and message of a failed call. Empty elsewhere, also in a custom block or function called from there.",
+			"descriptionJa": "`try`の下のブロックの中で、エラーの内容を返します。`message`は説明の文です。`code`は、投げたオブジェクトの`code`です。なければ`THROWN`です。呼び出しの失敗では、`NOT_FOUND`や`INVALID_ARGUMENTS`などの理由です。`value`は投げた値そのものです。呼び出しの失敗では、`code`と`message`を持つオブジェクトです。それ以外の場所では空です。そこから呼び出したカスタムブロックや関数の中でも空です。",
+			"arguments": { "PART": {
+				"type": "STRING",
+				"defaultValue": "message",
+				"menu": "errorParts"
 			} }
 		},
 		{
@@ -5492,7 +5671,7 @@ var block_definitions_default = {
 			"opcode": "awaitBranches",
 			"blockType": "CONDITIONAL",
 			"branchCount": 2,
-			"text": ["await [PROMISE], then", "if it fails"],
+			"text": "await [PROMISE], then\nif it fails",
 			"description": "Waits for a promise reference from `start function`, then runs the first script inside it, or the second one when the call failed. Inside them, `awaited result` and `reason of the failure` tell the outcome. The blocks below go on after that script. Put `start function` itself into PROMISE, or a variable that holds its reference; the result of `call function` is not a reference, and runs the second script.",
 			"descriptionJa": "`start function`が返したPromiseへの参照を待ち、結果が届いたら上の枠を、呼び出しが失敗したら下の枠を実行します。枠の中では、`awaited result`で結果を、`reason of the failure`で失敗の理由を取り出せます。下に続くブロックは、枠の実行が終わってから動きます。PROMISEには、`start function`を直接差し込むか、参照を入れた変数を使います。`call function`の結果は参照ではないので、下の枠を実行します。",
 			"arguments": { "PROMISE": {
@@ -5514,8 +5693,8 @@ var block_definitions_default = {
 			"blockType": "REPORTER",
 			"disableMonitor": true,
 			"text": "reason of the failure",
-			"description": "Why the call that the `await … then` around this block waited for failed, such as the REASON of `fail with`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.",
-			"descriptionJa": "このブロックを囲む`await … then`が待った呼び出しの、失敗の理由を返します。`fail with`で終わった関数ならREASONです。失敗していないときと、`await … then`の外では空です。`last function error`と違い、ほかのスクリプトに書き換えられません。",
+			"description": "Why the call that the `await … then` around this block waited for failed, such as the message of `throw error`. Empty when it did not fail, and outside the block. Unlike `last function error`, no other script changes it.",
+			"descriptionJa": "このブロックを囲む`await … then`が待った呼び出しの、失敗の理由を返します。`throw error`で終わった関数なら、投げたエラーのメッセージです。失敗していないときと、`await … then`の外では空です。`last function error`と違い、ほかのスクリプトに書き換えられません。",
 			"arguments": {}
 		},
 		{
@@ -5575,6 +5754,23 @@ var block_definitions_default = {
 		"exportModes": {
 			"acceptReporters": false,
 			"items": ["none", "tool"]
+		},
+		"errorParts": {
+			"acceptReporters": false,
+			"items": [
+				{
+					"text": "message",
+					"value": "message"
+				},
+				{
+					"text": "code",
+					"value": "code"
+				},
+				{
+					"text": "value",
+					"value": "value"
+				}
+			]
 		},
 		"functionScopes": {
 			"acceptReporters": false,
@@ -6325,8 +6521,14 @@ var NamedFunctionsImpl = class {
 	returnFrom(thread, value) {
 		this.dispatcher.returnFrom(thread, value);
 	}
-	failFrom(thread, reason) {
-		this.dispatcher.failFrom(thread, reason);
+	callerOf(thread) {
+		return this.dispatcher.callerOf(thread);
+	}
+	failFrom(thread, error) {
+		return this.dispatcher.failFrom(thread, error);
+	}
+	wake(thread) {
+		this.dispatcher.wake(thread);
 	}
 	cancelAll(reason) {
 		this.dispatcher.cancelAll(reason);
@@ -6441,8 +6643,8 @@ function offerBlockNotes(runtime, port) {
 var BRANCH_INPUTS = /* @__PURE__ */ new Set([ANONYMOUS_BODY, `${ANONYMOUS_BODY}2`]);
 var isBranchInput = (name) => BRANCH_INPUTS.has(name);
 /** `Thread.STATUS_RUNNING` and `Thread.STATUS_PROMISE_WAIT` of the VM. */
-var RUNNING = 0;
-var PROMISE_WAIT = 1;
+var RUNNING$1 = 0;
+var PROMISE_WAIT$1 = 1;
 /**
 * Gives the VM what makes it wait, and then run the script with the number that `branch` resolves to.
 *
@@ -6455,13 +6657,13 @@ function waitForBranch(util, branch) {
 	if (!thread || thread.isCompiled || !sequencer) return branch;
 	const running = thread.peekStack?.();
 	const resume = (number, goOn) => {
-		if (thread.status !== PROMISE_WAIT) return;
+		if (thread.status !== PROMISE_WAIT$1) return;
 		if (!(running ? thread.target?.blocks._blocks[running] : void 0)?.inputs?.[number === 1 ? "SUBSTACK" : `SUBSTACK${number}`]?.block) {
 			goOn(void 0);
 			return;
 		}
 		sequencer.stepToBranch(thread, number, false);
-		thread.status = RUNNING;
+		thread.status = RUNNING$1;
 	};
 	return { then: (goOn) => branch.then((number) => resume(number, goOn)) };
 }
@@ -6833,6 +7035,17 @@ var ITEM_CALLS = {
 	arrayReduce: {},
 	arrayForEach: { operation: "forEach" }
 };
+/** Blocks that change the stack of their script, which only the interpreter has. */
+var INTERPRETED_OPCODES = /* @__PURE__ */ new Set([
+	"breakLoop",
+	"continueLoop",
+	"tryCatch"
+]);
+/** `Thread.STATUS_*` of the VM. */
+var RUNNING = 0;
+var PROMISE_WAIT = 1;
+/** For a block whose script goes on elsewhere. */
+var never = () => new Promise(() => void 0);
 var ITEM_OPCODES = new Set(ITEM_BLOCKS);
 var PALETTE_REFRESH_DELAY_MS = 100;
 var FOLLOW_DELAY_MS = 150;
@@ -6860,6 +7073,7 @@ var NamedFunctionsExtension = class {
 		this.error = { last: "" };
 		this.itemLoops = /* @__PURE__ */ new WeakMap();
 		this.awaited = new AwaitedResults((opcode) => opcode === this.inProject(AWAIT_BRANCHES_OPCODE), (opcode) => opcode === this.inProject(ANONYMOUS_FUNCTION_OPCODE));
+		this.passedOn = /* @__PURE__ */ new WeakMap();
 		this.inProject = (opcode) => projectOpcode(opcode, this.scratch);
 		this.scopeChecked = /* @__PURE__ */ new WeakSet();
 		this.runModeChecked = /* @__PURE__ */ new WeakSet();
@@ -7057,7 +7271,8 @@ var NamedFunctionsExtension = class {
 				field: "functionValues"
 			},
 			resolve: (name, caller) => this.functions.resolve(name, caller),
-			error: this.error
+			error: this.error,
+			passOn: (thread, error) => thread !== void 0 && this.passOn(thread, error)
 		});
 		this.upgradeHats();
 		this.runtime.on("PROJECT_LOADED", this.upgradeHats);
@@ -7122,6 +7337,7 @@ var NamedFunctionsExtension = class {
 		const japanese = isJapanese(this.scratch);
 		const made = (opcode) => {
 			const block = blockDefinitions.find((one) => one.opcode === opcode);
+			if (INTERPRETED_OPCODES.has(opcode)) return this.withoutCompiler(this.toScratchBlock(block));
 			if (!block.dynamic) return [this.toScratchBlock(block)];
 			return block === callBlockDefinition || block === startBlockDefinition ? this.toCallBlocks(block, shapes) : this.toDefinitionBlocks(block, editedArguments);
 		};
@@ -7222,12 +7438,78 @@ var NamedFunctionsExtension = class {
 			util?.stopThisScript?.();
 		});
 	}
-	/** As `return`, but the call has no result. Whoever waits for it is told the reason. */
-	failFunction(args, util) {
+	breakLoop(_args, util) {
+		this.leaveLoop("break", util);
+	}
+	continueLoop(_args, util) {
+		this.leaveLoop("continue", util);
+	}
+	leaveLoop(how, util) {
 		this.guard(void 0, () => {
-			this.functions.failFrom(util?.thread, this.scratch.Cast.toString(args.REASON));
-			util?.stopThisScript?.();
+			const thread = util?.thread;
+			const left = leaveLoop(thread, how, this.itemOpcodes("forEachItem"));
+			if (thread && left) this.endItemLoops(thread, [left]);
 		});
+	}
+	/** These blocks do not run again to do this themselves. */
+	endItemLoops(thread, states) {
+		const outermost = states.find((state) => ITEM_LOOP in state)?.[ITEM_LOOP];
+		const running = this.itemLoops.get(thread);
+		if (outermost && running) running.length = outermost.depth;
+	}
+	tryCatch(_args, util) {
+		if (util.stackFrame) util.startBranch?.(enterTry(util.stackFrame), false);
+	}
+	throwError(args, util) {
+		const thread = util?.thread;
+		const error = new ThrownError(parseJsonOrText(this.scratch.Cast.toString(args.VALUE)));
+		if (!thread) return;
+		const at = findTry(thread);
+		if (at >= 0) this.catchAt(thread, at, error);
+		else if (!this.passOn(thread, error) && !this.functions.failFrom(thread, error)) this.error.last = error.message;
+	}
+	caughtError(args, util) {
+		return this.guard("", () => toScratchValue(caughtPart(util?.thread, this.scratch.Cast.toString(args.PART))));
+	}
+	catchAt(thread, at, error) {
+		this.endItemLoops(thread, catchError(thread, at, error));
+		this.error.last = "";
+	}
+	/** When a script that waits for this one has a `try`, ends this one with the error. */
+	passOn(thread, error) {
+		const next = this.functions.callerOf(thread);
+		if (!next) return false;
+		if (this.passedOn.get(error) !== thread) {
+			let caller = next;
+			while (caller && findTry(caller) < 0) caller = this.functions.callerOf(caller);
+			if (!caller) return false;
+		}
+		this.passedOn.set(error, next);
+		return this.functions.failFrom(thread, error);
+	}
+	/**
+	* What a block reports whose call failed. A script without a `try` around the block goes on with empty text.
+	* `waited` tells that the script waits for the block already.
+	*/
+	failed(thread, reason, waited) {
+		const error = reason instanceof Error ? reason : new Error(String(reason));
+		if (thread && !thread.isKilled) {
+			if (findTry(thread) >= 0) {
+				const goOn = () => {
+					const at = findTry(thread);
+					if (thread.isKilled || thread.status !== PROMISE_WAIT || at < 0) return;
+					this.catchAt(thread, at, error);
+					if (!waited) this.functions.wake(thread);
+					thread.status = RUNNING;
+				};
+				if (waited) goOn();
+				else queueMicrotask(goOn);
+				return never();
+			}
+			if (this.passOn(thread, error)) return waited ? never() : "";
+		}
+		if (!thread?.isKilled) this.error.last = messageOf(error);
+		return "";
 	}
 	/**
 	* Returns the result itself when the call settled while it was made (TurboWarp Plus VM), so the
@@ -7466,14 +7748,14 @@ var NamedFunctionsExtension = class {
 			return JSON.stringify(ref);
 		});
 	}
-	async awaitResult(args) {
+	async awaitResult(args, util) {
+		const thread = util?.thread;
 		try {
 			const result = await this.functions.await(parseJsonOrText(this.scratch.Cast.toString(args.PROMISE)));
 			this.error.last = "";
 			return toScratchValue(result);
 		} catch (error) {
-			this.error.last = messageOf(error);
-			return "";
+			return this.failed(thread, error, true);
 		}
 	}
 	/** Waits for a call, then runs the first script in the block, or the second when it failed. See `await-branches.ts`. */
@@ -7502,14 +7784,14 @@ var NamedFunctionsExtension = class {
 	awaitedAround(thread) {
 		return this.awaited.around(thread) ?? this.functions.capturedFor(thread)?.awaited;
 	}
-	async awaitAll(args) {
+	async awaitAll(args, util) {
+		const thread = util?.thread;
 		try {
 			const results = await this.functions.awaitAll(parseJsonOrText(this.scratch.Cast.toString(args.PROMISES)));
 			this.error.last = "";
 			return JSON.stringify(results);
 		} catch (error) {
-			this.error.last = messageOf(error);
-			return "";
+			return this.failed(thread, error, true);
 		}
 	}
 	isSettled(args) {
@@ -7673,17 +7955,13 @@ var NamedFunctionsExtension = class {
 			this.error.last = "";
 			return toScratchValue(result);
 		};
-		const fail = (error) => {
-			if (!thread?.isKilled) this.error.last = messageOf(error);
-			return "";
-		};
 		try {
 			const outcome = call();
 			if (outcome.state === "fulfilled") return succeed(outcome.value);
-			if (outcome.state === "rejected") return fail(outcome.error);
-			return outcome.promise.then(succeed, fail);
+			if (outcome.state === "rejected") return this.failed(thread, outcome.error, false);
+			return outcome.promise.then(succeed, (error) => this.failed(thread, error, true));
 		} catch (error) {
-			return fail(error);
+			return this.failed(thread, error, false);
 		}
 	}
 	guard(fallback, action) {
@@ -7856,7 +8134,7 @@ var NamedFunctionsExtension = class {
 		const scratchBlock = {
 			opcode: block.opcode,
 			blockType: this.scratch.BlockType[block.blockType],
-			text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : void 0) ?? (Array.isArray(block.text) ? block.text.map((line) => this.scratch.translate(line)) : this.scratch.translate(block.text)),
+			text: (isJapanese(this.scratch) ? japaneseLabels[block.opcode] : void 0) ?? this.scratch.translate(block.text),
 			arguments: Object.fromEntries(Object.entries(block.arguments).map(([name, argument]) => [name, {
 				type: this.scratch.ArgumentType[argument.type],
 				...argument.defaultValue === void 0 ? {} : { defaultValue: argument.defaultValue },
@@ -7864,10 +8142,26 @@ var NamedFunctionsExtension = class {
 			}]))
 		};
 		if (block.blockType === "HAT") scratchBlock.isEdgeActivated = false;
+		if (block.blockType === "CONDITIONAL") scratchBlock.text = String(scratchBlock.text).split("\n");
 		if (block.disableMonitor) scratchBlock.disableMonitor = true;
 		if (block.branchCount !== void 0) scratchBlock.branchCount = block.branchCount;
 		if (block.shape === "square") scratchBlock.blockShape = SQUARE_BLOCK_SHAPE;
 		return scratchBlock;
+	}
+	/**
+	* The loops of a compiled script are loops in JavaScript, which a block cannot leave. The compiler looks a block up by
+	* its opcode, takes the first it finds, and leaves a script to the interpreter when a value block stands among its
+	* commands. The editor takes the last, which is the real one.
+	*/
+	withoutCompiler(block) {
+		return [{
+			opcode: block.opcode,
+			arguments: {},
+			text: block.opcode,
+			blockType: this.scratch.BlockType.REPORTER,
+			hideFromPalette: true,
+			disableMonitor: true
+		}, block];
 	}
 	menuText(text) {
 		return (isJapanese(this.scratch) ? japaneseMenuTexts[text] : void 0) ?? this.scratch.translate(text);

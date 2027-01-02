@@ -41,16 +41,6 @@ describe('await … then', () => {
   });
 });
 
-describe('fail with', () => {
-  it('is an error outside a function', () => {
-    const extension = new NamedFunctionsExtension({runtime: new FakeRuntime()});
-    const stopThisScript = vi.fn();
-    extension.failFunction({REASON: 'no'}, {thread: {}, stopThisScript});
-    expect(extension.lastError()).toBe('fail can only be used inside a running function.');
-    expect(stopThisScript).not.toHaveBeenCalled();
-  });
-});
-
 // See vm-integration.test.ts for SCRATCH_VM_PATH.
 const vmPath = process.env.SCRATCH_VM_PATH;
 
@@ -75,7 +65,9 @@ describe.skipIf(!vmPath).each([
   const result = own('awaitedResult');
   const reason = own('awaitedError');
   const give = (VALUE: Input) => own('returnValue', {VALUE});
-  const fail = (REASON: Input) => own('failFunction', {REASON});
+  const fail = (VALUE: Input) => own('throwError', {VALUE});
+  const trying = (body: Block[], body2: Block[]): Block => ({...own('tryCatch'), body, body2});
+  const caught = (part: string) => own('caughtError', {}, {PART: [part, null]});
   const define = (NAME: string, ...body: Block[]): Block[] => [
     own('defineFunction', {NAME, DESCRIPTION: NAME, SCHEMA: '{"type":"object"}', RETURNS: ''},
       {SCOPE: ['sprite', null], EXPORT: ['none', null], RUN: ['instant', null]}),
@@ -86,7 +78,7 @@ describe.skipIf(!vmPath).each([
     define('later', log('started'), wait(), give('later')),
     define('echo', wait(), give(own('functionArgument', {PATH: 'v'}))),
     define('broken', wait(), fail('no luck'), log('never')),
-    define('silent', fail('')),
+    define('coded', fail('{"code":"EMPTY","message":"no box"}')),
     define('nothing')
   ];
 
@@ -176,7 +168,7 @@ describe.skipIf(!vmPath).each([
     const other = [log('failed'), log(reason), log(join('[', result)), wait(), log(own('lastError'))];
     expect(await run([awaiting(start('broken'), [log('never')], other), log(join('after', reason))]))
       .toEqual(['failed', 'no luck', '[', 'no luck', 'after']);
-    expect(await run([awaiting(start('silent'), [], [log(reason)])])).toEqual(['Function silent failed.']);
+    expect(await run([awaiting(start('coded'), [], [log(reason)])])).toEqual(['no box']);
     expect(await run([awaiting(start('unknown'), [], [log(reason)])])).toEqual([expect.stringContaining('unknown')]);
   });
 
@@ -247,6 +239,17 @@ describe.skipIf(!vmPath).each([
       .toEqual(['started', 'got later', '[', 'because: no luck']);
     expect(await run([log(own('awaitAll', {PROMISES: join('[', join(start('broken'), ']'))}))]))
       .toEqual(['[{"$error":"no luck"}]']);
+  });
+
+  it('keeps a failure from a try around it, which still gets what is thrown inside', async () => {
+    expect(await run([
+      trying([awaiting(start('broken'), [], [log(reason)]), log('on')], [log('never')]),
+      trying([awaiting(start('later'), [fail(join('not ', result))]), log('never')], [log(caught('message'))]),
+      trying([awaiting(start('broken'), [], [fail(reason), log('never')])], [log(caught('code'))]),
+      // A try inside gets what is thrown there, and the block still has its result.
+      awaiting(start('later'), [trying([fail('x')], [log(caught('message'))]), log(result)]),
+      trying([log(own('awaitResult', {PROMISE: start('broken')})), log('never')], [log(caught('message'))])
+    ])).toEqual(['no luck', 'on', 'started', 'not later', 'THROWN', 'started', 'x', 'later', 'no luck']);
   });
 
   it('is read by an anonymous function in the block', async () => {

@@ -228,12 +228,22 @@ export class FunctionDispatcher {
     this.settleWithValue(invocation, value);
   }
 
-  /** Ends the call without a result. */
-  public failFrom(thread: RuntimeThread | undefined, reason: string): void {
-    const invocation = thread ? this.byThread.get(thread) : undefined;
-    if (!invocation) throw new Error('fail can only be used inside a running function.');
-    // An empty error would look like none.
-    this.settle(invocation, new CallFailure('CALL_FAILED', reason.trim() === '' ? `Function ${invocation.name} failed.` : reason));
+  /** The script that waits for the function that this thread runs. */
+  public callerOf(thread: RuntimeThread): RuntimeThread | undefined {
+    return this.byThread.get(thread)?.blockedCaller;
+  }
+
+  /** Ends the script with an error, which its call reports. False when no call waits for it. */
+  public failFrom(thread: RuntimeThread, error: Error): boolean {
+    const invocation = this.byThread.get(thread);
+    if (invocation) this.settle(invocation, error);
+    if (!thread.isKilled) this.runtime._stopThread?.(thread);
+    return invocation !== undefined;
+  }
+
+  /** Lets a function go on in this frame, which does so as soon as its thread is no longer waiting. */
+  public wake(thread: RuntimeThread): void {
+    this.wakeCaller(thread);
   }
 
   public cancelAll(reason: string): void {
@@ -346,7 +356,7 @@ export class FunctionDispatcher {
   }
 
   /** Lets the function that waited for this call go on, unless it is drawn frame by frame. */
-  private wakeCaller({waitingCaller}: Invocation): void {
+  private wakeCaller(waitingCaller: RuntimeThread | undefined): void {
     if (!this.port || !waitingCaller || this.byThread.get(waitingCaller)?.runMode !== 'instant') return;
     // A block of another extension can make a call and go on without waiting for it.
     if (waitingCaller.status === RUNNING) return;
@@ -451,7 +461,7 @@ export class FunctionDispatcher {
       invocation.outcome = {state: 'fulfilled', value};
       invocation.resolve(value);
     }
-    this.wakeCaller(invocation);
+    this.wakeCaller(invocation.waitingCaller);
   }
 
   private settleWithValue(invocation: Invocation, value: unknown): void {

@@ -5,6 +5,7 @@
  * result on every VM. While the calls settle at once, so does the whole array, unless that takes longer
  * than `SLICE_MS`; the rest then runs on later frames. The number of items is not limited.
  */
+import {CallFailure} from './call-result.js';
 import type {FunctionDefinition} from './function-registry.js';
 import type {CallOutcome} from './function-dispatcher.js';
 
@@ -211,6 +212,8 @@ function run(
     step = method.next(value);
   };
   const fail = (error: unknown): never => {
+    // Whoever catches what a function threw wants it as it was.
+    if (error instanceof CallFailure && error.code === 'THROWN') throw error;
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(where ? `${where}: ${message}` : message);
   };

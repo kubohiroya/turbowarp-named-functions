@@ -151,7 +151,7 @@ afterEach(() => {
 
 async function open(compiled: boolean, ...content: Parameters<typeof project>) {
   vi.stubGlobal('Scratch', {
-    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop'},
+    BlockType: {COMMAND: 'command', REPORTER: 'reporter', BOOLEAN: 'Boolean', HAT: 'hat', LOOP: 'loop', CONDITIONAL: 'conditional'},
     ArgumentType: {STRING: 'string', NUMBER: 'number', BOOLEAN: 'Boolean'},
     Cast: createRequire(vmPath as string)('./util/cast') as unknown,
     translate: (message: string | {default: string}) => (typeof message === 'string' ? message : message.default)
